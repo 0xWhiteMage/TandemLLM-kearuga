@@ -1688,7 +1688,8 @@ def build_app(
         filename = "document.pdf"
         models_list: list[str] | None = None
         composer_m = compose_settings.composer_model
-        effort = "xhigh"
+        composer_input = "text_only"
+        effort = "high"
         temperature = 0.0
         pages_param: Any = None
         language = "auto"
@@ -1736,6 +1737,8 @@ def build_app(
                     models_list = [x.strip() for x in ms.split(",") if x.strip()]
             if form.get("composer_model"):
                 composer_m = str(form.get("composer_model")).strip()
+            if form.get("composer_input"):
+                composer_input = str(form.get("composer_input")).strip().lower()
             if form.get("reasoning_effort"):
                 effort = str(form.get("reasoning_effort")).strip()
             if form.get("temperature"):
@@ -1795,6 +1798,8 @@ def build_app(
                     raise ComposeError(400, "INVALID_MODELS", "models must be a list of strings or comma-separated string.", stage="validating")
             if body.get("composer_model"):
                 composer_m = str(body["composer_model"]).strip()
+            if body.get("composer_input"):
+                composer_input = str(body["composer_input"]).strip().lower()
             if body.get("reasoning_effort"):
                 effort = str(body["reasoning_effort"]).strip()
             if body.get("temperature") is not None:
@@ -1853,6 +1858,7 @@ def build_app(
         creq = ComposeRequest(
             models=models_list,
             composer_model=composer_m,
+            composer_input=composer_input,
             reasoning_effort=effort,
             temperature=temperature,
             raw_bytes=raw_bytes,

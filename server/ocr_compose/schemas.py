@@ -28,6 +28,7 @@ STAGES = (
 )
 
 EFFORT_LEVELS = ("off", "none", "low", "medium", "high", "xhigh")
+COMPOSER_INPUT_MODES = ("text_only", "with_images", "auto")
 MERGE_STRATEGIES = ("preserve_user_content", "replace_generated_sections", "generate_new")
 SEVERITIES = ("critical", "high", "medium", "low")
 
@@ -108,7 +109,10 @@ def list_profiles() -> list[dict[str, Any]]:
             "version": doc.get("version", "1.0.0"),
             "default_ocr_models": doc.get("default_ocr_models", []),
             "default_composer_model": doc.get("default_composer_model", "TandemLLM"),
-            "default_reasoning_effort": doc.get("default_reasoning_effort", "xhigh"),
+            "default_composer_input": doc.get("default_composer_input", "text_only"),
+            "default_reasoning_effort": doc.get("default_reasoning_effort", "high"),
+            "default_verify": bool(doc.get("default_verify", False)),
+            "default_targeted_reocr": bool(doc.get("default_targeted_reocr", False)),
             "categories": doc.get("categories", []),
             "document_types": doc.get("document_types", []),
         })
@@ -155,7 +159,7 @@ def parse_bool(val: Any, default: bool) -> bool:
 
 @dataclass
 class ComposeOptions:
-    verify: bool = True
+    verify: bool = False
     detect_handwriting: bool = True
     detect_corrections: bool = True
     detect_checkboxes: bool = True
@@ -165,7 +169,7 @@ class ComposeOptions:
     preserve_signatures: bool = True
     generate_summary: bool = True
     generate_frontmatter: bool = True
-    targeted_reocr: bool = True
+    targeted_reocr: bool = False
     return_sources: bool = False
     return_discrepancies: bool = True
     return_page_markdown: bool = False
@@ -175,7 +179,7 @@ class ComposeOptions:
     def from_dict(cls, raw: dict[str, Any] | None) -> "ComposeOptions":
         d = raw or {}
         return cls(
-            verify=parse_bool(d.get("verify"), True),
+            verify=parse_bool(d.get("verify"), False),
             detect_handwriting=parse_bool(d.get("detect_handwriting"), True),
             detect_corrections=parse_bool(d.get("detect_corrections"), True),
             detect_checkboxes=parse_bool(d.get("detect_checkboxes"), True),
@@ -185,7 +189,7 @@ class ComposeOptions:
             preserve_signatures=parse_bool(d.get("preserve_signatures"), True),
             generate_summary=parse_bool(d.get("generate_summary"), True),
             generate_frontmatter=parse_bool(d.get("generate_frontmatter"), True),
-            targeted_reocr=parse_bool(d.get("targeted_reocr"), True),
+            targeted_reocr=parse_bool(d.get("targeted_reocr"), False),
             return_sources=parse_bool(d.get("return_sources"), False),
             return_discrepancies=parse_bool(d.get("return_discrepancies"), True),
             return_page_markdown=parse_bool(d.get("return_page_markdown"), False),
@@ -202,6 +206,7 @@ class ComposeRequest:
     raw_bytes: bytes
     mime_type: str
     filename: str
+    composer_input: str = "text_only"
     pages: Any = None
     language: str = "auto"
     profile: str = "familienablage"

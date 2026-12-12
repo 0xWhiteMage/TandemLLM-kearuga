@@ -31,6 +31,7 @@ from server.ocr_compose.reconciliation import (
     ReconciledPage,
     analyze_cross_page_continuity,
     compose_document_metadata_and_summary,
+    compose_single_pass_text_only,
     discover_composer_capabilities,
     reconcile_page_with_composer,
     repair_pages_with_composer,
@@ -38,6 +39,7 @@ from server.ocr_compose.reconciliation import (
 from server.ocr_compose.reocr import ReocrRegion, run_targeted_reocr
 from server.ocr_compose.scheduler import run_independent_ocr_models
 from server.ocr_compose.schemas import (
+    COMPOSER_INPUT_MODES,
     EFFORT_LEVELS,
     MERGE_STRATEGIES,
     ComposeError,
@@ -179,6 +181,13 @@ def validate_compose_request(
             f"Invalid reasoning_effort {req.reasoning_effort!r}; expected one of {', '.join(EFFORT_LEVELS)}.",
             stage="validating",
         )
+    if (req.composer_input or "text_only").lower() not in COMPOSER_INPUT_MODES:
+        raise ComposeError(
+            400,
+            "INVALID_COMPOSER_INPUT",
+            f"Invalid composer_input {req.composer_input!r}; expected one of {', '.join(COMPOSER_INPUT_MODES)}.",
+            stage="validating",
+        )
     if not (0.0 <= req.temperature <= 2.0):
         raise ComposeError(400, "INVALID_TEMPERATURE", "temperature must be between 0.0 and 2.0.", stage="validating")
 
@@ -256,7 +265,8 @@ async def execute_compose_pipeline(
     job.progress.models_total = len(model_ids)
     print(
         f"[ocr-compose] id={job.id} start models={model_ids} composer={req.composer_model} "
-        f"effort={req.reasoning_effort} bytes={len(req.raw_bytes)}",
+        f"composer_input={req.composer_input} effort={req.reasoning_effort} "
+        f"verify={req.options.verify} reocr={req.options.targeted_reocr} bytes={len(req.raw_bytes)}",
         flush=True,
     )
 
@@ -394,69 +404,143 @@ async def execute_compose_pipeline(
         for reg in reocr_regions:
             regions_by_page.setdefault(reg.page_index, []).append(reg)
 
-        # Stage 7: TandemLLM page-level reconciliation (Stage A)
+        # Stage 7 & 8: TandemLLM composition (single-pass text_only fast path OR multi-stage)
         job.set_stage("RECONCILING")
         t_comp = time.perf_counter()
         composer_id = req.composer_model or settings.composer_model
         caps = await discover_composer_capabilities(settings.composer_url, composer_id)
 
-        comp_sem = asyncio.Semaphore(2)
+        ci_req = (req.composer_input or "text_only").strip().lower()
+        if ci_req == "text_only":
+            use_vision = False
+        elif ci_req == "with_images":
+            use_vision = bool(caps.vision and caps.max_images >= 1)
+        else:  # "auto"
+            use_vision = bool(req.options.verify and req.options.targeted_reocr and caps.vision and caps.max_images >= 1)
+        composer_input_used = "with_images" if use_vision else "text_only"
+
         composer_pt = 0
         composer_ct = 0
+        composer_passes = 0
+        total_primary_chars = sum(len(norm_by_page[a.page_index][0].clean_markdown) for a in assets)
 
-        async def _reconcile_one(a: PageAsset) -> ReconciledPage:
-            async with comp_sem:
-                rp = await reconcile_page_with_composer(
-                    composer_url=settings.composer_url,
-                    caps=caps,
-                    asset=a,
-                    total_pages=total_pages,
-                    norm_pages=norm_by_page[a.page_index],
-                    page_discrepancies=disc_by_page[a.page_index],
-                    page_regions=regions_by_page[a.page_index],
-                    options=req.options,
-                    language_hint=req.language,
-                    reasoning_effort=req.reasoning_effort,
-                    temperature=req.temperature,
-                    timeout_s=max(request_timeout_s, 900.0),
-                )
-                job.progress.pages_verified += 1
-                job.progress.discrepancies_resolved = sum(
-                    1 for d in all_discrepancies if d.resolution.get("status") == "resolved"
-                )
-                return rp
+        def _append_composer_discrepancies(items: list[dict[str, Any]]) -> None:
+            for uitem in items:
+                id_counter[0] += 1
+                p_idx = int(uitem.get("page_index") if isinstance(uitem.get("page_index"), int) else assets[0].page_index)
+                sev = str(uitem.get("severity") or "medium").lower()
+                if sev not in ("critical", "high", "medium", "low"):
+                    sev = "medium"
+                cands = uitem.get("candidates") if isinstance(uitem.get("candidates"), list) else []
+                all_discrepancies.append(Discrepancy(
+                    id=f"discrepancy-{id_counter[0]:03d}",
+                    page_index=p_idx,
+                    type=str(uitem.get("type") or "ocr_discrepancy"),
+                    severity=sev,
+                    location={"block_type": "text", "source": "composer_comparison"},
+                    candidates=cands,
+                    reason=str(uitem.get("reason") or ""),
+                    needs_reocr=False,
+                    resolution={
+                        "status": "unresolved",
+                        "selected_value": None,
+                        "method": str(uitem.get("reason") or "manual_review_required"),
+                    },
+                ))
 
-        reconciled_pages = await asyncio.gather(*[_reconcile_one(a) for a in assets])
-        reconciled_pages.sort(key=lambda p: p.page_index)
-        for rp in reconciled_pages:
-            composer_pt += rp.prompt_tokens
-            composer_ct += rp.completion_tokens
-            for rr in rp.review_reasons:
-                if rr not in review_reasons:
-                    review_reasons.append(rr)
+        single_pass_res = None
+        if not use_vision and len(assets) <= 4 and total_primary_chars <= 22000:
+            single_pass_res = await compose_single_pass_text_only(
+                composer_url=settings.composer_url,
+                caps=caps,
+                assets=assets,
+                total_pages=total_pages,
+                norm_by_page=norm_by_page,
+                disc_by_page=disc_by_page,
+                profile_cfg=profile_cfg,
+                filename=req.filename,
+                metadata_hints=req.metadata_hints,
+                options=req.options,
+                language_pref=req.language,
+                reasoning_effort=req.reasoning_effort,
+                temperature=req.temperature,
+                timeout_s=max(request_timeout_s, 900.0),
+            )
 
-        # Stage 8: Cross-page continuity (Stage B) + Document-level metadata & summary (Stage C)
-        job.set_stage("COMPOSING")
-        cross_page = analyze_cross_page_continuity(reconciled_pages)
-        meta, summary_md, doc_reasons, doc_pt, doc_ct, _doc_ms = await compose_document_metadata_and_summary(
-            composer_url=settings.composer_url,
-            caps=caps,
-            reconciled_pages=reconciled_pages,
-            cross_page=cross_page,
-            profile_cfg=profile_cfg,
-            filename=req.filename,
-            total_pages=total_pages,
-            metadata_hints=req.metadata_hints,
-            language_pref=req.language,
-            generate_summary=req.options.generate_summary,
-            reasoning_effort=req.reasoning_effort,
-            temperature=req.temperature,
-            timeout_s=max(request_timeout_s, 600.0),
-        )
-        composer_pt += doc_pt
-        composer_ct += doc_ct
-        composer_ms = (time.perf_counter() - t_comp) * 1e3
-        job.progress.pages_composed = len(reconciled_pages)
+        if single_pass_res is not None:
+            reconciled_pages, meta, summary_md, comp_discs, doc_reasons, sp_pt, sp_ct, _sp_ms = single_pass_res
+            composer_pt += sp_pt
+            composer_ct += sp_ct
+            composer_passes = 1
+            _append_composer_discrepancies(comp_discs)
+            job.progress.pages_verified = len(reconciled_pages)
+            job.progress.pages_composed = len(reconciled_pages)
+            job.progress.discrepancies_detected = len(all_discrepancies)
+            job.progress.discrepancies_resolved = sum(
+                1 for d in all_discrepancies if d.resolution.get("status") == "resolved"
+            )
+            composer_ms = (time.perf_counter() - t_comp) * 1e3
+        else:
+            # Multi-page or vision-enabled path: parallel page reconciliation + Stage C metadata/summary
+            comp_sem = asyncio.Semaphore(4 if not use_vision else 2)
+
+            async def _reconcile_one(a: PageAsset) -> ReconciledPage:
+                async with comp_sem:
+                    rp = await reconcile_page_with_composer(
+                        composer_url=settings.composer_url,
+                        caps=caps,
+                        asset=a,
+                        total_pages=total_pages,
+                        norm_pages=norm_by_page[a.page_index],
+                        page_discrepancies=disc_by_page[a.page_index],
+                        page_regions=regions_by_page[a.page_index],
+                        options=req.options,
+                        language_hint=req.language,
+                        reasoning_effort=req.reasoning_effort,
+                        temperature=req.temperature,
+                        allow_vision=use_vision,
+                        timeout_s=max(request_timeout_s, 900.0),
+                    )
+                    job.progress.pages_verified += 1
+                    job.progress.discrepancies_resolved = sum(
+                        1 for d in all_discrepancies if d.resolution.get("status") == "resolved"
+                    )
+                    return rp
+
+            reconciled_pages = await asyncio.gather(*[_reconcile_one(a) for a in assets])
+            reconciled_pages.sort(key=lambda p: p.page_index)
+            for rp in reconciled_pages:
+                composer_pt += rp.prompt_tokens
+                composer_ct += rp.completion_tokens
+                if rp.discovered_discrepancies:
+                    _append_composer_discrepancies(rp.discovered_discrepancies)
+                for rr in rp.review_reasons:
+                    if rr not in review_reasons:
+                        review_reasons.append(rr)
+
+            job.set_stage("COMPOSING")
+            cross_page = analyze_cross_page_continuity(reconciled_pages)
+            meta, summary_md, doc_reasons, doc_pt, doc_ct, _doc_ms = await compose_document_metadata_and_summary(
+                composer_url=settings.composer_url,
+                caps=caps,
+                reconciled_pages=reconciled_pages,
+                cross_page=cross_page,
+                profile_cfg=profile_cfg,
+                filename=req.filename,
+                total_pages=total_pages,
+                metadata_hints=req.metadata_hints,
+                language_pref=req.language,
+                generate_summary=req.options.generate_summary,
+                reasoning_effort=req.reasoning_effort,
+                temperature=req.temperature,
+                timeout_s=max(request_timeout_s, 600.0),
+            )
+            composer_pt += doc_pt
+            composer_ct += doc_ct
+            composer_passes = len(reconciled_pages) + 1
+            composer_ms = (time.perf_counter() - t_comp) * 1e3
+            job.progress.pages_composed = len(reconciled_pages)
+            job.progress.discrepancies_detected = len(all_discrepancies)
 
         for rr in doc_reasons:
             if rr not in review_reasons:
@@ -584,11 +668,15 @@ async def execute_compose_pipeline(
         ocr_ct = sum(r.completion_tokens for r in model_runs) + reocr_ct
         ocr_load_ms = sum(r.load_ms for r in model_runs)
 
+        total_images_sent = sum(rp.images_sent for rp in reconciled_pages)
         model_usage = [r.usage_dict() for r in model_runs]
         model_usage.append({
             "model": composer_id,
             "role": "composer",
-            "vision_used": any(rp.inspected_vision for rp in reconciled_pages),
+            "composer_input": composer_input_used,
+            "vision_used": total_images_sent > 0,
+            "images_sent": total_images_sent,
+            "passes": composer_passes,
             "reasoning_effort": req.reasoning_effort,
             "elapsed_ms": round(composer_ms, 1),
             "prompt_tokens": composer_pt,
@@ -606,6 +694,8 @@ async def execute_compose_pipeline(
             "output_filename": output_filename_for(req.filename),
             "models": model_ids,
             "composer_model": composer_id,
+            "composer_input": composer_input_used,
+            "composer_input_requested": ci_req,
             "reasoning_effort": req.reasoning_effort,
             "document": {
                 "title": fm_json["title"],
@@ -634,7 +724,8 @@ async def execute_compose_pipeline(
                 "critical_unresolved": len(crit_unresolved),
                 "reocr_regions": len(reocr_regions),
                 "pages_verified": len(reconciled_pages),
-                "vision_verified": any(rp.inspected_vision for rp in reconciled_pages),
+                "vision_verified": total_images_sent > 0,
+                "composer_images_sent": total_images_sent,
             },
             "discrepancies": [d.to_dict() for d in all_discrepancies] if req.options.return_discrepancies else [],
             "warnings": warnings,
@@ -651,6 +742,9 @@ async def execute_compose_pipeline(
                 "ocr_completion_tokens": ocr_ct,
                 "composer_prompt_tokens": composer_pt,
                 "composer_completion_tokens": composer_ct,
+                "composer_input": composer_input_used,
+                "composer_images_sent": total_images_sent,
+                "composer_passes": composer_passes,
                 "validate_ms": round(validate_in_ms, 1),
                 "load_ms": round(ocr_load_ms, 1),
                 "cold_start": ocr_load_ms > 0.0,
@@ -694,7 +788,8 @@ async def execute_compose_pipeline(
 
         print(
             f"[ocr-compose] id={job.id} done status={final_stage} pages={len(reconciled_pages)} "
-            f"mode={exec_mode} disc={len(all_discrepancies)} resolved={resolved_n} "
+            f"mode={exec_mode} composer_input={composer_input_used} imgs={total_images_sent} passes={composer_passes} "
+            f"disc={len(all_discrepancies)} resolved={resolved_n} "
             f"reocr={len(reocr_regions)} review={review_required} elapsed_ms={elapsed_ms:.0f}",
             flush=True,
         )

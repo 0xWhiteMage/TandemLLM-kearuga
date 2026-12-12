@@ -4,8 +4,11 @@ default_ocr_models:
   - lightonocr-3-4b
   - ocria-1
 default_composer_model: TandemLLM
-default_reasoning_effort: xhigh
+default_composer_input: text_only
+default_reasoning_effort: high
 default_temperature: 0.0
+default_verify: false
+default_targeted_reocr: false
 
 composition:
   max_ocr_models: 3

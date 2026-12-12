@@ -54,6 +54,8 @@ class ReconciledPage:
     completion_tokens: int = 0
     elapsed_ms: float = 0.0
     inspected_vision: bool = False
+    images_sent: int = 0
+    discovered_discrepancies: list[dict[str, Any]] = field(default_factory=list)
 
 
 def extract_json_object(text: str) -> dict[str, Any]:
@@ -242,9 +244,10 @@ async def reconcile_page_with_composer(
     language_hint: str,
     reasoning_effort: str,
     temperature: float,
+    allow_vision: bool = False,
     timeout_s: float = 900.0,
 ) -> ReconciledPage:
-    """Stage A: Reconcile one page from independent OCR runs + native text + re-OCR + vision."""
+    """Stage A: Reconcile one page from independent OCR runs (+ optional vision when `allow_vision=True`)."""
     if asset.is_blank and all(not p.clean_markdown.strip() for p in norm_pages):
         return ReconciledPage(
             page_index=asset.page_index,
@@ -253,12 +256,13 @@ async def reconcile_page_with_composer(
         )
 
     sys_prompt = load_prompt("reconciliation")
+    use_vision_now = bool(allow_vision and caps.vision and caps.max_images >= 1)
 
     # Build rich structured text payload for this page
     sections: list[str] = [
         f"## Page Context\n- Original page number (1-based): {asset.page_index + 1} of {total_pages}",
         f"- Requested language: {language_hint}",
-        f"- Vision images attached: {'yes (original page + high-res crops below)' if caps.vision else 'no'}",
+        f"- Composer input mode: {'with_images (original page + high-res crops attached)' if use_vision_now else 'text_only (NO PDF or image input attached — compare OCR texts only; never claim visual inspection)'}",
         f"- Options: preserve_tables={options.preserve_tables}, detect_checkboxes={options.detect_checkboxes}, "
         f"detect_handwriting={options.detect_handwriting}, detect_corrections={options.detect_corrections}, "
         f"preserve_headers={options.preserve_headers}, preserve_footers={options.preserve_footers}, "
@@ -307,7 +311,8 @@ async def reconcile_page_with_composer(
 
     text_prompt = "\n\n".join(sections)
     inspected_vision = False
-    if caps.vision and caps.max_images >= 1:
+    images_sent = 0
+    if use_vision_now:
         content_parts: list[dict[str, Any]] = []
         # Attach original rendered page image (capped at 1600px for crisp visual inspection)
         pg_jpg, _, _, pg_mime = await asyncio.to_thread(resize_for_model, asset.ref_bytes, 1600, jpeg_quality=90)
@@ -315,6 +320,7 @@ async def reconcile_page_with_composer(
             "type": "image_url",
             "image_url": {"url": f"data:{pg_mime};base64,{base64.b64encode(pg_jpg).decode('ascii')}"},
         })
+        images_sent += 1
         # Attach up to min(4, max_images - 1) high-resolution disputed crops
         max_crops = max(0, min(4, caps.max_images - 1))
         for reg in page_regions[:max_crops]:
@@ -323,6 +329,7 @@ async def reconcile_page_with_composer(
                 "type": "image_url",
                 "image_url": {"url": f"data:{cr_mime};base64,{base64.b64encode(cr_jpg).decode('ascii')}"},
             })
+            images_sent += 1
         content_parts.append({"type": "text", "text": text_prompt})
         user_content: Any = content_parts
         inspected_vision = True
@@ -387,6 +394,7 @@ async def reconcile_page_with_composer(
             completion_tokens=ct,
             elapsed_ms=elapsed_ms,
             inspected_vision=inspected_vision,
+            images_sent=images_sent,
         )
 
     verified_md = str(parsed.get("verified_markdown") or "").strip()
@@ -434,6 +442,7 @@ async def reconcile_page_with_composer(
                 "selected_value": item.get("selected_value"),
                 "method": method,
             }
+    discovered_discs: list[dict[str, Any]] = []
     for item in parsed.get("unresolved_discrepancies") or []:
         if not isinstance(item, dict):
             continue
@@ -444,6 +453,8 @@ async def reconcile_page_with_composer(
                 "selected_value": None,
                 "method": str(item.get("reason") or "manual_review_required"),
             }
+        elif item.get("reason") or item.get("type"):
+            discovered_discs.append(dict(item, page_index=asset.page_index))
 
     if not verified_md:
         verified_md = norm_pages[0].clean_markdown
@@ -461,6 +472,8 @@ async def reconcile_page_with_composer(
         completion_tokens=ct,
         elapsed_ms=elapsed_ms,
         inspected_vision=inspected_vision,
+        images_sent=images_sent,
+        discovered_discrepancies=discovered_discs,
     )
 
 
@@ -653,6 +666,235 @@ async def compose_document_metadata_and_summary(
         doc_reasons.append("document_date_uncertain")
 
     return meta, summary_md, doc_reasons, pt, ct, elapsed_ms
+
+
+def _normalize_meta_dict(
+    parsed: dict[str, Any],
+    *,
+    filename: str,
+    metadata_hints: dict[str, Any],
+    primary_lang: str,
+) -> tuple[dict[str, Any], list[str]]:
+    raw_date = parsed.get("date")
+    if isinstance(raw_date, str) and re.match(r"^\d{4}-\d{2}-\d{2}$", raw_date.strip()):
+        norm_date: str | None = raw_date.strip()
+    else:
+        norm_date = None
+
+    date_src = parsed.get("date_source")
+    if norm_date is None:
+        date_src = None
+    elif date_src not in ("document", "explicit_user_metadata", "verified_document_metadata"):
+        date_src = "document"
+
+    tags_raw = parsed.get("tags") if isinstance(parsed.get("tags"), list) else []
+    tags_norm: list[str] = []
+    for t in tags_raw:
+        s = re.sub(r"\s+", "-", str(t).strip().lower())
+        if s and s not in tags_norm:
+            tags_norm.append(s)
+
+    meta = {
+        "title": str(parsed.get("title") or filename).strip(),
+        "date": norm_date,
+        "date_source": date_src,
+        "person": str(parsed["person"]).strip() if parsed.get("person") else (metadata_hints or {}).get("person"),
+        "category": str(parsed.get("category") or (metadata_hints or {}).get("category") or "Sonstiges").strip(),
+        "subcategory": str(parsed["subcategory"]).strip() if parsed.get("subcategory") else (metadata_hints or {}).get("subcategory"),
+        "document_type": str(parsed.get("document_type") or "Sonstiges").strip(),
+        "issuer": str(parsed["issuer"]).strip() if parsed.get("issuer") else None,
+        "recipient": str(parsed["recipient"]).strip() if parsed.get("recipient") else None,
+        "language": str(parsed.get("language") or primary_lang).strip().lower() or primary_lang,
+        "tags": tags_norm,
+    }
+    doc_reasons = [str(x).strip() for x in (parsed.get("review_reasons") or []) if str(x).strip()]
+    if norm_date is None and "document_date_uncertain" not in doc_reasons:
+        doc_reasons.append("document_date_uncertain")
+    return meta, doc_reasons
+
+
+async def compose_single_pass_text_only(
+    *,
+    composer_url: str,
+    caps: ComposerCapabilities,
+    assets: list[PageAsset],
+    total_pages: int,
+    norm_by_page: dict[int, list[NormalizedPage]],
+    disc_by_page: dict[int, list[Discrepancy]],
+    profile_cfg: dict[str, Any],
+    filename: str,
+    metadata_hints: dict[str, Any],
+    options: ComposeOptions,
+    language_pref: str,
+    reasoning_effort: str,
+    temperature: float,
+    timeout_s: float = 900.0,
+) -> tuple[list[ReconciledPage], dict[str, Any], str, list[dict[str, Any]], list[str], int, int, float] | None:
+    """Single-pass strictly text-only TandemLLM reconciliation + metadata + summary (ZERO images).
+
+    Eliminates redundant per-page + document-level double passes for typical 1-4 page documents.
+    Returns `None` if parsing fails or any requested page is missing/severely truncated so the
+    caller can cleanly fall back to per-page text-only reconciliation.
+    """
+    sys_prompt = load_prompt("single_pass_text_only")
+    primary_lang = language_pref.strip().lower() if (language_pref and language_pref != "auto") else "de"
+
+    page_sections: list[str] = []
+    for a in assets:
+        p_lines = [f"### Page {a.page_index + 1} (page_index={a.page_index})"]
+        if a.is_blank and all(not p.clean_markdown.strip() for p in norm_by_page[a.page_index]):
+            p_lines.append("[Blank page]")
+            page_sections.append("\n".join(p_lines))
+            continue
+        if a.native_text and a.native_text_quality == "usable":
+            p_lines.append(f"Native PDF text layer (usable):\n```text\n{a.native_text[:8000]}\n```")
+        for idx, npg in enumerate(norm_by_page[a.page_index]):
+            role = "Primary OCR" if idx == 0 else f"Independent OCR #{idx + 1}"
+            flags_s = f" [flags: {', '.join(npg.flags)}]" if npg.flags else ""
+            p_lines.append(f"#### `{npg.model}` ({role}){flags_s}\n```markdown\n{npg.clean_markdown}\n```")
+        p_discs = disc_by_page.get(a.page_index) or []
+        if p_discs:
+            p_lines.append(
+                "Detected discrepancies:\n```json\n"
+                + json.dumps([d.to_dict() for d in p_discs], ensure_ascii=False)
+                + "\n```"
+            )
+        page_sections.append("\n\n".join(p_lines))
+
+    user_prompt = (
+        f"## Document Context\n"
+        f"- Composer input mode: `text_only` (NO PDF or image input provided)\n"
+        f"- Source filename: `{filename}`\n"
+        f"- Total PDF pages: {total_pages}; selected 0-based indices: {[a.page_index for a in assets]}\n"
+        f"- Requested language: `{language_pref}`\n"
+        f"- Generate summary: {options.generate_summary}\n"
+        f"- Options: preserve_tables={options.preserve_tables}, detect_checkboxes={options.detect_checkboxes}, "
+        f"detect_handwriting={options.detect_handwriting}, detect_corrections={options.detect_corrections}, "
+        f"preserve_headers={options.preserve_headers}, preserve_footers={options.preserve_footers}, "
+        f"preserve_signatures={options.preserve_signatures}\n"
+        f"- Caller metadata hints: {json.dumps(metadata_hints or {}, ensure_ascii=False)}\n\n"
+        f"## Allowed Classification Taxonomy\n"
+        f"- Categories: {json.dumps(profile_cfg.get('categories', []), ensure_ascii=False)}\n"
+        f"- Document types: {json.dumps(profile_cfg.get('document_types', []), ensure_ascii=False)}\n\n"
+        f"## Independent OCR Outputs By Page\n\n"
+        + "\n\n".join(page_sections)
+        + "\n\n## Required JSON Response Schema\n"
+        "Return ONLY one JSON object:\n"
+        "{\n"
+        '  "title": "Specific descriptive document title in document language",\n'
+        '  "date": "YYYY-MM-DD or null",\n'
+        '  "date_source": "document | explicit_user_metadata | verified_document_metadata | null",\n'
+        '  "person": "Person name or null",\n'
+        '  "category": "Category from taxonomy",\n'
+        '  "subcategory": "Subcategory or null",\n'
+        '  "document_type": "Document type from taxonomy",\n'
+        '  "issuer": "Issuing institution or null",\n'
+        '  "recipient": "Intended recipient or null",\n'
+        '  "language": "ISO 639-1 code",\n'
+        '  "tags": ["lowercase", "deduplicated", "tags"],\n'
+        '  "summary_markdown": "Concise factual summary Markdown using ### subsections only when relevant non-empty content exists (omit outer ## Zusammenfassung/## Summary). Empty string if generate_summary is false.",\n'
+        '  "pages": [\n'
+        '    {"page_index": 0, "verified_markdown": "Complete verbatim reconciled Markdown for this page (use ####/##### headings, never include ### Seite N wrapper)", "page_facts": ["key facts"]}\n'
+        "  ],\n"
+        '  "resolved_discrepancies": [{"id": "discrepancy-001", "selected_value": "...", "method": "ocr_comparison|native_text|consensus|contextual"}],\n'
+        '  "unresolved_discrepancies": [{"id": "optional", "page_index": 0, "type": "numeric_mismatch|date_mismatch|checkbox_mismatch|handwriting_uncertain|text_mismatch", "severity": "critical|high|medium|low", "candidates": [{"model": "...", "value": "..."}], "reason": "short factual reason"}],\n'
+        '  "review_reasons": ["zero or more canonical reason codes"]\n'
+        "}"
+    )
+
+    raw_out, pt, ct, elapsed_ms = await _call_composer(
+        base_url=composer_url,
+        model_id=caps.model_id,
+        system_prompt=sys_prompt,
+        user_content=user_prompt,
+        reasoning_effort=reasoning_effort,
+        supported_efforts=caps.effort_levels,
+        temperature=temperature,
+        max_tokens=min(32768, caps.max_output or 32768),
+        structured_json=caps.structured,
+        answer_reserve=14336,
+        timeout_s=timeout_s,
+    )
+
+    try:
+        parsed = extract_json_object(raw_out)
+    except ValueError:
+        return None
+
+    pages_raw = parsed.get("pages")
+    if not isinstance(pages_raw, list):
+        return None
+    by_idx: dict[int, dict[str, Any]] = {}
+    for item in pages_raw:
+        if isinstance(item, dict) and isinstance(item.get("page_index"), int):
+            by_idx[item["page_index"]] = item
+
+    # Verify every requested page is present and not severely truncated
+    reconciled: list[ReconciledPage] = []
+    lang_out = str(parsed.get("language") or primary_lang).strip().lower()[:8] or primary_lang
+    for a in assets:
+        item = by_idx.get(a.page_index)
+        if a.is_blank and all(not p.clean_markdown.strip() for p in norm_by_page[a.page_index]):
+            reconciled.append(ReconciledPage(
+                page_index=a.page_index,
+                verified_markdown="[Leere Seite]" if lang_out != "en" else "[Blank page]",
+                language=lang_out,
+                inspected_vision=False,
+                images_sent=0,
+            ))
+            continue
+        if item is None:
+            return None
+        vmd = str(item.get("verified_markdown") or "").strip()
+        src_len = len(norm_by_page[a.page_index][0].clean_markdown)
+        if not vmd or (src_len >= 400 and len(vmd) < src_len * 0.40):
+            return None
+        facts = [str(x).strip() for x in (item.get("page_facts") or []) if str(x).strip()]
+        reconciled.append(ReconciledPage(
+            page_index=a.page_index,
+            verified_markdown=vmd,
+            language=lang_out,
+            page_facts=facts,
+            inspected_vision=False,
+            images_sent=0,
+        ))
+
+    # Apply discrepancy resolutions onto any pre-detected deterministic discrepancies
+    all_disc_map = {d.id: d for plist in disc_by_page.values() for d in plist}
+    for ritem in parsed.get("resolved_discrepancies") or []:
+        if not isinstance(ritem, dict):
+            continue
+        d_obj = all_disc_map.get(str(ritem.get("id") or ""))
+        if d_obj is not None:
+            method = str(ritem.get("method") or "ocr_comparison")
+            if method == "visual_inspection":
+                method = "ocr_comparison"
+            d_obj.resolution = {
+                "status": "resolved",
+                "selected_value": ritem.get("selected_value"),
+                "method": method,
+            }
+
+    discovered_unresolved: list[dict[str, Any]] = []
+    for uitem in parsed.get("unresolved_discrepancies") or []:
+        if not isinstance(uitem, dict):
+            continue
+        d_obj = all_disc_map.get(str(uitem.get("id") or ""))
+        if d_obj is not None:
+            d_obj.resolution = {
+                "status": "unresolved",
+                "selected_value": None,
+                "method": str(uitem.get("reason") or "manual_review_required"),
+            }
+        elif uitem.get("reason") or uitem.get("type"):
+            discovered_unresolved.append(uitem)
+
+    meta, doc_reasons = _normalize_meta_dict(
+        parsed, filename=filename, metadata_hints=metadata_hints, primary_lang=primary_lang
+    )
+    summary_md = str(parsed.get("summary_markdown") or "").strip() if options.generate_summary else ""
+    summary_md = re.sub(r"^##\s+(?:Zusammenfassung|Summary|الملخص)\s*\n+", "", summary_md, flags=re.IGNORECASE).strip()
+    return reconciled, meta, summary_md, discovered_unresolved, doc_reasons, pt, ct, elapsed_ms
 
 
 async def repair_pages_with_composer(
