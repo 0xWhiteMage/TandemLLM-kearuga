@@ -108,9 +108,19 @@ resp = client.chat.completions.create(
 print(resp.choices[0].message.content)
 ```
 
-### 3. Discovery & Lifecycle Controls
+### 3. Discovery, Live Configuration & Lifecycle Controls
 
-- `GET /v1/models` — OpenAI-compatible model list with live `tandem_ocr` loaded/idle metadata.
-- `GET /v1/ocr/status` & `GET /health` — Live pool status, `MemAvailable`, loaded PIDs/ports, idle timers, and load/unload counters.
+- `GET /v1/models` — OpenAI-compatible model list with `name`, `context_length`, `max_output_tokens`, `input_modalities: ["text", "image"]`, and live `tandem_ocr` loaded/idle metadata (disabled models are omitted).
+- `GET /v1/ocr/status` & `GET /health` — Live pool status, `MemAvailable`, loaded PIDs/ports, idle timers, and cumulative per-model document/page/token/error counters.
+- `GET /v1/ocr/config` — Live gateway policy and per-model settings snapshot.
+- `PUT /v1/ocr/config` & `PATCH /v1/ocr/config` — Validate, apply live, and atomically persist gateway (`default_model`, `max_loaded`, `idle_timeout_s`, `mem_floor_gb`, `max_pages`, `max_doc_mb`, `request_timeout_s`, `allow_private_urls`) and per-model (`enabled`, `dpi`, `max_edge`, `parallel`, `max_len`, `default_max_tokens`, `drafter`, `reasoning_effort`, `strip_markdown_fence`, `mem_ceiling_gib`, `mem_peak_gib`, `default_prompt`) overrides to `--override-config` (default `~/.tandem-ocr/config-override.json`). Lowering `max_loaded` or disabling a loaded model immediately evicts excess idle workers.
 - `POST /v1/ocr/load` — Explicitly pre-warm a model: `{"model": "lightonocr-3-1b"}`.
 - `POST /v1/ocr/unload` — Explicitly unload one idle model (`{"model": "lightonocr-3-1b"}`) or all idle models (`{"all": true}`).
+
+### 4. TandemApp Unified `/v1` Integration
+
+Register the gateway as a loopback backend in TandemApp (`TANDEM_BACKENDS=engine,ocr`, `TANDEM_BACKEND_OCR_KIND=generic`, `TANDEM_BACKEND_OCR_URL=http://127.0.0.1:8100/v1`) to expose all OCR routes through the single authenticated TandemApp `/v1` endpoint:
+
+- **Single endpoint:** Clients call `GET /v1/models`, `POST /v1/chat/completions`, `POST /v1/ocr`, `GET /v1/ocr/status`, `POST /v1/ocr/load`, `POST /v1/ocr/unload`, `GET /v1/ocr/metrics`, and `GET|PUT /v1/ocr/config` with standard TandemApp Bearer API tokens or user sessions.
+- **Metrics & ledger:** TandemApp records every `/v1/ocr` request and OCR-routed `/v1/chat/completions` vision request in `ledger.sqlite3` (`requests` + `ocr_events`) and Prometheus (`qse_ocr_requests_total`, `qse_ocr_documents_total`, `qse_ocr_pages_total`, `qse_ocr_tokens_total`, `qse_ocr_bytes_total`, `qse_ocr_cold_loads_total`, `qse_ocr_duration_seconds`, `qse_ocr_page_seconds`).
+- **Dashboard UI (`Fleet -> OCR`):** Provides per-token, per-model, and recent-document analytics, live worker pool load/unload controls, persistent gateway and per-model configuration editors, and an inline PDF/image quick tester.
