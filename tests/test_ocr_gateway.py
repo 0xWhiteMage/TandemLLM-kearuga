@@ -233,6 +233,57 @@ def test_lazy_load_single_flight_lru_eviction_and_idle_reaper():
                     r_bad = await cli.post("/v1/ocr", json=bad_payload)
                     assert r_bad.status_code == 400, (bad_payload, r_bad.status_code, r_bad.text)
 
+                # Enriched usage_info fields + cumulative gateway status stats
+                u_mp = r_mp.json()["usage_info"]
+                assert u_mp["input_type"] == "image"
+                assert u_mp["total_tokens"] == u_mp["prompt_tokens"] + u_mp["completion_tokens"]
+                assert u_mp["chars_extracted"] > 0
+                assert "pages_per_sec" in u_mp and "cold_start" in u_mp
+                st_after = (await cli.get("/v1/ocr/status")).json()
+                assert st_after["models"]["m-fast"]["docs_total"] >= 1
+                assert st_after["models"]["m-fast"]["pages_total"] >= 1
+
+                # /v1/models cards include modalities & display metadata for proxy discovery
+                cards = (await cli.get("/v1/models")).json()["data"]
+                assert all(c["input_modalities"] == ["text", "image"] for c in cards)
+                assert all(c["name"] and c["context_length"] and c["max_output_tokens"] for c in cards)
+
+                # Live config GET + PUT + validation + persistence + cap enforcement + disable unload
+                cfg0 = (await cli.get("/v1/ocr/config")).json()
+                assert cfg0["gateway"]["max_loaded"] == 2
+                assert cfg0["models"]["m-fast"]["enabled"] is True
+
+                r_bad_cfg = await cli.put("/v1/ocr/config", json={"gateway": {"max_loaded": 99}})
+                assert r_bad_cfg.status_code == 400
+
+                # Load a 2nd model then lower max_loaded to 1 -> auto-evicts LRU idle model
+                await cli.post("/v1/ocr/load", json={"model": "m-mid"})
+                assert pool.status_snapshot()["loaded_count"] == 2
+                r_cap = await cli.put("/v1/ocr/config", json={
+                    "gateway": {"max_loaded": 1, "idle_timeout_s": 1800, "max_pages": 32},
+                    "models": {"m-mid": {"dpi": 240, "default_max_tokens": 2048}},
+                })
+                assert r_cap.status_code == 200, r_cap.text
+                body_cap = r_cap.json()
+                assert body_cap["gateway"]["max_loaded"] == 1
+                assert body_cap["gateway"]["idle_timeout_s"] == 1800.0
+                assert body_cap["gateway"]["max_pages"] == 32
+                assert body_cap["models"]["m-mid"]["dpi"] == 240
+                assert pool.status_snapshot()["loaded_count"] == 1
+
+                # Disabling a model unloads it, removes it from /v1/models, and refuses requests (403)
+                r_dis = await cli.put("/v1/ocr/config", json={"models": {"m-fast": {"enabled": False}}})
+                assert r_dis.status_code == 200
+                cards_dis = [c["id"] for c in (await cli.get("/v1/models")).json()["data"]]
+                assert "m-fast" not in cards_dis
+                r_ref = await cli.post("/v1/ocr/load", json={"model": "m-fast"})
+                assert r_ref.status_code == 403
+                # Re-enable m-fast and restore max_loaded=2
+                await cli.put("/v1/ocr/config", json={
+                    "gateway": {"max_loaded": 2},
+                    "models": {"m-fast": {"enabled": True}},
+                })
+
                 # Memory floor refusal when MemAvailable too low
                 mem[0] = 10.0
                 await pool.unload(unload_all=True)

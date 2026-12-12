@@ -386,16 +386,34 @@ class ModelSpec:
     aliases: list[str] = field(default_factory=list)
     extra_args: list[str] = field(default_factory=list)
     env: dict[str, str] = field(default_factory=dict)
+    enabled: bool = True
+    _prompt_customized: bool = False
 
     def resolved_dir(self) -> str:
         return os.path.expanduser(self.model_dir)
 
     def resolved_default_prompt(self) -> str:
+        if self._prompt_customized:
+            return self.default_prompt
         if self.prompt_file:
             p = os.path.join(self.resolved_dir(), self.prompt_file)
             if os.path.isfile(p):
                 return Path(p).read_text(encoding="utf-8").strip()
         return self.default_prompt
+
+
+@dataclass
+class RuntimeConfig:
+    request_timeout_s: float = 600.0
+    max_doc_mb: int = 64
+    max_pages: int = 64
+    allow_private_urls: bool = False
+    config_path: str = ""
+    override_path: str | None = None
+
+    @property
+    def max_doc_bytes(self) -> int:
+        return int(self.max_doc_mb) * (1 << 20)
 
 
 @dataclass
@@ -448,6 +466,7 @@ def load_catalog(config_path: str) -> tuple[dict[str, ModelSpec], dict[str, str]
             aliases=list(entry.get("aliases") or []),
             extra_args=list(entry.get("extra_args") or []),
             env=dict(entry.get("env") or {}),
+            enabled=bool(entry.get("enabled", True)),
         )
         specs[mid] = spec
         aliases[mid.lower()] = mid
@@ -457,6 +476,39 @@ def load_catalog(config_path: str) -> tuple[dict[str, ModelSpec], dict[str, str]
     if default_model:
         aliases.setdefault("default", default_model)
     return specs, aliases, default_model, defaults
+
+
+def load_override_file(path: str | None) -> dict[str, Any]:
+    """Read optional JSON runtime override file if present."""
+    if not path:
+        return {}
+    expanded = os.path.expanduser(path)
+    if not os.path.isfile(expanded):
+        return {}
+    try:
+        with open(expanded, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except Exception as exc:
+        print(f"[ocr-gw] warning: could not read override config {expanded}: {exc}", flush=True)
+        return {}
+
+
+def save_override_file(path: str | None, data: dict[str, Any]) -> None:
+    """Atomically write runtime configuration overrides to disk."""
+    if not path:
+        return
+    expanded = os.path.expanduser(path)
+    parent = os.path.dirname(expanded)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp = f"{expanded}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    with contextlib.suppress(OSError):
+        os.chmod(tmp, 0o600)
+    os.replace(tmp, expanded)
 
 
 class WorkerPool:
@@ -502,15 +554,54 @@ class WorkerPool:
         self._loading: dict[str, asyncio.Future] = {}
         self._load_counts: dict[str, int] = {k: 0 for k in specs}
         self._unload_counts: dict[str, int] = {k: 0 for k in specs}
+        self._stats: dict[str, dict[str, Any]] = {
+            k: {
+                "docs": 0,
+                "pages": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "doc_bytes": 0,
+                "elapsed_ms": 0.0,
+                "errors": 0,
+            }
+            for k in specs
+        }
         self._reaper_task: asyncio.Task | None = None
 
-    def resolve(self, model_name: str | None) -> ModelSpec:
+    def resolve(self, model_name: str | None, *, allow_disabled: bool = False) -> ModelSpec:
         key = (model_name or self.default_model or "").strip().lower()
         mid = self.aliases.get(key)
         if not mid or mid not in self.specs:
             known = ", ".join(sorted(self.specs))
             raise HTTPException(status_code=404, detail=f"unknown OCR model {model_name!r}; available: {known}")
-        return self.specs[mid]
+        spec = self.specs[mid]
+        if not allow_disabled and not spec.enabled:
+            raise HTTPException(status_code=403, detail=f"OCR model {spec.id!r} is disabled")
+        return spec
+
+    def record_usage(
+        self,
+        model_id: str,
+        *,
+        pages: int = 0,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        doc_bytes: int = 0,
+        elapsed_ms: float = 0.0,
+        error: bool = False,
+    ) -> None:
+        st = self._stats.get(model_id)
+        if st is None:
+            return
+        if error:
+            st["errors"] += 1
+            return
+        st["docs"] += 1
+        st["pages"] += int(pages)
+        st["prompt_tokens"] += int(prompt_tokens)
+        st["completion_tokens"] += int(completion_tokens)
+        st["doc_bytes"] += int(doc_bytes)
+        st["elapsed_ms"] += float(elapsed_ms)
 
     def _free_port(self) -> int:
         used = {w.port for w in self._workers.values() if w.is_alive()}
@@ -754,7 +845,7 @@ class WorkerPool:
         unloaded: list[str] = []
         async with self._lock:
             self._reap_dead_locked()
-            targets = list(self._workers.keys()) if unload_all else [self.resolve(model_name).id]
+            targets = list(self._workers.keys()) if unload_all else [self.resolve(model_name, allow_disabled=True).id]
             for mid in targets:
                 w = self._workers.get(mid)
                 if w is None:
@@ -793,6 +884,266 @@ class WorkerPool:
 
         self._reaper_task = asyncio.create_task(_loop())
 
+    def restart_reaper(self) -> None:
+        if self._reaper_task is not None:
+            self._reaper_task.cancel()
+            self._reaper_task = None
+        with contextlib.suppress(RuntimeError):
+            asyncio.get_running_loop()
+            self.start_reaper()
+
+    async def enforce_max_loaded(self) -> list[str]:
+        """Evict excess idle LRU workers if `max_loaded` was lowered."""
+        evicted: list[str] = []
+        async with self._lock:
+            self._reap_dead_locked()
+            while len(self._workers) > self.max_loaded:
+                victim = self._pick_lru_idle_locked()
+                if victim is None:
+                    break
+                self._workers.pop(victim.spec.id, None)
+                await self._stop_worker(victim, reason="config-cap")
+                evicted.append(victim.spec.id)
+        return evicted
+
+    def _rebuild_aliases(self) -> None:
+        new_aliases: dict[str, str] = {}
+        for mid, spec in self.specs.items():
+            new_aliases[mid.lower()] = mid
+            for al in spec.aliases:
+                new_aliases[str(al).lower()] = mid
+        if self.default_model and self.default_model in self.specs:
+            new_aliases["default"] = self.default_model
+        self.aliases = new_aliases
+
+    def config_snapshot(self, runtime: RuntimeConfig) -> dict[str, Any]:
+        models_cfg: dict[str, Any] = {}
+        for mid, spec in self.specs.items():
+            w = self._workers.get(mid)
+            models_cfg[mid] = {
+                "id": spec.id,
+                "label": spec.label,
+                "enabled": spec.enabled,
+                "loaded": bool(w is not None and w.is_alive()),
+                "dpi": spec.dpi,
+                "max_edge": spec.max_edge,
+                "parallel": spec.parallel,
+                "max_len": spec.max_len,
+                "default_max_tokens": spec.default_max_tokens,
+                "drafter": spec.drafter,
+                "reasoning_effort": spec.reasoning_effort,
+                "default_prompt": spec.resolved_default_prompt(),
+                "strip_markdown_fence": spec.strip_markdown_fence,
+                "modes": list(spec.modes),
+                "aliases": list(spec.aliases),
+                "need_gb": spec.need_gb,
+                "mem_ceiling_gib": spec.mem_ceiling_gib,
+                "mem_peak_gib": spec.mem_peak_gib,
+            }
+        return {
+            "config_path": runtime.config_path,
+            "override_path": runtime.override_path,
+            "gateway": {
+                "default_model": self.default_model,
+                "max_loaded": self.max_loaded,
+                "idle_timeout_s": self.idle_timeout_s,
+                "mem_floor_gb": self.mem_floor_gb,
+                "max_pages": runtime.max_pages,
+                "max_doc_mb": runtime.max_doc_mb,
+                "request_timeout_s": runtime.request_timeout_s,
+                "allow_private_urls": runtime.allow_private_urls,
+            },
+            "models": models_cfg,
+        }
+
+    def _export_overrides(self, runtime: RuntimeConfig) -> dict[str, Any]:
+        return {
+            "gateway": {
+                "default_model": self.default_model,
+                "max_loaded": self.max_loaded,
+                "idle_timeout_s": self.idle_timeout_s,
+                "mem_floor_gb": self.mem_floor_gb,
+                "max_pages": runtime.max_pages,
+                "max_doc_mb": runtime.max_doc_mb,
+                "request_timeout_s": runtime.request_timeout_s,
+                "allow_private_urls": runtime.allow_private_urls,
+            },
+            "models": {
+                mid: {
+                    "enabled": spec.enabled,
+                    "dpi": spec.dpi,
+                    "max_edge": spec.max_edge,
+                    "parallel": spec.parallel,
+                    "max_len": spec.max_len,
+                    "default_max_tokens": spec.default_max_tokens,
+                    "drafter": spec.drafter,
+                    "reasoning_effort": spec.reasoning_effort,
+                    "strip_markdown_fence": spec.strip_markdown_fence,
+                    "mem_ceiling_gib": spec.mem_ceiling_gib,
+                    "mem_peak_gib": spec.mem_peak_gib,
+                    **({"default_prompt": spec.default_prompt} if spec._prompt_customized else {}),
+                }
+                for mid, spec in self.specs.items()
+            },
+        }
+
+    async def apply_config(
+        self,
+        patch: dict[str, Any],
+        runtime: RuntimeConfig,
+        *,
+        persist: bool = True,
+    ) -> dict[str, Any]:
+        """Validate and apply live gateway + per-model configuration updates."""
+        if not isinstance(patch, dict):
+            raise HTTPException(status_code=400, detail="config payload must be a JSON object")
+
+        gw = patch.get("gateway")
+        models_patch = patch.get("models")
+        reload_changed = bool(patch.get("reload_changed", False))
+
+        if gw is not None and not isinstance(gw, dict):
+            raise HTTPException(status_code=400, detail="'gateway' must be a JSON object")
+        if models_patch is not None and not isinstance(models_patch, dict):
+            raise HTTPException(status_code=400, detail="'models' must be a JSON object")
+
+        # Validate everything before mutating live state.
+        new_gw: dict[str, Any] = {}
+        if gw:
+            if "default_model" in gw and gw["default_model"] is not None:
+                dm = str(gw["default_model"]).strip()
+                if dm not in self.specs:
+                    raise HTTPException(status_code=400, detail=f"unknown default_model {dm!r}")
+                new_gw["default_model"] = dm
+            if "max_loaded" in gw and gw["max_loaded"] is not None:
+                new_gw["max_loaded"] = _parse_int(gw["max_loaded"], "max_loaded", lo=1, hi=8)
+            if "idle_timeout_s" in gw and gw["idle_timeout_s"] is not None:
+                new_gw["idle_timeout_s"] = _parse_float(gw["idle_timeout_s"], "idle_timeout_s", lo=10.0, hi=86400.0)
+            if "mem_floor_gb" in gw and gw["mem_floor_gb"] is not None:
+                new_gw["mem_floor_gb"] = _parse_float(gw["mem_floor_gb"], "mem_floor_gb", lo=0.0, hi=100.0)
+            if "max_pages" in gw and gw["max_pages"] is not None:
+                new_gw["max_pages"] = _parse_int(gw["max_pages"], "max_pages", lo=1, hi=500)
+            if "max_doc_mb" in gw and gw["max_doc_mb"] is not None:
+                new_gw["max_doc_mb"] = _parse_int(gw["max_doc_mb"], "max_doc_mb", lo=1, hi=512)
+            if "request_timeout_s" in gw and gw["request_timeout_s"] is not None:
+                new_gw["request_timeout_s"] = _parse_float(gw["request_timeout_s"], "request_timeout_s", lo=10.0, hi=3600.0)
+            if "allow_private_urls" in gw and gw["allow_private_urls"] is not None:
+                new_gw["allow_private_urls"] = bool(gw["allow_private_urls"])
+
+        validated_models: dict[str, dict[str, Any]] = {}
+        if models_patch:
+            for mid, mp in models_patch.items():
+                if mid not in self.specs:
+                    raise HTTPException(status_code=400, detail=f"unknown OCR model {mid!r}")
+                if not isinstance(mp, dict):
+                    raise HTTPException(status_code=400, detail=f"config for {mid!r} must be a JSON object")
+                vm: dict[str, Any] = {}
+                if "enabled" in mp and mp["enabled"] is not None:
+                    vm["enabled"] = bool(mp["enabled"])
+                if "dpi" in mp and mp["dpi"] is not None:
+                    vm["dpi"] = _parse_int(mp["dpi"], f"{mid}.dpi", lo=36, hi=600)
+                if "max_edge" in mp and mp["max_edge"] is not None:
+                    vm["max_edge"] = _parse_int(mp["max_edge"], f"{mid}.max_edge", lo=0, hi=4096)
+                if "parallel" in mp and mp["parallel"] is not None:
+                    vm["parallel"] = _parse_int(mp["parallel"], f"{mid}.parallel", lo=1, hi=16)
+                if "max_len" in mp and mp["max_len"] is not None:
+                    vm["max_len"] = _parse_int(mp["max_len"], f"{mid}.max_len", lo=1024, hi=131072)
+                if "default_max_tokens" in mp and mp["default_max_tokens"] is not None:
+                    vm["default_max_tokens"] = _parse_int(mp["default_max_tokens"], f"{mid}.default_max_tokens", lo=64, hi=32768)
+                if "drafter" in mp and mp["drafter"] is not None:
+                    dr = str(mp["drafter"]).strip().lower()
+                    if dr not in ("none", "lookup"):
+                        raise HTTPException(status_code=400, detail=f"{mid}.drafter must be 'none' or 'lookup'")
+                    vm["drafter"] = dr
+                if "reasoning_effort" in mp:
+                    re_val = mp["reasoning_effort"]
+                    if re_val in (None, "", "off"):
+                        vm["reasoning_effort"] = None
+                    else:
+                        re_s = str(re_val).strip().lower()
+                        if re_s not in ("none", "low", "medium", "high"):
+                            raise HTTPException(status_code=400, detail=f"{mid}.reasoning_effort invalid: {re_s!r}")
+                        vm["reasoning_effort"] = re_s
+                if "strip_markdown_fence" in mp and mp["strip_markdown_fence"] is not None:
+                    vm["strip_markdown_fence"] = bool(mp["strip_markdown_fence"])
+                if "mem_ceiling_gib" in mp and mp["mem_ceiling_gib"] is not None:
+                    vm["mem_ceiling_gib"] = _parse_int(mp["mem_ceiling_gib"], f"{mid}.mem_ceiling_gib", lo=2, hi=110)
+                if "mem_peak_gib" in mp and mp["mem_peak_gib"] is not None:
+                    vm["mem_peak_gib"] = _parse_int(mp["mem_peak_gib"], f"{mid}.mem_peak_gib", lo=2, hi=120)
+                if "default_prompt" in mp and mp["default_prompt"] is not None:
+                    vm["default_prompt"] = str(mp["default_prompt"])
+                validated_models[mid] = vm
+
+        # Apply validated changes.
+        idle_changed = False
+        cap_lowered = False
+        if "default_model" in new_gw:
+            self.default_model = new_gw["default_model"]
+            self._rebuild_aliases()
+        if "max_loaded" in new_gw:
+            cap_lowered = new_gw["max_loaded"] < self.max_loaded
+            self.max_loaded = new_gw["max_loaded"]
+        if "idle_timeout_s" in new_gw:
+            idle_changed = new_gw["idle_timeout_s"] != self.idle_timeout_s
+            self.idle_timeout_s = new_gw["idle_timeout_s"]
+        if "mem_floor_gb" in new_gw:
+            self.mem_floor_gb = new_gw["mem_floor_gb"]
+        if "max_pages" in new_gw:
+            runtime.max_pages = new_gw["max_pages"]
+        if "max_doc_mb" in new_gw:
+            runtime.max_doc_mb = new_gw["max_doc_mb"]
+        if "request_timeout_s" in new_gw:
+            runtime.request_timeout_s = new_gw["request_timeout_s"]
+        if "allow_private_urls" in new_gw:
+            runtime.allow_private_urls = new_gw["allow_private_urls"]
+
+        spawn_fields = ("parallel", "max_len", "drafter", "reasoning_effort", "mem_ceiling_gib", "mem_peak_gib")
+        restart_required: list[str] = []
+        disabled_to_unload: list[str] = []
+        for mid, vm in validated_models.items():
+            spec = self.specs[mid]
+            spawn_changed = any(k in vm and getattr(spec, k) != vm[k] for k in spawn_fields)
+            for k, v in vm.items():
+                if k == "default_prompt":
+                    if v != spec.resolved_default_prompt():
+                        spec.default_prompt = v
+                        spec._prompt_customized = True
+                else:
+                    setattr(spec, k, v)
+            w = self._workers.get(mid)
+            if w is not None and w.is_alive():
+                if not spec.enabled:
+                    disabled_to_unload.append(mid)
+                elif spawn_changed:
+                    restart_required.append(mid)
+
+        reloaded: list[str] = []
+        evicted: list[str] = []
+        for mid in disabled_to_unload:
+            with contextlib.suppress(HTTPException):
+                evicted.extend(await self.unload(mid))
+        if cap_lowered:
+            evicted.extend(await self.enforce_max_loaded())
+        if reload_changed and restart_required:
+            remaining: list[str] = []
+            for mid in restart_required:
+                try:
+                    await self.unload(mid)
+                    reloaded.append(mid)
+                except HTTPException:
+                    remaining.append(mid)
+            restart_required = remaining
+        if idle_changed:
+            self.restart_reaper()
+        if persist and runtime.override_path:
+            save_override_file(runtime.override_path, self._export_overrides(runtime))
+
+        snap = self.config_snapshot(runtime)
+        snap["restart_required"] = restart_required
+        snap["reloaded"] = reloaded
+        snap["evicted"] = evicted
+        return snap
+
     async def shutdown(self) -> None:
         if self._reaper_task is not None:
             self._reaper_task.cancel()
@@ -813,9 +1164,14 @@ class WorkerPool:
             alive = bool(w is not None and w.is_alive())
             idle_s = round(max(0.0, now - w.last_used), 1) if alive else None
             unload_in = round(max(0.0, self.idle_timeout_s - (now - w.last_used)), 1) if (alive and w.inflight == 0) else None
+            st = self._stats.get(mid) or {}
+            docs_n = int(st.get("docs") or 0)
+            pages_n = int(st.get("pages") or 0)
+            elapsed_tot = float(st.get("elapsed_ms") or 0.0)
             models_info[mid] = {
                 "id": mid,
                 "label": spec.label,
+                "enabled": spec.enabled,
                 "loaded": alive,
                 "loading": mid in self._loading,
                 "port": w.port if alive else None,
@@ -827,10 +1183,21 @@ class WorkerPool:
                 "unload_in_s": unload_in,
                 "need_gb": spec.need_gb,
                 "parallel": spec.parallel,
+                "dpi": spec.dpi,
+                "max_edge": spec.max_edge,
+                "default_max_tokens": spec.default_max_tokens,
+                "drafter": spec.drafter,
                 "modes": spec.modes,
                 "aliases": spec.aliases,
                 "loads_total": self._load_counts.get(mid, 0),
                 "unloads_total": self._unload_counts.get(mid, 0),
+                "docs_total": docs_n,
+                "pages_total": pages_n,
+                "prompt_tokens_total": int(st.get("prompt_tokens") or 0),
+                "completion_tokens_total": int(st.get("completion_tokens") or 0),
+                "doc_bytes_total": int(st.get("doc_bytes") or 0),
+                "errors_total": int(st.get("errors") or 0),
+                "avg_ms_per_page": round(elapsed_tot / pages_n, 1) if pages_n else None,
             }
         return {
             "status": "ok",
@@ -851,9 +1218,18 @@ def build_app(
     max_doc_mb: int = 64,
     max_pages: int = 64,
     allow_private_urls: bool = False,
+    config_path: str = "",
+    override_path: str | None = None,
 ) -> FastAPI:
     """Create the FastAPI application serving OpenAI-compatible and Mistral `/v1/ocr` APIs."""
-    max_doc_bytes = int(max_doc_mb) * (1 << 20)
+    runtime = RuntimeConfig(
+        request_timeout_s=float(request_timeout_s),
+        max_doc_mb=int(max_doc_mb),
+        max_pages=int(max_pages),
+        allow_private_urls=bool(allow_private_urls),
+        config_path=config_path,
+        override_path=override_path,
+    )
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -873,17 +1249,37 @@ def build_app(
     async def ocr_status():
         return pool.status_snapshot()
 
+    @app.get("/v1/ocr/config")
+    async def ocr_config_get():
+        return pool.config_snapshot(runtime)
+
+    @app.put("/v1/ocr/config")
+    @app.patch("/v1/ocr/config")
+    async def ocr_config_put(request: Request):
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(status_code=400, detail="invalid JSON body") from None
+        return await pool.apply_config(body, runtime, persist=True)
+
     @app.get("/v1/models")
     async def list_models():
         snap = pool.status_snapshot()
         now_ts = int(time.time())
         data = []
         for mid, info in snap["models"].items():
+            spec = pool.specs[mid]
+            if not spec.enabled:
+                continue
             data.append({
                 "id": mid,
                 "object": "model",
                 "created": now_ts,
                 "owned_by": "tandem-ocr",
+                "name": spec.label,
+                "context_length": spec.max_len,
+                "max_output_tokens": spec.default_max_tokens,
+                "input_modalities": ["text", "image"],
                 "tandem_ocr": info,
             })
         return {"object": "list", "data": data}
@@ -922,7 +1318,7 @@ def build_app(
         is_stream = bool(fwd_body.get("stream", False))
 
         if is_stream:
-            client = httpx.AsyncClient(timeout=httpx.Timeout(request_timeout_s, connect=10.0))
+            client = httpx.AsyncClient(timeout=httpx.Timeout(runtime.request_timeout_s, connect=10.0))
             req = client.build_request("POST", f"{w.base_url}/v1/chat/completions", json=fwd_body)
             try:
                 upstream = await client.send(req, stream=True)
@@ -965,7 +1361,7 @@ def build_app(
 
         try:
             async def _do_chat():
-                async with httpx.AsyncClient(timeout=httpx.Timeout(request_timeout_s, connect=10.0)) as cli:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(runtime.request_timeout_s, connect=10.0)) as cli:
                     return await cli.post(f"{w.base_url}/v1/chat/completions", json=fwd_body)
 
             r = await _run_with_disconnect(_do_chat())
@@ -1002,8 +1398,8 @@ def build_app(
             if upload is None or not hasattr(upload, "read"):
                 raise HTTPException(status_code=400, detail="multipart request requires a 'file' upload")
             raw_bytes = await upload.read()
-            if len(raw_bytes) > max_doc_bytes:
-                raise HTTPException(status_code=413, detail=f"file exceeds {max_doc_mb} MiB limit")
+            if len(raw_bytes) > runtime.max_doc_bytes:
+                raise HTTPException(status_code=413, detail=f"file exceeds {runtime.max_doc_mb} MiB limit")
             mime = (getattr(upload, "content_type", None) or "").lower()
             fname = (getattr(upload, "filename", None) or "").lower()
             if not mime or mime == "application/octet-stream":
@@ -1058,7 +1454,9 @@ def build_app(
                 url = body["image_url"]
             if not url or not isinstance(url, str):
                 raise HTTPException(status_code=400, detail="missing document.document_url or document.image_url")
-            raw_bytes, mime = await fetch_document_bytes(url, max_doc_bytes, allow_private=allow_private_urls)
+            raw_bytes, mime = await fetch_document_bytes(
+                url, runtime.max_doc_bytes, allow_private=runtime.allow_private_urls
+            )
 
         spec = pool.resolve(model_name)
         dpi = int(dpi_override or spec.dpi)
@@ -1070,7 +1468,7 @@ def build_app(
                 raw_bytes,
                 dpi=dpi,
                 max_edge=spec.max_edge,
-                max_pages=max_pages,
+                max_pages=runtime.max_pages,
                 pages_param=pages_param,
             )
         else:
@@ -1084,7 +1482,7 @@ def build_app(
         w, load_ms = await pool.acquire(spec.id)
         try:
             sem = asyncio.Semaphore(max(1, spec.parallel))
-            async with httpx.AsyncClient(timeout=httpx.Timeout(request_timeout_s, connect=10.0)) as cli:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(runtime.request_timeout_s, connect=10.0)) as cli:
                 async def _run_page(item: tuple[int, bytes, int, int, str]) -> dict[str, Any]:
                     idx, img_bytes, pw, ph, img_mime = item
                     b64 = base64.b64encode(img_bytes).decode("ascii")
@@ -1181,6 +1579,18 @@ def build_app(
         c_toks = sum(r.pop("_completion_tokens") for r in results)
         page_ms = [r.pop("_elapsed_ms") for r in results]
         elapsed_ms = (time.perf_counter() - t_start) * 1e3
+        chars_extracted = sum(len(r.get("markdown") or "") for r in results)
+        pages_per_sec = round(len(results) / max(elapsed_ms / 1e3, 1e-6), 3) if results else 0.0
+        input_type = "pdf" if is_pdf else "image"
+
+        pool.record_usage(
+            spec.id,
+            pages=len(results),
+            prompt_tokens=p_toks,
+            completion_tokens=c_toks,
+            doc_bytes=len(raw_bytes),
+            elapsed_ms=elapsed_ms,
+        )
 
         return {
             "model": spec.id,
@@ -1188,12 +1598,19 @@ def build_app(
             "usage_info": {
                 "pages_processed": len(results),
                 "doc_size_bytes": len(raw_bytes),
+                "input_type": input_type,
+                "mime_type": mime or ("application/pdf" if is_pdf else "image/png"),
+                "dpi": dpi if is_pdf else 0,
+                "chars_extracted": chars_extracted,
                 "prompt_tokens": p_toks,
                 "completion_tokens": c_toks,
+                "total_tokens": p_toks + c_toks,
                 "render_ms": round(render_ms, 1),
                 "load_ms": round(load_ms, 1),
+                "cold_start": load_ms > 0.0,
                 "page_ms": page_ms,
                 "elapsed_ms": round(elapsed_ms, 1),
+                "pages_per_sec": pages_per_sec,
             },
         }
 
@@ -1202,10 +1619,15 @@ def build_app(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    default_override = os.environ.get(
+        "OCR_GW_OVERRIDE_CONFIG",
+        os.path.expanduser("~/.tandem-ocr/config-override.json"),
+    )
     p = argparse.ArgumentParser(description="TandemEngine on-demand OCR REST gateway")
     p.add_argument("--host", default=os.environ.get("OCR_GW_HOST", "0.0.0.0"))
     p.add_argument("--port", type=int, default=int(os.environ.get("OCR_GW_PORT", "8100")))
     p.add_argument("--config", default=os.environ.get("OCR_GW_CONFIG", os.path.join(repo, "ops", "ocr-models.json")))
+    p.add_argument("--override-config", default=default_override)
     p.add_argument("--repo", default=repo)
     p.add_argument("--python", default=sys.executable)
     p.add_argument("--log-dir", default=os.environ.get("OCR_GW_LOG_DIR", os.path.join(repo, "logs", "ocr-gateway")))
@@ -1222,12 +1644,41 @@ def main(argv: list[str] | None = None) -> None:
 
     a = parse_args(argv)
     specs, aliases, default_model, defaults = load_catalog(a.config)
-    max_loaded = a.max_loaded or int(os.environ.get("OCR_MAX_LOADED") or defaults.get("max_loaded", 2))
+    overrides = load_override_file(a.override_config)
+    ov_gw = overrides.get("gateway") if isinstance(overrides.get("gateway"), dict) else {}
+    ov_models = overrides.get("models") if isinstance(overrides.get("models"), dict) else {}
+
+    if isinstance(ov_gw.get("default_model"), str) and ov_gw["default_model"] in specs:
+        default_model = ov_gw["default_model"]
+        aliases["default"] = default_model
+
+    for mid, mp in ov_models.items():
+        if mid not in specs or not isinstance(mp, dict):
+            continue
+        spec = specs[mid]
+        for k in ("enabled", "dpi", "max_edge", "parallel", "max_len", "default_max_tokens",
+                  "drafter", "reasoning_effort", "strip_markdown_fence", "mem_ceiling_gib",
+                  "mem_peak_gib"):
+            if k in mp and mp[k] is not None:
+                setattr(spec, k, mp[k])
+        if "default_prompt" in mp and mp["default_prompt"] is not None:
+            spec.default_prompt = str(mp["default_prompt"])
+            spec._prompt_customized = True
+
+    max_loaded = a.max_loaded if a.max_loaded is not None else int(
+        ov_gw.get("max_loaded")
+        if ov_gw.get("max_loaded") is not None
+        else (os.environ.get("OCR_MAX_LOADED") or defaults.get("max_loaded", 2))
+    )
     idle_s = a.idle_timeout_s if a.idle_timeout_s is not None else float(
-        os.environ.get("OCR_IDLE_TIMEOUT_S") or defaults.get("idle_timeout_s", 3600)
+        ov_gw.get("idle_timeout_s")
+        if ov_gw.get("idle_timeout_s") is not None
+        else (os.environ.get("OCR_IDLE_TIMEOUT_S") or defaults.get("idle_timeout_s", 3600))
     )
     mem_floor = a.mem_floor_gb if a.mem_floor_gb is not None else float(
-        os.environ.get("OCR_MEM_FLOOR_GB") or defaults.get("mem_floor_gb", 12.0)
+        ov_gw.get("mem_floor_gb")
+        if ov_gw.get("mem_floor_gb") is not None
+        else (os.environ.get("OCR_MEM_FLOOR_GB") or defaults.get("mem_floor_gb", 12.0))
     )
     port_base = a.worker_port_base or int(os.environ.get("OCR_WORKER_PORT_BASE") or defaults.get("worker_port_base", 8111))
 
@@ -1246,10 +1697,12 @@ def main(argv: list[str] | None = None) -> None:
     )
     app = build_app(
         pool,
-        request_timeout_s=float(defaults.get("request_timeout_s", 600.0)),
-        max_doc_mb=int(defaults.get("max_doc_mb", 64)),
-        max_pages=int(defaults.get("max_pages", 64)),
-        allow_private_urls=a.allow_private_urls,
+        request_timeout_s=float(ov_gw.get("request_timeout_s") or defaults.get("request_timeout_s", 600.0)),
+        max_doc_mb=int(ov_gw.get("max_doc_mb") or defaults.get("max_doc_mb", 64)),
+        max_pages=int(ov_gw.get("max_pages") or defaults.get("max_pages", 64)),
+        allow_private_urls=bool(a.allow_private_urls or ov_gw.get("allow_private_urls", False)),
+        config_path=a.config,
+        override_path=a.override_config,
     )
     print(
         f"[ocr-gw] listening on http://{a.host}:{a.port} models={list(specs)} "
