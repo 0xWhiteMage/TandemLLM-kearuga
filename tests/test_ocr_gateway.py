@@ -284,6 +284,21 @@ def test_lazy_load_single_flight_lru_eviction_and_idle_reaper():
                     "models": {"m-fast": {"enabled": True}},
                 })
 
+                # HTTPS private-host URL must be refused cleanly with 400 (never 500 ImportError)
+                r_ssrf = await cli.post("/v1/ocr", json={
+                    "model": "m-fast",
+                    "document": {"type": "document_url", "document_url": "https://127.0.0.1:8000/health"},
+                })
+                assert r_ssrf.status_code == 400, (r_ssrf.status_code, r_ssrf.text)
+
+                # Config accepts drafter='mtp' and reasoning_effort='off' cleanly
+                r_mtp = await cli.put("/v1/ocr/config", json={
+                    "models": {"m-fast": {"drafter": "mtp", "reasoning_effort": "off"}},
+                })
+                assert r_mtp.status_code == 200, r_mtp.text
+                assert r_mtp.json()["models"]["m-fast"]["drafter"] == "mtp"
+                assert r_mtp.json()["models"]["m-fast"]["reasoning_effort"] == "off"
+
                 # Memory floor refusal when MemAvailable too low
                 mem[0] = 10.0
                 await pool.unload(unload_all=True)

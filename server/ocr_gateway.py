@@ -52,6 +52,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -1052,16 +1056,16 @@ class WorkerPool:
                     vm["default_max_tokens"] = _parse_int(mp["default_max_tokens"], f"{mid}.default_max_tokens", lo=64, hi=32768)
                 if "drafter" in mp and mp["drafter"] is not None:
                     dr = str(mp["drafter"]).strip().lower()
-                    if dr not in ("none", "lookup"):
-                        raise HTTPException(status_code=400, detail=f"{mid}.drafter must be 'none' or 'lookup'")
+                    if dr not in ("none", "lookup", "mtp"):
+                        raise HTTPException(status_code=400, detail=f"{mid}.drafter must be 'none', 'lookup', or 'mtp'")
                     vm["drafter"] = dr
                 if "reasoning_effort" in mp:
                     re_val = mp["reasoning_effort"]
-                    if re_val in (None, "", "off"):
+                    if re_val in (None, ""):
                         vm["reasoning_effort"] = None
                     else:
                         re_s = str(re_val).strip().lower()
-                        if re_s not in ("none", "low", "medium", "high"):
+                        if re_s not in ("off", "none", "low", "medium", "high"):
                             raise HTTPException(status_code=400, detail=f"{mid}.reasoning_effort invalid: {re_s!r}")
                         vm["reasoning_effort"] = re_s
                 if "strip_markdown_fence" in mp and mp["strip_markdown_fence"] is not None:
