@@ -117,10 +117,51 @@ print(resp.choices[0].message.content)
 - `POST /v1/ocr/load` — Explicitly pre-warm a model: `{"model": "lightonocr-3-1b"}`.
 - `POST /v1/ocr/unload` — Explicitly unload one idle model (`{"model": "lightonocr-3-1b"}`) or all idle models (`{"all": true}`).
 
-### 4. TandemApp Unified `/v1` Integration
+### 4. Multi-Model OCR & Document Intelligence — `POST /v1/ocr/compose`
+
+Processes PDFs or images through **1–3 independently selected OCR models**, runs deterministic discrepancy detection and targeted high-resolution regional re-OCR (350–450 DPI normalized to A4-equivalent pixel scale), reconciles each page with the local `TandemLLM` vision model (`X-Tandem: raw`, structured JSON mode, `max_reasoning_tokens` answer-reserve protection), and deterministically assembles archival Markdown with valid YAML frontmatter, a structured summary, and verbatim 1-based page transcriptions (`## Volltext` / `## Full Text`).
+
+- **Endpoints:**
+  - `POST /v1/ocr/compose` — Sync or async (`?async=true` -> `202`) composition accepting both `multipart/form-data` uploads and Mistral-compatible JSON (`document.document_url` / `document.image_url`).
+  - `GET /v1/ocr/compose/{job_id}` — Async stage & progress polling (`VALIDATING` -> `PREPARING` -> `LOADING_MODELS` -> `EXTRACTING` -> `ALIGNING` -> `VERIFYING` -> `RECOGNIZING_REGIONS` -> `RECONCILING` -> `COMPOSING` -> `VALIDATING_OUTPUT` -> `COMPLETED` / `COMPLETED_WITH_WARNINGS` / `FAILED` / `CANCELLED`).
+  - `GET /v1/ocr/compose/{job_id}/result` — Retrieve completed composition result (`200`), in-progress status (`202`), or structured error.
+  - `DELETE /v1/ocr/compose/{job_id}` — Cancel an active job or remove a finished job record and clean up temporary work directories.
+  - `GET /v1/ocr/profiles` — Discover configured composition profiles (including `familienablage`), composer capabilities, limits, and pipeline/prompt/schema versions.
+- **Resource-aware scheduling & honesty:** Models execute in true hardware parallel (`execution_mode: "parallel"`) whenever their combined memory footprint fits within `MemAvailable - mem_floor_gb` and `max_loaded` (for example, `lightonocr-3-1b` + `paddleocr-vl-1.8` achieves 1.84x wall-clock overlap on DGX Spark GB10 beside the 35B chat engine). When multiple 4B models exceed available headroom beside the primary chat engine, the scheduler executes memory-safe single-model waves (`execution_mode: "resource_scheduled"`) and reuses the warm model during targeted re-OCR to avoid eviction thrashing.
+- **Existing Markdown merge:** Passing `existing_markdown` with `merge_strategy` (`preserve_user_content` default, `replace_generated_sections`, or `generate_new`) preserves custom YAML fields, user-written sections, and wikilinks while refreshing generated summary and transcription sections without duplication.
+- **Privacy & operational logging:** All inference stays strictly local; temporary directories use `0700` permissions and are deleted in `finally`; operational logs contain only opaque job IDs, stages, model IDs, and timings (never filenames or document contents).
+
+**Multipart upload (`curl`):**
+```bash
+curl -X POST https://<host>/v1/ocr/compose \
+  -H "Authorization: Bearer <TOKEN>" \
+  -F "file=@document.pdf" \
+  -F "models=lightonocr-3-4b,ocria-1" \
+  -F "composer_model=TandemLLM" \
+  -F "reasoning_effort=xhigh" \
+  -F "temperature=0.0" \
+  -F "profile=familienablage" \
+  -F "verify=true" \
+  -F "targeted_reocr=true" \
+  -F "return_discrepancies=true"
+```
+
+**Measured 12-Page Benchmark on DGX Spark GB10 (Co-Resident Beside 35B Chat Engine):**
+
+| Configuration (Same 12-Page Suite) | Mode | Load | OCR Wall | OCR s/page | Total Wall | Notes |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| 1. `lightonocr-3-4b` alone (cold / warm) | `single` | 22.4 s / 0 s | 259.8 s / 231.5 s | 21.65 / 19.29 | 259.8 s / 231.5 s | Baseline 4B single-model |
+| 2. `ocria-1` alone (cold / warm) | `single` | 24.4 s / 0 s | 265.9 s / 236.6 s | 22.16 / 19.71 | 265.9 s / 236.6 s | Baseline OCRia-1 single-model |
+| 3. `4B` then `ocria-1` sequential (cold) | `sequential` | 46.8 s | 526.7 s | 43.89 | 526.7 s | Two full single-model passes |
+| 4a. `lightonocr-3-1b` + `paddleocr-vl-1.8` (2p cold check) | `parallel` | 34.6 s (overlap) | 36.0 s | 17.98 | 73.4 s | True simultaneous execution (1.84x overlap) |
+| 4b. `4B` + `ocria-1` multi-model waves (`verify=false`) | `resource_scheduled` | 121.3 s | 609.7 s | 50.80 | 842.1 s | Memory-safe waves beside 35B engine |
+| 5. `4B` + `ocria-1` + `TandemLLM` (`high`, no re-OCR) | `resource_scheduled` | 101.2 s | 590.7 s | 49.22 | 2,488.2 s | Vision page reconciliation + summary (no crops) |
+| 6. `4B` + `ocria-1` + Re-OCR + `TandemLLM` (`xhigh`) | `resource_scheduled` | 167.8 s | 655.0 s | 54.58 | 3,291.9 s | Max-quality archival mode + 350 DPI crops |
+
+### 5. TandemApp Unified `/v1` Integration
 
 Register the gateway as a loopback backend in TandemApp (`TANDEM_BACKENDS=engine,ocr`, `TANDEM_BACKEND_OCR_KIND=generic`, `TANDEM_BACKEND_OCR_URL=http://127.0.0.1:8100/v1`) to expose all OCR routes through the single authenticated TandemApp `/v1` endpoint:
 
-- **Single endpoint:** Clients call `GET /v1/models`, `POST /v1/chat/completions`, `POST /v1/ocr`, `GET /v1/ocr/status`, `POST /v1/ocr/load`, `POST /v1/ocr/unload`, `GET /v1/ocr/metrics`, and `GET|PUT /v1/ocr/config` with standard TandemApp Bearer API tokens or user sessions.
-- **Metrics & ledger:** TandemApp records every `/v1/ocr` request and OCR-routed `/v1/chat/completions` vision request in `ledger.sqlite3` (`requests` + `ocr_events`) and Prometheus (`qse_ocr_requests_total`, `qse_ocr_documents_total`, `qse_ocr_pages_total`, `qse_ocr_tokens_total`, `qse_ocr_bytes_total`, `qse_ocr_cold_loads_total`, `qse_ocr_duration_seconds`, `qse_ocr_page_seconds`).
-- **Dashboard UI (`Fleet -> OCR`):** Provides per-token, per-model, and recent-document analytics, live worker pool load/unload controls, persistent gateway and per-model configuration editors, and an inline PDF/image quick tester.
+- **Single endpoint:** Clients call `GET /v1/models`, `POST /v1/chat/completions`, `POST /v1/ocr`, `POST /v1/ocr/compose`, `GET/DELETE /v1/ocr/compose/{job_id}`, `GET /v1/ocr/compose/{job_id}/result`, `GET /v1/ocr/profiles`, `GET /v1/ocr/status`, `POST /v1/ocr/load`, `POST /v1/ocr/unload`, `GET /v1/ocr/metrics`, and `GET|PUT /v1/ocr/config` with standard TandemApp Bearer API tokens or user sessions.
+- **Metrics & ledger:** TandemApp records every `/v1/ocr`, `/v1/ocr/compose` (deduplicated once per async job ID), and OCR-routed `/v1/chat/completions` vision request in `ledger.sqlite3` (`requests` + `ocr_events`) and Prometheus (`qse_ocr_requests_total`, `qse_ocr_documents_total`, `qse_ocr_pages_total`, `qse_ocr_tokens_total`, `qse_ocr_bytes_total`, `qse_ocr_cold_loads_total`, `qse_ocr_duration_seconds`, `qse_ocr_page_seconds`).
+- **Dashboard UI (`Fleet -> OCR`):** Provides per-token, per-model, and recent-document analytics, live worker pool load/unload controls, persistent gateway and per-model configuration editors, a quick document tester, and the **Multi-Model OCR** workspace (`#/ocr?tab=compose`) with presets, 1–3 ordered OCR model selectors, live async stage progress, synchronized PDF/Markdown split preview, raw Markdown editing, YAML/summary inspector, side-by-side source OCR comparison with per-page reprocessing, discrepancy manual override, and `.md`/`.json` downloads.

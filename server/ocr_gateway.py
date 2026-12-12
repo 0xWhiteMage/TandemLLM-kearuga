@@ -556,6 +556,7 @@ class WorkerPool:
         self._lock = asyncio.Lock()
         self._workers: dict[str, WorkerHandle] = {}
         self._loading: dict[str, asyncio.Future] = {}
+        self._reserved_ports: dict[str, int] = {}
         self._load_counts: dict[str, int] = {k: 0 for k in specs}
         self._unload_counts: dict[str, int] = {k: 0 for k in specs}
         self._stats: dict[str, dict[str, Any]] = {
@@ -608,7 +609,7 @@ class WorkerPool:
         st["elapsed_ms"] += float(elapsed_ms)
 
     def _free_port(self) -> int:
-        used = {w.port for w in self._workers.values() if w.is_alive()}
+        used = {w.port for w in self._workers.values() if w.is_alive()} | set(self._reserved_ports.values())
         for p in self.ports:
             if p not in used:
                 return p
@@ -715,8 +716,10 @@ class WorkerPool:
 
     async def _make_room_locked(self, spec: ModelSpec) -> None:
         self._reap_dead_locked()
-        # 1. Enforce max_loaded cap
-        while len(self._workers) >= self.max_loaded:
+        in_loading = [mid for mid in self._loading if mid != spec.id]
+        loading_gb = sum(self.specs[mid].need_gb for mid in in_loading if mid in self.specs)
+        # 1. Enforce max_loaded cap (counting active + currently-loading workers)
+        while (len(self._workers) + len(in_loading)) >= self.max_loaded:
             victim = self._pick_lru_idle_locked(exclude=spec.id)
             if victim is None:
                 raise HTTPException(
@@ -731,7 +734,7 @@ class WorkerPool:
         # 2. Enforce host MemAvailable headroom (protects primary engine beside us)
         while True:
             avail = self._mem_fn()
-            if avail is None or (avail - spec.need_gb) >= self.mem_floor_gb:
+            if avail is None or (avail - loading_gb - spec.need_gb) >= self.mem_floor_gb:
                 break
             victim = self._pick_lru_idle_locked(exclude=spec.id)
             if victim is None:
@@ -739,7 +742,8 @@ class WorkerPool:
                     status_code=503,
                     detail=(
                         f"insufficient memory to load {spec.id} (need {spec.need_gb:.1f} GiB + "
-                        f"floor {self.mem_floor_gb:.1f} GiB, MemAvailable={avail:.1f} GiB)"
+                        f"loading {loading_gb:.1f} GiB + floor {self.mem_floor_gb:.1f} GiB, "
+                        f"MemAvailable={avail:.1f} GiB)"
                     ),
                     headers={"Retry-After": "10"},
                 )
@@ -790,6 +794,7 @@ class WorkerPool:
                     try:
                         await self._make_room_locked(spec)
                         port = self._free_port()
+                        self._reserved_ports[spec.id] = port
                         peer = safe_peer_name(spec.id)
                         log_path = os.path.join(self.log_dir, f"{peer}-{port}.log")
                         print(f"[ocr-gw] loading model={spec.id} peer={peer} port={port}", flush=True)
@@ -800,6 +805,7 @@ class WorkerPool:
                             log_path=log_path, loaded_at=now, last_used=now,
                         )
                     except Exception as exc:
+                        self._reserved_ports.pop(spec.id, None)
                         self._loading.pop(spec.id, None)
                         if not fut.done():
                             fut.set_exception(exc)
@@ -820,6 +826,7 @@ class WorkerPool:
                     handle.inflight += 1
                     handle.requests += 1
                     self._workers[spec.id] = handle
+                    self._reserved_ports.pop(spec.id, None)
                     self._load_counts[spec.id] = self._load_counts.get(spec.id, 0) + 1
                     fut = self._loading.pop(spec.id, None)
                     if fut is not None and not fut.done():
@@ -833,6 +840,7 @@ class WorkerPool:
             except Exception as exc:
                 await self._stop_worker(handle, reason="startup-failed")
                 async with self._lock:
+                    self._reserved_ports.pop(spec.id, None)
                     fut = self._loading.pop(spec.id, None)
                     if fut is not None and not fut.done():
                         fut.set_exception(exc)
@@ -1224,8 +1232,22 @@ def build_app(
     allow_private_urls: bool = False,
     config_path: str = "",
     override_path: str | None = None,
+    composer_url: str | None = None,
+    composer_model: str = "TandemLLM",
 ) -> FastAPI:
-    """Create the FastAPI application serving OpenAI-compatible and Mistral `/v1/ocr` APIs."""
+    """Create the FastAPI application serving OpenAI-compatible, `/v1/ocr`, and `/v1/ocr/compose` APIs."""
+    from server.ocr_compose import VERSIONS as COMPOSE_VERSIONS
+    from server.ocr_compose.orchestrator import ComposeJobManager, ComposeSettings, cleanup_orphaned_workdirs
+    from server.ocr_compose.reconciliation import discover_composer_capabilities
+    from server.ocr_compose.schemas import (
+        ComposeError,
+        ComposeOptions,
+        ComposeRequest,
+        list_profiles,
+        parse_bool,
+        sanitize_filename,
+    )
+
     runtime = RuntimeConfig(
         request_timeout_s=float(request_timeout_s),
         max_doc_mb=int(max_doc_mb),
@@ -1234,14 +1256,26 @@ def build_app(
         config_path=config_path,
         override_path=override_path,
     )
+    compose_settings = ComposeSettings(
+        composer_url=(composer_url or os.environ.get("OCR_COMPOSER_URL") or "http://127.0.0.1:8000/v1").rstrip("/"),
+        composer_model=composer_model or os.environ.get("OCR_COMPOSER_MODEL") or "TandemLLM",
+    )
+    compose_mgr = ComposeJobManager(compose_settings)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
+        swept = cleanup_orphaned_workdirs()
+        if swept:
+            print(f"[ocr-compose] startup swept {swept} orphaned temp workdir(s)", flush=True)
         pool.start_reaper()
         try:
             yield
         finally:
+            for jid in list(compose_mgr._jobs.keys()):
+                with contextlib.suppress(Exception):
+                    await compose_mgr.cancel_or_delete(jid)
             await pool.shutdown()
+            cleanup_orphaned_workdirs()
 
     app = FastAPI(title="TandemEngine OCR Gateway", version="1.0", lifespan=lifespan)
 
@@ -1618,6 +1652,311 @@ def build_app(
             },
         }
 
+    # ------------------------------------------------------------------ /v1/ocr/compose
+    @app.get("/v1/ocr/profiles")
+    async def ocr_profiles():
+        caps = await discover_composer_capabilities(
+            compose_settings.composer_url, compose_settings.composer_model
+        )
+        return {
+            "versions": dict(COMPOSE_VERSIONS),
+            "composer": {
+                "model": caps.model_id,
+                "vision": caps.vision,
+                "effort_levels": caps.effort_levels or ["off", "low", "medium", "high", "xhigh"],
+                "max_images": caps.max_images,
+                "context_length": caps.context_length,
+            },
+            "limits": {
+                "max_ocr_models": compose_settings.max_ocr_models,
+                "max_parallel_documents": compose_settings.max_parallel_documents,
+                "max_parallel_pages_per_model": compose_settings.max_parallel_pages_per_model,
+                "max_reocr_attempts": compose_settings.max_reocr_attempts,
+                "default_dpi": compose_settings.default_dpi,
+                "verification_dpi": compose_settings.verification_dpi,
+                "maximum_dpi": compose_settings.maximum_dpi,
+            },
+            "profiles": list_profiles(),
+        }
+
+    async def _parse_compose_request(request: Request) -> tuple[ComposeRequest, bool]:
+        ctype = (request.headers.get("content-type") or "").lower()
+        is_async = parse_bool(request.query_params.get("async"), False)
+
+        raw_bytes: bytes = b""
+        mime = ""
+        filename = "document.pdf"
+        models_list: list[str] | None = None
+        composer_m = compose_settings.composer_model
+        effort = "xhigh"
+        temperature = 0.0
+        pages_param: Any = None
+        language = "auto"
+        profile = "familienablage"
+        metadata_hints: dict[str, Any] = {}
+        opt_raw: dict[str, Any] = {}
+        existing_md: str | None = None
+        merge_strategy = "preserve_user_content"
+        dpi_val: int | None = None
+        ver_dpi_val: int | None = None
+        max_reocr_val: int | None = None
+
+        opt_keys = (
+            "verify", "detect_handwriting", "detect_corrections", "detect_checkboxes",
+            "preserve_tables", "preserve_headers", "preserve_footers", "preserve_signatures",
+            "generate_summary", "generate_frontmatter", "targeted_reocr",
+            "return_sources", "return_discrepancies", "return_page_markdown", "allow_partial_results",
+        )
+
+        if ctype.startswith("multipart/form-data"):
+            form = await request.form()
+            upload = form.get("file") or form.get("document")
+            if upload is None or not hasattr(upload, "read"):
+                raise ComposeError(400, "MISSING_FILE", "Multipart request requires a 'file' upload.", stage="validating")
+            raw_bytes = await upload.read()
+            if len(raw_bytes) > runtime.max_doc_bytes:
+                raise ComposeError(413, "DOCUMENT_TOO_LARGE", f"File exceeds {runtime.max_doc_mb} MiB limit.", stage="validating")
+            mime = (getattr(upload, "content_type", None) or "").lower()
+            filename = sanitize_filename(
+                str(form.get("filename") or getattr(upload, "filename", None) or "document.pdf")
+            )
+            if "async" in form:
+                is_async = parse_bool(form.get("async"), is_async)
+            m_field = form.get("models")
+            if m_field:
+                ms = str(m_field).strip()
+                if ms.startswith("["):
+                    try:
+                        parsed_m = json.loads(ms)
+                        if isinstance(parsed_m, list):
+                            models_list = [str(x).strip() for x in parsed_m if str(x).strip()]
+                    except ValueError:
+                        raise ComposeError(400, "INVALID_MODELS", "Invalid JSON array in 'models' field.", stage="validating") from None
+                else:
+                    models_list = [x.strip() for x in ms.split(",") if x.strip()]
+            if form.get("composer_model"):
+                composer_m = str(form.get("composer_model")).strip()
+            if form.get("reasoning_effort"):
+                effort = str(form.get("reasoning_effort")).strip()
+            if form.get("temperature"):
+                temperature = _parse_float(str(form.get("temperature")), "temperature", lo=0.0, hi=2.0)
+            if form.get("pages") is not None and str(form.get("pages")).strip() != "":
+                pages_param = str(form.get("pages")).strip()
+            if form.get("language"):
+                language = str(form.get("language")).strip()
+            if form.get("profile"):
+                profile = str(form.get("profile")).strip()
+            if form.get("metadata_hints"):
+                try:
+                    mh = json.loads(str(form.get("metadata_hints")))
+                    if isinstance(mh, dict):
+                        metadata_hints = mh
+                except ValueError:
+                    raise ComposeError(400, "INVALID_METADATA_HINTS", "metadata_hints must be a JSON object.", stage="validating") from None
+            if form.get("options"):
+                try:
+                    op = json.loads(str(form.get("options")))
+                    if isinstance(op, dict):
+                        opt_raw.update(op)
+                except ValueError:
+                    raise ComposeError(400, "INVALID_OPTIONS", "options must be a JSON object.", stage="validating") from None
+            for k in opt_keys:
+                if k in form and form.get(k) is not None:
+                    opt_raw[k] = form.get(k)
+            if form.get("existing_markdown"):
+                ex_field = form.get("existing_markdown")
+                if hasattr(ex_field, "read"):
+                    existing_md = (await ex_field.read()).decode("utf-8", errors="replace")
+                else:
+                    existing_md = str(ex_field)
+            if form.get("merge_strategy"):
+                merge_strategy = str(form.get("merge_strategy")).strip()
+            if form.get("dpi"):
+                dpi_val = _parse_int(str(form.get("dpi")), "dpi", lo=72, hi=600)
+            if form.get("verification_dpi"):
+                ver_dpi_val = _parse_int(str(form.get("verification_dpi")), "verification_dpi", lo=150, hi=600)
+            if form.get("max_reocr_attempts"):
+                max_reocr_val = _parse_int(str(form.get("max_reocr_attempts")), "max_reocr_attempts", lo=0, hi=4)
+        else:
+            try:
+                body = await request.json()
+            except Exception:
+                raise ComposeError(400, "INVALID_JSON", "Invalid JSON body.", stage="validating") from None
+            if not isinstance(body, dict):
+                raise ComposeError(400, "INVALID_JSON", "Request body must be a JSON object.", stage="validating")
+            if "async" in body:
+                is_async = parse_bool(body.get("async"), is_async)
+            if "models" in body and body["models"] is not None:
+                if isinstance(body.get("models"), list):
+                    models_list = [str(x).strip() for x in body["models"] if str(x).strip()]
+                elif isinstance(body.get("models"), str):
+                    models_list = [x.strip() for x in body["models"].split(",") if x.strip()]
+                else:
+                    raise ComposeError(400, "INVALID_MODELS", "models must be a list of strings or comma-separated string.", stage="validating")
+            if body.get("composer_model"):
+                composer_m = str(body["composer_model"]).strip()
+            if body.get("reasoning_effort"):
+                effort = str(body["reasoning_effort"]).strip()
+            if body.get("temperature") is not None:
+                temperature = _parse_float(body["temperature"], "temperature", lo=0.0, hi=2.0)
+            pages_param = body.get("pages")
+            if body.get("language"):
+                language = str(body["language"]).strip()
+            if body.get("profile"):
+                profile = str(body["profile"]).strip()
+            if isinstance(body.get("metadata_hints"), dict):
+                metadata_hints = dict(body["metadata_hints"])
+            if isinstance(body.get("options"), dict):
+                opt_raw.update(body["options"])
+            for k in opt_keys:
+                if k in body and body[k] is not None:
+                    opt_raw[k] = body[k]
+            if isinstance(body.get("existing_markdown"), str):
+                existing_md = body["existing_markdown"]
+            if body.get("merge_strategy"):
+                merge_strategy = str(body["merge_strategy"]).strip()
+            if body.get("dpi") is not None:
+                dpi_val = _parse_int(body["dpi"], "dpi", lo=72, hi=600)
+            if body.get("verification_dpi") is not None:
+                ver_dpi_val = _parse_int(body["verification_dpi"], "verification_dpi", lo=150, hi=600)
+            if body.get("max_reocr_attempts") is not None:
+                max_reocr_val = _parse_int(body["max_reocr_attempts"], "max_reocr_attempts", lo=0, hi=4)
+            filename = sanitize_filename(body.get("filename") or "document.pdf")
+
+            doc = body.get("document")
+            url: str | None = None
+            if isinstance(doc, dict):
+                dtype = str(doc.get("type") or "").lower()
+                if dtype == "document_url" or "document_url" in doc:
+                    val = doc.get("document_url")
+                    url = val.get("url") if isinstance(val, dict) else val
+                elif dtype == "image_url" or "image_url" in doc:
+                    val = doc.get("image_url")
+                    url = val.get("url") if isinstance(val, dict) else val
+                elif "url" in doc:
+                    url = doc.get("url")
+            elif isinstance(body.get("document_url"), str):
+                url = body["document_url"]
+            elif isinstance(body.get("image_url"), str):
+                url = body["image_url"]
+            if not url or not isinstance(url, str):
+                raise ComposeError(
+                    400, "MISSING_DOCUMENT", "Missing document.document_url or document.image_url.", stage="validating"
+                )
+            try:
+                raw_bytes, mime = await fetch_document_bytes(
+                    url, runtime.max_doc_bytes, allow_private=runtime.allow_private_urls
+                )
+            except HTTPException as exc:
+                raise ComposeError(exc.status_code, "DOCUMENT_FETCH_FAILED", str(exc.detail), stage="validating") from None
+
+        creq = ComposeRequest(
+            models=models_list,
+            composer_model=composer_m,
+            reasoning_effort=effort,
+            temperature=temperature,
+            raw_bytes=raw_bytes,
+            mime_type=mime,
+            filename=filename,
+            pages=pages_param,
+            language=language,
+            profile=profile,
+            metadata_hints=metadata_hints,
+            options=ComposeOptions.from_dict(opt_raw),
+            existing_markdown=existing_md,
+            merge_strategy=merge_strategy,
+            dpi=dpi_val,
+            verification_dpi=ver_dpi_val,
+            max_reocr_attempts=max_reocr_val,
+        )
+        return creq, is_async
+
+    @app.post("/v1/ocr/compose")
+    async def ocr_compose_endpoint(request: Request):
+        try:
+            creq, is_async = await _parse_compose_request(request)
+            if is_async:
+                job = compose_mgr.submit_async(
+                    req=creq,
+                    pool=pool,
+                    max_doc_bytes=runtime.max_doc_bytes,
+                    max_pages=runtime.max_pages,
+                    request_timeout_s=runtime.request_timeout_s,
+                    strip_fence_fn=strip_outer_markdown_fence,
+                )
+                return JSONResponse(status_code=202, content=job.status_dict())
+
+            task = asyncio.create_task(compose_mgr.run_sync(
+                req=creq,
+                pool=pool,
+                max_doc_bytes=runtime.max_doc_bytes,
+                max_pages=runtime.max_pages,
+                request_timeout_s=runtime.request_timeout_s,
+                strip_fence_fn=strip_outer_markdown_fence,
+            ))
+
+            async def _watch_disc() -> None:
+                while not task.done():
+                    if await request.is_disconnected():
+                        task.cancel()
+                        return
+                    await asyncio.sleep(0.25)
+
+            watcher = asyncio.create_task(_watch_disc())
+            try:
+                res = await task
+            except asyncio.CancelledError:
+                raise HTTPException(status_code=499, detail="client disconnected") from None
+            finally:
+                watcher.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await watcher
+            return JSONResponse(status_code=200, content=res)
+        except ComposeError as exc:
+            return JSONResponse(status_code=exc.status_code, content=exc.to_payload())
+        except HTTPException as exc:
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={"error": {"code": f"HTTP_{exc.status_code}", "message": str(exc.detail), "retryable": False}},
+            )
+
+    @app.get("/v1/ocr/compose/{job_id}")
+    async def ocr_compose_status(job_id: str):
+        job = compose_mgr.get(job_id)
+        if job is None:
+            return JSONResponse(
+                status_code=404,
+                content={"error": {"code": "JOB_NOT_FOUND", "message": f"Compose job {job_id!r} not found.", "retryable": False}},
+            )
+        return job.status_dict()
+
+    @app.get("/v1/ocr/compose/{job_id}/result")
+    async def ocr_compose_result(job_id: str):
+        job = compose_mgr.get(job_id)
+        if job is None:
+            return JSONResponse(
+                status_code=404,
+                content={"error": {"code": "JOB_NOT_FOUND", "message": f"Compose job {job_id!r} not found.", "retryable": False}},
+            )
+        if job.result is not None:
+            return JSONResponse(status_code=200, content=job.result)
+        if job.error is not None:
+            return JSONResponse(status_code=job.error_status, content={"error": job.error})
+        if job.stage == "CANCELLED":
+            return JSONResponse(
+                status_code=409,
+                content={"error": {"code": "JOB_CANCELLED", "message": "Compose job was cancelled.", "retryable": False}},
+            )
+        return JSONResponse(status_code=202, content=job.status_dict())
+
+    @app.delete("/v1/ocr/compose/{job_id}")
+    async def ocr_compose_delete(job_id: str):
+        try:
+            out = await compose_mgr.cancel_or_delete(job_id)
+            return JSONResponse(status_code=200, content=out)
+        except ComposeError as exc:
+            return JSONResponse(status_code=exc.status_code, content=exc.to_payload())
+
     return app
 
 
@@ -1639,6 +1978,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--idle-timeout-s", type=float, default=None)
     p.add_argument("--mem-floor-gb", type=float, default=None)
     p.add_argument("--worker-port-base", type=int, default=None)
+    p.add_argument("--composer-url", default=os.environ.get("OCR_COMPOSER_URL", "http://127.0.0.1:8000/v1"))
+    p.add_argument("--composer-model", default=os.environ.get("OCR_COMPOSER_MODEL", "TandemLLM"))
     p.add_argument("--allow-private-urls", action="store_true")
     return p.parse_args(argv)
 
@@ -1707,6 +2048,8 @@ def main(argv: list[str] | None = None) -> None:
         allow_private_urls=bool(a.allow_private_urls or ov_gw.get("allow_private_urls", False)),
         config_path=a.config,
         override_path=a.override_config,
+        composer_url=a.composer_url,
+        composer_model=a.composer_model,
     )
     print(
         f"[ocr-gw] listening on http://{a.host}:{a.port} models={list(specs)} "

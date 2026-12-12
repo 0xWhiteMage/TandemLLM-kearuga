@@ -1,0 +1,140 @@
+version: "1.0.0"
+profile: familienablage
+default_ocr_models:
+  - lightonocr-3-4b
+  - ocria-1
+default_composer_model: TandemLLM
+default_reasoning_effort: xhigh
+default_temperature: 0.0
+
+composition:
+  max_ocr_models: 3
+  max_parallel_documents: 2
+  max_parallel_pages_per_model: 4
+  max_reocr_attempts: 2
+  resource_aware_scheduling: true
+  idle_unload_minutes: 60
+
+rendering:
+  default_dpi: 200
+  verification_dpi: 350
+  maximum_dpi: 450
+  crop_padding_percent: 20
+  maximum_reocr_attempts: 2
+
+categories:
+  - Gesundheit
+  - Versicherungen
+  - Finanzen
+  - Steuern
+  - Behörden
+  - Verträge
+  - Rechnungen
+  - Wohnen
+  - Arbeit
+  - Bildung
+  - Schule
+  - Kindergarten
+  - Familie
+  - Fahrzeuge
+  - Reisen
+  - Recht
+  - Identitätsdokumente
+  - Sonstiges
+
+document_types:
+  - Arztbrief
+  - Entlassungsbrief
+  - Überweisung
+  - Laborbefund
+  - Untersuchungsbefund
+  - Rezept
+  - Impfbescheinigung
+  - Gesundheitsunterlagen
+  - Einwilligungserklärung
+  - Rechnung
+  - Zahlungsaufforderung
+  - Mahnung
+  - Kontoauszug
+  - Steuerbescheid
+  - Versicherungsbescheinigung
+  - Versicherungspolice
+  - Vertrag
+  - Kündigung
+  - Bescheid
+  - Antrag
+  - Formular
+  - Brief
+  - Zeugnis
+  - Urkunde
+  - Bescheinigung
+  - Sonstiges
+
+date_sources:
+  - document
+  - explicit_user_metadata
+  - verified_document_metadata
+
+review_reasons:
+  - unreadable_text
+  - handwriting_uncertain
+  - handwritten_correction
+  - uncertain_checkbox
+  - conflicting_document_date
+  - unresolved_numeric_discrepancy
+  - unresolved_name_discrepancy
+  - table_structure_uncertain
+  - missing_document_region
+  - suspected_ocr_hallucination
+  - truncated_ocr_output
+  - incomplete_page
+  - partial_model_failure
+  - insufficient_verification
+  - single_model_only
+  - document_date_uncertain
+
+headings:
+  de:
+    summary: "Zusammenfassung"
+    full_text: "Volltext"
+    page: "Seite"
+    key_points: "Wesentliche Inhalte"
+    appointments: "Termine und Fristen"
+    actions: "Erforderliche Maßnahmen"
+  en:
+    summary: "Summary"
+    full_text: "Full Text"
+    page: "Page"
+    key_points: "Key Points"
+    appointments: "Dates and Deadlines"
+    actions: "Required Actions"
+  ar:
+    summary: "الملخص"
+    full_text: "النص الكامل"
+    page: "الصفحة"
+    key_points: "النقاط الأساسية"
+    appointments: "المواعيد والمُهل"
+    actions: "الإجراءات المطلوبة"
+
+markers:
+  de:
+    unreadable: "[unleserlich]"
+    uncertain: "[unsicher: ...]"
+    handwritten: "[Handschriftlich: ...]"
+    crossed_out: "[durchgestrichen: ...]"
+    signature: "[Handschriftliche Unterschrift]"
+    stamp: "[Stempel: ...]"
+  en:
+    unreadable: "[illegible]"
+    uncertain: "[uncertain: ...]"
+    handwritten: "[Handwritten: ...]"
+    crossed_out: "[crossed out: ...]"
+    signature: "[Handwritten signature]"
+    stamp: "[Stamp: ...]"
+  ar:
+    unreadable: "[غير مقروء]"
+    uncertain: "[غير مؤكد: ...]"
+    handwritten: "[بخط اليد: ...]"
+    crossed_out: "[مشطوب: ...]"
+    signature: "[توقيع بخط اليد]"
+    stamp: "[ختم: ...]"
