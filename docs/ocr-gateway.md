@@ -119,31 +119,34 @@ print(resp.choices[0].message.content)
 
 ### 4. Multi-Model OCR & Document Intelligence — `POST /v1/ocr/compose`
 
-Processes PDFs or images through **1–3 independently selected OCR models**, runs deterministic discrepancy detection and targeted high-resolution regional re-OCR (350–450 DPI normalized to A4-equivalent pixel scale), reconciles each page with the local `TandemLLM` vision model (`X-Tandem: raw`, structured JSON mode, `max_reasoning_tokens` answer-reserve protection), and deterministically assembles archival Markdown with valid YAML frontmatter, a structured summary, and verbatim 1-based page transcriptions (`## Volltext` / `## Full Text`).
+Processes PDFs or images through **1–3 independently selected OCR models** and reconciles them with the local `TandemLLM` model (`X-Tandem: raw`, structured JSON mode, `max_reasoning_tokens` answer-reserve protection) to produce archival Markdown with valid YAML frontmatter, a structured summary, and verbatim 1-based page transcriptions (`## Volltext` / `## Full Text`).
 
+- **Composer input modes (`composer_input`):**
+  - `text_only` *(default in pipeline v1.1.0)* — Sends **only** the independent OCR text outputs (plus native PDF text if present) to `TandemLLM` with `reasoning_effort=high`, `verify=false`, `targeted_reocr=false`, and `0` images attached. Documents up to 4 pages (≤ 22k chars) reconcile metadata, summary, and full transcription in **1 single LLM call**, eliminating doubled visual passes; longer documents automatically use 4-lane parallel text-only per-page reconciliation followed by document metadata/summary synthesis.
+  - `with_images` *(opt-in visual audit)* — Enables deterministic discrepancy detection, 350–450 DPI regional crop re-OCR (`verify=true`, `targeted_reocr=true`), and attaches page/crop images to `TandemLLM` (`reasoning_effort=xhigh`) when the composer supports vision.
+  - `auto` — Uses `with_images` when `verify=true` or `targeted_reocr=true` and the composer supports vision, otherwise `text_only`.
+  - Every response explicitly reports `composer_input`, `composer_input_requested`, `quality.vision_verified`, `quality.composer_images_sent`, `usage_info.composer_images_sent`, and `usage_info.composer_passes` so clients can verify exactly whether images were transmitted.
 - **Endpoints:**
   - `POST /v1/ocr/compose` — Sync or async (`?async=true` -> `202`) composition accepting both `multipart/form-data` uploads and Mistral-compatible JSON (`document.document_url` / `document.image_url`).
   - `GET /v1/ocr/compose/{job_id}` — Async stage & progress polling (`VALIDATING` -> `PREPARING` -> `LOADING_MODELS` -> `EXTRACTING` -> `ALIGNING` -> `VERIFYING` -> `RECOGNIZING_REGIONS` -> `RECONCILING` -> `COMPOSING` -> `VALIDATING_OUTPUT` -> `COMPLETED` / `COMPLETED_WITH_WARNINGS` / `FAILED` / `CANCELLED`).
   - `GET /v1/ocr/compose/{job_id}/result` — Retrieve completed composition result (`200`), in-progress status (`202`), or structured error.
   - `DELETE /v1/ocr/compose/{job_id}` — Cancel an active job or remove a finished job record and clean up temporary work directories.
-  - `GET /v1/ocr/profiles` — Discover configured composition profiles (including `familienablage`), composer capabilities, limits, and pipeline/prompt/schema versions.
-- **Resource-aware scheduling & honesty:** Models execute in true hardware parallel (`execution_mode: "parallel"`) whenever their combined memory footprint fits within `MemAvailable - mem_floor_gb` and `max_loaded` (for example, `lightonocr-3-1b` + `paddleocr-vl-1.8` achieves 1.84x wall-clock overlap on DGX Spark GB10 beside the 35B chat engine). When multiple 4B models exceed available headroom beside the primary chat engine, the scheduler executes memory-safe single-model waves (`execution_mode: "resource_scheduled"`) and reuses the warm model during targeted re-OCR to avoid eviction thrashing.
+  - `GET /v1/ocr/profiles` — Discover configured composition profiles (including `familienablage`), composer capabilities, defaults, limits, and pipeline/prompt/schema versions.
+- **Resource-aware scheduling & automatic peer cache release:** Models execute in true hardware parallel (`execution_mode: "parallel"`) whenever their combined memory footprint fits within `MemAvailable - mem_floor_gb` and `max_loaded`. When `MemAvailable` is tight because a co-resident loopback TandemEngine instance (e.g. `:8000`) holds idle resident caches or idle KV-pool carry, the gateway automatically calls `POST /v1/cache/release` (configurable via `--peer-release-url` / `OCR_PEER_RELEASE_URL`, auto-derived from loopback `--composer-url`) to reclaim only idle peer caches without disturbing active requests or restarting the primary chat engine. If headroom still cannot fit all requested models concurrently, the scheduler falls back honestly to memory-safe waves (`execution_mode: "resource_scheduled"`).
 - **Existing Markdown merge:** Passing `existing_markdown` with `merge_strategy` (`preserve_user_content` default, `replace_generated_sections`, or `generate_new`) preserves custom YAML fields, user-written sections, and wikilinks while refreshing generated summary and transcription sections without duplication.
-- **Privacy & operational logging:** All inference stays strictly local; temporary directories use `0700` permissions and are deleted in `finally`; operational logs contain only opaque job IDs, stages, model IDs, and timings (never filenames or document contents).
+- **Privacy & operational logging:** All inference stays strictly local; temporary directories use `0700` permissions and are deleted in `finally` (plus orphaned workdir cleanup at startup/shutdown); operational logs contain only opaque job IDs, stages, model IDs, and timings (never filenames or document contents).
 
-**Multipart upload (`curl`):**
+**Multipart upload (`curl` — default text-only single-pass):**
 ```bash
 curl -X POST https://<host>/v1/ocr/compose \
   -H "Authorization: Bearer <TOKEN>" \
   -F "file=@document.pdf" \
   -F "models=lightonocr-3-4b,ocria-1" \
   -F "composer_model=TandemLLM" \
-  -F "reasoning_effort=xhigh" \
+  -F "composer_input=text_only" \
+  -F "reasoning_effort=high" \
   -F "temperature=0.0" \
-  -F "profile=familienablage" \
-  -F "verify=true" \
-  -F "targeted_reocr=true" \
-  -F "return_discrepancies=true"
+  -F "profile=familienablage"
 ```
 
 **Measured 12-Page Benchmark on DGX Spark GB10 (Co-Resident Beside 35B Chat Engine):**

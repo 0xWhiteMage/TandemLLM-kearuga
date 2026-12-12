@@ -95,6 +95,20 @@ def drop_model_page_cache(model_dir: str) -> None:
             pass
 
 
+def derive_peer_release_url(composer_url: str | None) -> str | None:
+    """Derive a local peer `/v1/cache/release` endpoint from a loopback composer base URL."""
+    if not composer_url:
+        return None
+    from urllib.parse import urlsplit
+
+    parsed = urlsplit(composer_url.strip())
+    if parsed.scheme not in ("http", "https"):
+        return None
+    if (parsed.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1"):
+        return None
+    return f"{parsed.scheme}://{parsed.netloc}/v1/cache/release"
+
+
 def safe_peer_name(model_id: str) -> str:
     """Map an arbitrary model id to a valid `QSE_PEER` token (`[A-Za-z0-9_-]`, <= 32 chars)."""
     clean = re.sub(r"[^A-Za-z0-9_-]+", "-", model_id).strip("-") or "worker"
@@ -533,6 +547,7 @@ class WorkerPool:
         port_base: int = 8111,
         port_count: int = 8,
         startup_timeout_s: float = 180.0,
+        peer_release_url: str | None = None,
         spawn_fn: Callable[[ModelSpec, int, str, str], Any] | None = None,
         mem_fn: Callable[[], float | None] | None = None,
         clock_fn: Callable[[], float] | None = None,
@@ -549,6 +564,9 @@ class WorkerPool:
         self.mem_floor_gb = max(0.0, float(mem_floor_gb))
         self.ports = [int(port_base) + i for i in range(max(1, int(port_count)))]
         self.startup_timeout_s = float(startup_timeout_s)
+        self.peer_release_url = peer_release_url.strip() if isinstance(peer_release_url, str) and peer_release_url.strip() else None
+        self._peer_release_calls = 0
+        self._peer_released_gb = 0.0
         self._spawn_fn = spawn_fn or self._default_spawn
         self._mem_fn = mem_fn or read_mem_available_gb
         self._clock = clock_fn or time.monotonic
@@ -714,6 +732,49 @@ class WorkerPool:
             return None
         return min(cands, key=lambda w: w.last_used)
 
+    async def try_peer_memory_release(self, deficit_gb: float, *, why: str = "ocr-gateway") -> float:
+        """Ask a co-resident TandemEngine peer (`POST /v1/cache/release`, SRV-483) to release idle memory.
+
+        Reclaims only idle resident caches and idle KV-pool carry without touching active requests.
+        Returns the GiB reported released, or 0.0 if disabled/unavailable.
+        """
+        if not self.peer_release_url or deficit_gb <= 0:
+            return 0.0
+        want_gb = max(1.0, float(deficit_gb) + 2.0)
+        want_bytes = int(want_gb * (1 << 30))
+        headers: dict[str, str] = {}
+        api_key = os.environ.get("OCR_COMPOSER_API_KEY", "").strip()
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as cli:
+                r = await cli.post(
+                    self.peer_release_url,
+                    json={"bytes": want_bytes, "why": why[:40]},
+                    headers=headers,
+                )
+            if r.status_code != 200:
+                print(
+                    f"[ocr-gw] peer cache release HTTP {r.status_code} why={why}",
+                    flush=True,
+                )
+                return 0.0
+            data = r.json()
+            released_gb = float(data.get("released_bytes") or 0) / float(1 << 30)
+            avail_after = data.get("mem_available_bytes")
+            avail_gb_s = f"{float(avail_after) / float(1 << 30):.2f}" if isinstance(avail_after, (int, float)) else "n/a"
+            self._peer_release_calls += 1
+            self._peer_released_gb += released_gb
+            print(
+                f"[ocr-gw] peer cache release why={why} asked_gb={want_gb:.1f} "
+                f"released_gb={released_gb:.2f} mem_avail_gb={avail_gb_s}",
+                flush=True,
+            )
+            return released_gb
+        except Exception as exc:
+            print(f"[ocr-gw] peer cache release skipped ({type(exc).__name__})", flush=True)
+            return 0.0
+
     async def _make_room_locked(self, spec: ModelSpec) -> None:
         self._reap_dead_locked()
         in_loading = [mid for mid in self._loading if mid != spec.id]
@@ -732,24 +793,33 @@ class WorkerPool:
             await asyncio.sleep(1.0)
 
         # 2. Enforce host MemAvailable headroom (protects primary engine beside us)
+        peer_reclaimed = False
         while True:
             avail = self._mem_fn()
             if avail is None or (avail - loading_gb - spec.need_gb) >= self.mem_floor_gb:
                 break
             victim = self._pick_lru_idle_locked(exclude=spec.id)
-            if victim is None:
-                raise HTTPException(
-                    status_code=503,
-                    detail=(
-                        f"insufficient memory to load {spec.id} (need {spec.need_gb:.1f} GiB + "
-                        f"loading {loading_gb:.1f} GiB + floor {self.mem_floor_gb:.1f} GiB, "
-                        f"MemAvailable={avail:.1f} GiB)"
-                    ),
-                    headers={"Retry-After": "10"},
-                )
-            self._workers.pop(victim.spec.id, None)
-            await self._stop_worker(victim, reason="mem-headroom-evict")
-            await asyncio.sleep(1.5)
+            if victim is not None:
+                self._workers.pop(victim.spec.id, None)
+                await self._stop_worker(victim, reason="mem-headroom-evict")
+                await asyncio.sleep(1.5)
+                continue
+            if not peer_reclaimed and self.peer_release_url:
+                peer_reclaimed = True
+                deficit = self.mem_floor_gb - (avail - loading_gb - spec.need_gb)
+                reclaimed = await self.try_peer_memory_release(deficit, why="ocr-gateway")
+                if reclaimed > 0:
+                    await asyncio.sleep(0.25)
+                    continue
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    f"insufficient memory to load {spec.id} (need {spec.need_gb:.1f} GiB + "
+                    f"loading {loading_gb:.1f} GiB + floor {self.mem_floor_gb:.1f} GiB, "
+                    f"MemAvailable={avail:.1f} GiB)"
+                ),
+                headers={"Retry-After": "10"},
+            )
 
     async def _wait_healthy(self, w: WorkerHandle) -> None:
         deadline = time.monotonic() + self.startup_timeout_s
@@ -1219,6 +1289,9 @@ class WorkerPool:
             "idle_timeout_s": self.idle_timeout_s,
             "mem_floor_gb": self.mem_floor_gb,
             "mem_available_gb": None if avail is None else round(avail, 2),
+            "peer_release_configured": bool(self.peer_release_url),
+            "peer_release_calls": self._peer_release_calls,
+            "peer_released_gb_total": round(self._peer_released_gb, 2),
             "models": models_info,
         }
 
@@ -1986,6 +2059,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--worker-port-base", type=int, default=None)
     p.add_argument("--composer-url", default=os.environ.get("OCR_COMPOSER_URL", "http://127.0.0.1:8000/v1"))
     p.add_argument("--composer-model", default=os.environ.get("OCR_COMPOSER_MODEL", "TandemLLM"))
+    p.add_argument("--peer-release-url", default=os.environ.get("OCR_PEER_RELEASE_URL"))
     p.add_argument("--allow-private-urls", action="store_true")
     return p.parse_args(argv)
 
@@ -2033,6 +2107,14 @@ def main(argv: list[str] | None = None) -> None:
     )
     port_base = a.worker_port_base or int(os.environ.get("OCR_WORKER_PORT_BASE") or defaults.get("worker_port_base", 8111))
 
+    raw_peer_url = a.peer_release_url
+    if raw_peer_url is None:
+        peer_release_url = derive_peer_release_url(a.composer_url)
+    elif str(raw_peer_url).strip().lower() in ("", "off", "none", "false", "0"):
+        peer_release_url = None
+    else:
+        peer_release_url = str(raw_peer_url).strip()
+
     pool = WorkerPool(
         specs, aliases,
         default_model=default_model,
@@ -2045,6 +2127,7 @@ def main(argv: list[str] | None = None) -> None:
         port_base=port_base,
         port_count=int(defaults.get("worker_port_count", 8)),
         startup_timeout_s=float(defaults.get("startup_timeout_s", 180.0)),
+        peer_release_url=peer_release_url,
     )
     app = build_app(
         pool,

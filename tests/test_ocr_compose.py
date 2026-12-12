@@ -828,11 +828,83 @@ def test_orphaned_workdir_sweep():
     assert not os.path.exists(d1) and not os.path.exists(d2)
 
 
+def test_peer_cache_release_upgrades_parallel_wave():
+    """Verify scheduler asks local peer `/v1/cache/release` when 2 models need headroom for parallel."""
+    async def _run():
+        from server.ocr_compose.pdf_utils import PageAsset
+        from server.ocr_compose.scheduler import run_independent_ocr_models
+
+        mem_box = [25.0]  # 25 - 12 = 13 GiB budget -> cannot fit 13.5 + 14.0 = 27.5 GiB
+        release_calls: list[dict] = []
+
+        class PeerHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self_h):
+                n = int(self_h.headers.get("Content-Length", "0"))
+                body = json.loads(self_h.rfile.read(n).decode())
+                release_calls.append(body)
+                mem_box[0] = 44.0  # after releasing idle peer caches -> 32 GiB budget >= 27.5 GiB!
+                raw = json.dumps({
+                    "asked_bytes": body.get("bytes", 0),
+                    "released_bytes": 19 * (1 << 30),
+                    "levels": {"caches": 19 * (1 << 30)},
+                    "mem_available_bytes": int(mem_box[0] * (1 << 30)),
+                }).encode()
+                self_h.send_response(200)
+                self_h.send_header("Content-Type", "application/json")
+                self_h.end_headers()
+                self_h.wfile.write(raw)
+
+        srv = HTTPServer(("127.0.0.1", 0), PeerHandler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                behaviors = {
+                    "lightonocr-3-4b": {"delay_s": 0.12, "text": "Model A text"},
+                    "ocria-1": {"delay_s": 0.12, "text": "Model B text"},
+                }
+                pool, _ = _make_pool(td, behaviors=behaviors, mem_gb=25.0, max_loaded=2, need_4b=13.5)
+                pool._mem_fn = lambda: mem_box[0]
+                pool.peer_release_url = f"http://127.0.0.1:{port}/v1/cache/release"
+                png = io.BytesIO()
+                PILImage.new("RGB", (64, 64), (255, 255, 255)).save(png, format="PNG")
+                asset = PageAsset(
+                    page_index=0, ref_bytes=png.getvalue(), ref_mime="image/png",
+                    ref_width=64, ref_height=64, ref_dpi=200,
+                    native_text="", is_blank=False,
+                )
+                runs, mode, _qms = await run_independent_ocr_models(
+                    pool=pool,
+                    model_ids=["lightonocr-3-4b", "ocria-1"],
+                    assets=[asset],
+                    temperature=0.0,
+                    max_parallel_pages=2,
+                    request_timeout_s=30.0,
+                    allow_partial_results=False,
+                    strip_fence_fn=gw.strip_outer_markdown_fence,
+                )
+                assert len(release_calls) == 1
+                assert release_calls[0]["why"] == "ocr-compose-parallel"
+                assert mode == "parallel", (mode, [r.status for r in runs])
+                assert all(r.status == "completed" for r in runs)
+                await pool.shutdown()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    asyncio.run(_run())
+
+
 if __name__ == "__main__":
     test_discrepancy_detector_known_failure_patterns()
     test_single_model_degeneration_and_grounding_cleanup()
     test_existing_markdown_merge_preserves_user_notes_and_custom_yaml()
     test_resource_aware_wave_planner_honesty()
     test_orphaned_workdir_sweep()
+    test_peer_cache_release_upgrades_parallel_wave()
     test_compose_end_to_end_gherkin_scenarios()
     print("ALL ocr_compose tests PASSED")

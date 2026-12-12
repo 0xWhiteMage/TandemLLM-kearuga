@@ -87,14 +87,16 @@ def plan_execution_waves(pool: Any, model_ids: list[str]) -> tuple[list[list[str
         ordered = sorted(remaining, key=lambda m: (0 if m in loaded_now else 1, remaining.index(m)))
         for mid in ordered:
             need = float(pool.specs[mid].need_gb)
+            info = (snap.get("models") or {}).get(mid) or {}
+            marginal = 0.0 if (mid in loaded_now and int(info.get("inflight") or 0) > 0) else need
             if len(wave) >= cap:
                 break
             if not wave:
                 wave.append(mid)
-                wave_gb += need
-            elif total_budget is None or (wave_gb + need) <= total_budget:
+                wave_gb += marginal
+            elif total_budget is None or (wave_gb + marginal) <= total_budget:
                 wave.append(mid)
-                wave_gb += need
+                wave_gb += marginal
         # Preserve caller's original order inside each wave
         wave.sort(key=lambda m: model_ids.index(m))
         waves.append(wave)
@@ -212,6 +214,38 @@ async def run_independent_ocr_models(
     Returns `(results_in_requested_order, actual_execution_mode, total_queue_ms)`.
     """
     waves, planned_mode = plan_execution_waves(pool, model_ids)
+    # If multi-model parallel execution was downgraded due to tight MemAvailable while a co-resident
+    # peer engine (e.g. :8000) supports POST /v1/cache/release, reclaim only the idle deficit first
+    # so models can co-reside in true hardware parallel without touching active peer requests.
+    if (
+        len(waves) > 1
+        and len(model_ids) >= 2
+        and getattr(pool, "peer_release_url", None)
+        and hasattr(pool, "try_peer_memory_release")
+    ):
+        snap = pool.status_snapshot()
+        avail = snap.get("mem_available_gb")
+        if avail is not None:
+            floor = float(getattr(pool, "mem_floor_gb", 12.0))
+            cap = max(1, int(getattr(pool, "max_loaded", 2)))
+            target = model_ids[: min(len(model_ids), cap)]
+            models_snap = snap.get("models") or {}
+            unloaded_need = sum(
+                float(pool.specs[m].need_gb)
+                for m in target
+                if not (models_snap.get(m) or {}).get("loaded")
+            )
+            other_idle = sum(
+                float(pool.specs[m].need_gb)
+                for m, info in models_snap.items()
+                if m not in target and info.get("loaded") and int(info.get("inflight") or 0) == 0
+            )
+            deficit = (unloaded_need + floor) - (float(avail) + other_idle)
+            if deficit > 0:
+                reclaimed = await pool.try_peer_memory_release(deficit, why="ocr-compose-parallel")
+                if reclaimed > 0:
+                    await asyncio.sleep(0.25)
+                    waves, planned_mode = plan_execution_waves(pool, model_ids)
     results_by_id: dict[str, ModelRunResult] = {}
     t_schedule_start = time.perf_counter()
 

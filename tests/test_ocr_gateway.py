@@ -309,6 +309,66 @@ def test_lazy_load_single_flight_lru_eviction_and_idle_reaper():
     asyncio.run(_run())
 
 
+def test_peer_cache_release_recovers_low_memory():
+    async def _run():
+        assert gw.derive_peer_release_url("http://127.0.0.1:8000/v1") == "http://127.0.0.1:8000/v1/cache/release"
+        assert gw.derive_peer_release_url("http://localhost:8000/v1/") == "http://localhost:8000/v1/cache/release"
+        assert gw.derive_peer_release_url("https://api.example.com/v1") is None
+
+        release_calls: list[dict] = []
+        mem = [18.0]  # below m-big (12.0) + floor (12.0) = 24.0 GiB
+
+        class PeerHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self_h):
+                n = int(self_h.headers.get("Content-Length", "0"))
+                body = json.loads(self_h.rfile.read(n).decode())
+                release_calls.append(body)
+                # Simulate reclaiming 20 GiB from idle peer caches
+                mem[0] += 20.0
+                out = {
+                    "asked_bytes": body.get("bytes", 0),
+                    "released_bytes": 20 * (1 << 30),
+                    "levels": {"caches": 12 * (1 << 30), "written_side": 8 * (1 << 30)},
+                    "mem_available_bytes": int(mem[0] * (1 << 30)),
+                }
+                raw = json.dumps(out).encode()
+                self_h.send_response(200)
+                self_h.send_header("Content-Type", "application/json")
+                self_h.end_headers()
+                self_h.wfile.write(raw)
+
+        srv = HTTPServer(("127.0.0.1", 0), PeerHandler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                pool, _calls, spawns, _ = _build_test_pool(td, max_loaded=2, mem_state=mem)
+                pool.peer_release_url = f"http://127.0.0.1:{port}/v1/cache/release"
+                app = gw.build_app(pool)
+                transport = httpx.ASGITransport(app=app)
+                async with httpx.AsyncClient(transport=transport, base_url="http://test") as cli:
+                    r = await cli.post("/v1/ocr/load", json={"model": "m-big"})
+                    assert r.status_code == 200, r.text
+                    assert spawns == ["m-big"]
+                    assert len(release_calls) == 1
+                    assert release_calls[0]["why"] == "ocr-gateway"
+                    assert release_calls[0]["bytes"] >= 7 * (1 << 30)
+                    snap = (await cli.get("/v1/ocr/status")).json()
+                    assert snap["peer_release_configured"] is True
+                    assert snap["peer_release_calls"] == 1
+                    assert snap["peer_released_gb_total"] >= 19.9
+                await pool.shutdown()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    asyncio.run(_run())
+
+
 def test_catalog_file_loads_cleanly():
     repo = Path(__file__).resolve().parent.parent
     specs, aliases, default_model, defaults = gw.load_catalog(str(repo / "ops" / "ocr-models.json"))
@@ -329,4 +389,5 @@ def test_catalog_file_loads_cleanly():
 if __name__ == "__main__":
     test_catalog_file_loads_cleanly()
     test_lazy_load_single_flight_lru_eviction_and_idle_reaper()
+    test_peer_cache_release_recovers_low_memory()
     print("ALL ocr_gateway tests PASSED")
