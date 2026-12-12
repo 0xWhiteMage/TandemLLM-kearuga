@@ -11,6 +11,97 @@ from engine.settings import SETTINGS as _S
 from engine.spec import Relax
 
 
+def _drop_page_cache(snapshot: str) -> None:
+    """Release OS page-cache pages for checkpoint safetensors once copied to device memory.
+
+    On unified-memory hosts (GB10), reading a 9-10 GB BF16 checkpoint otherwise leaves 3+ GB
+    pinned in the Linux page cache, needlessly reducing MemAvailable before side-slot admission.
+    """
+    fn = getattr(os, "posix_fadvise", None)
+    flag = getattr(os, "POSIX_FADV_DONTNEED", None)
+    if fn is None or flag is None or not os.path.isdir(snapshot):
+        return
+    for name in os.listdir(snapshot):
+        if not name.endswith(".safetensors"):
+            continue
+        p = os.path.join(snapshot, name)
+        try:
+            fd = os.open(p, os.O_RDONLY)
+            try:
+                fn(fd, 0, 0, flag)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+
+
+class LookupTreeDrafter:
+    """Lossless local N-gram tree drafter with a 2-node graphed fallback.
+
+    Designed for `qwen3_5` checkpoints that ship without MTP or DFlash2 weights (e.g. dense 4B OCR
+    VLM checkpoints):
+    - When the per-request local suffix index finds repeated structure (tables, Markdown pipes, dates,
+      units, recurring headings), it proposes a lossless N-gram draft tree of up to `max_depth` tokens.
+    - When no local N-gram matches, it emits a minimal 2-node tree `[anchor, anchor]` so single-lane
+      decode stays on CUDA `VerifyGraphs` (`T=2`) and multi-lane decode packs all concurrent lanes
+      into one shared `JointGraphs` (`forward_tree_multi`) pass instead of serializing eager `T=1`.
+    Greedy and sampled outputs remain mathematically identical to unspeculated target decoding.
+    """
+
+    name = "lookup"
+
+    def __init__(self, *, max_depth: int = 8, node_budget: int = 7, min_order: int = 2):
+        from engine.drafters.ngram import NgramDrafter
+        self.max_depth = int(max_depth)
+        self.node_budget = int(node_budget)
+        self.ngram = NgramDrafter(
+            corpus_path="",
+            min_order=int(min_order),
+            max_depth=self.max_depth,
+            node_budget=self.node_budget,
+            branch_top_k=2,
+            min_expected=0.1,
+            alpha=0.6,
+            verify_base_ms=35.0,
+            verify_per_node_ms=0.4,
+        )
+
+    def reset(self) -> None:
+        self.ngram.reset()
+
+    def prime(self, tokens: list[int]) -> None:
+        self.ngram.prime(tokens)
+
+    def observe(self, tokens: list[int]) -> None:
+        self.ngram.observe(tokens)
+
+    def propose(self, context: list[int], k: int) -> list[int]:
+        if not context or k <= 0:
+            return []
+        return self.ngram.propose(context, min(int(k), self.max_depth))
+
+    def propose_tree(self, context: list[int], k: int):
+        from engine.tree import DraftTree
+        if not context or k <= 0:
+            return None
+        lim = min(int(k), self.max_depth)
+        tree = self.ngram.propose_tree(context, lim)
+        if tree is not None and tree.n_draft > 0:
+            return tree
+        anchor = int(context[-1])
+        return DraftTree(tokens=[anchor, anchor], parents=[-1, 0], scores=[1.0, 0.01])
+
+
+def make_lookup(a, eng=None, max_len: int = 0, ctx=None) -> LookupTreeDrafter:
+    """Build a per-slot local lookup tree drafter and update `a.depth` to its node budget."""
+    budget = max(2, min(int(getattr(a, "depth", 7) or 7), 15))
+    if budget < 7:
+        budget = 7
+    drafter = LookupTreeDrafter(max_depth=budget + 1, node_budget=budget)
+    a.depth = budget
+    return drafter
+
+
 def serve(a, ctx) -> dict:
     """The 27B (and every `qwen3_5` checkpoint): its weights (NVFP4, FP8 head), the KV pool, the
     engine, the tokenizer, the vision tower and the drafter `--drafter` names. `ctx` as for a
@@ -22,7 +113,7 @@ def serve(a, ctx) -> dict:
     from transformers import AutoTokenizer
     cfg = load_config(a.model)
     ctx.keys(cfg.path, [cfg.path, a.nvfp4, a.fp8_head])
-    w = Weights(cfg.path, skip_mtp=a.drafter in ("none", "dflash2", "merged", "lenrouter"),
+    w = Weights(cfg.path, skip_mtp=a.drafter in ("none", "dflash2", "merged", "lenrouter", "lookup"),
                 nvfp4=a.nvfp4,
                 fp8_head=a.fp8_head)
     ctx.mark("weights")
@@ -31,6 +122,7 @@ def serve(a, ctx) -> dict:
     ctx.mark("engine")
     tok = AutoTokenizer.from_pretrained(cfg.path)
     ctx.vision(cfg.path)
+    _drop_page_cache(cfg.path)
     ctx.mark("vision")
     drafter = None
     if a.drafter == "mtp":
@@ -74,6 +166,8 @@ def serve(a, ctx) -> dict:
         a.depth = (drafter.cfg.block_size - 1) * a.dflash2_blocks
     elif a.drafter == "lenrouter":
         drafter = make_lenrouter(a, eng, a.max_len, ctx)
+    elif a.drafter == "lookup":
+        drafter = make_lookup(a, eng, a.max_len, ctx)
     if a.narrow_arm == "off" and a.drafter != "lenrouter":
         raise SystemExit("[server] --narrow-arm off is the length router's (--drafter lenrouter)")
     ctx.mark("drafters")
@@ -220,17 +314,22 @@ def side_slots(a, ctx, cfg, w) -> dict:
     lookup's corpus, its bytes estimate, its graph precapture, and the drafters it is built for."""
 
     def check() -> None:
-        if a.drafter not in ("lenrouter", "none"):
-            raise SystemExit(f"[parallel] --parallel {a.parallel} is built for --drafter lenrouter (or none), "
+        if a.drafter not in ("lenrouter", "lookup", "none"):
+            raise SystemExit(f"[parallel] --parallel {a.parallel} is built for --drafter lenrouter, lookup (or none), "
                              f"not {a.drafter}")
 
     def make(L: int, drafter0):
         from engine.models.qwen3_5.adapter import Qwen38Engine   # with the adapter's cold verbs
         e2 = Qwen38Engine(cfg, w, max_len=L)
         e2.graphs_off = a.side_graphs == "off"
-        _share_draft_head(e2, getattr(drafter0, "eng", None))
-        ng0 = getattr(drafter0, "ngram", None)
-        d2 = make_lenrouter(a, e2, L, ctx, corpus_from=ng0) if a.drafter == "lenrouter" else None
+        if a.drafter == "lenrouter":
+            _share_draft_head(e2, getattr(drafter0, "eng", None))
+            ng0 = getattr(drafter0, "ngram", None)
+            d2 = make_lenrouter(a, e2, L, ctx, corpus_from=ng0)
+        elif a.drafter == "lookup":
+            d2 = make_lookup(a, e2, L, ctx)
+        else:
+            d2 = None
         return e2, d2
 
     def nbytes(L: int, paged: bool) -> tuple[int, int]:

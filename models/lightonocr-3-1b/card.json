@@ -1,0 +1,14 @@
+{
+  "model": "lightonocr-3-1b",
+  "label": "LightOnOCR-3-1B",
+  "packs": ["lightonocr-3-1b-*"],
+  "context_limit": 16384,
+  "max_output": 4096,
+  "capabilities": {
+    "thinking": false,
+    "tools": false,
+    "vision": true,
+    "structured": false,
+    "parallel_tool_calls": false
+  }
+}

@@ -1,0 +1,432 @@
+# LightOnOCR-3-1B in TandemEngine: setup guide registry entry (schema 1).
+schema: 1
+id: lightonocr-3-1b
+name: LightOnOCR-3-1B
+family: LightOnOCR-3
+engine: lightonocr
+params: 1B total (28L Qwen3-0.6B LLM + 24L Pixtral ViT + 2x2 patch-merger projector)
+recommended: false
+order: 19
+pitch: LightOn's fast 1B end-to-end document OCR, table/chart extraction, and visual grounding model pairing Pixtral ViT with Qwen3-0.6B.
+architecture: 28-layer Qwen3-0.6B causal language backbone (hidden 1024, dense SwiGLU intermediate 3072,
+  16Q/8KV GQA with head_dim 128, per-head QK-norm, standard RMSNorm eps 1e-6, tied 151,936-token vocabulary,
+  16,384 context, standard 1D NeoX RoPE at theta 1,000,000, 112 KiB/tok BF16 KV) paired with a 24-layer
+  Pixtral vision encoder (1024 width, 16 heads, 14x14 patches, 2D Pixtral RoPE, SwiGLU) and a 2x2
+  channel-first patch-merger MLP projector (exact GELU).
+license: Apache-2.0 (see lightonai/LightOnOCR-3-1B on Hugging Face; TandemEngine is AGPL-3.0 or commercial).
+icon: null
+links:
+- label: Model card
+  url: https://huggingface.co/lightonai/LightOnOCR-3-1B
+- label: Collection
+  url: https://huggingface.co/collections/lightonai/lightonocr-3-6ac64536c01ee676d9bf46a7
+devices:
+- id: dgx-spark
+  label: NVIDIA DGX Spark (128 GB unified memory)
+  total_gib: 121.63
+  reserved_gib: 10.0
+  note: The GPU and CPU share unified memory. MemTotal reads 121.6 GiB of the 128 GB.
+assets:
+- id: qwen3.5-2b
+  label: Qwen3.5-2B (the narrator, and Wren)
+  path: ${HOME}/.qwen38-spark-engine/models/qwen3.5-2b/config.json
+  also: []
+  fetchable: true
+  protected: false
+  hf_repo: Qwen/Qwen3.5-2B
+  fetch:
+  - repo: Qwen/Qwen3.5-2B
+    files:
+    - '*.json'
+    - '*.safetensors'
+    - '*.jinja'
+    - merges.txt
+    - LICENSE
+    to: ${HOME}/.qwen38-spark-engine/models/qwen3.5-2b
+    gb: 4.57
+  source: Public on Hugging Face; downloaded for Wren when the narrator is on.
+- id: laya
+  label: Laya decision models
+  path: ${HOME}/.qwen38-spark-engine/deciders/laya/model.safetensors
+  also: []
+  fetchable: true
+  protected: false
+  hf_repo: convaiinnovations/laya
+  fetch:
+  - repo: convaiinnovations/laya
+    files:
+    - config.json
+    - rl_agent_config.json
+    - model.safetensors
+    - 'encoder/*'
+    - 'tokenizer/*'
+    - 'multilingual/*'
+    - 'typed-decisions/*'
+    to: ${HOME}/.qwen38-spark-engine/deciders/laya
+    gb: 2.35
+  source: Public on Hugging Face; downloads the three classifiers when Laya is on.
+profiles:
+- id: lightonocr-3-1b-bf16
+  label: Native BF16 (Full Precision)
+  format: bf16
+  bpw: 16.0
+  disk_gb: 2.02
+  weights_gib: 2.28
+  drafters_gib: 0.0
+  hf_repo: lightonai/LightOnOCR-3-1B
+  hf_private: false
+  made_by: {kind: vendor, name: LightOn}
+  recommended: true
+  badges:
+  - recommended
+  quality:
+    kl_vs_bf16: 0.0
+    top1_pct: 100.0
+    ppl: null
+    date: '2026-12-12'
+    source: 'Official lightonai/LightOnOCR-3-1B BF16 checkpoint served natively with zero re-quantization (LLM in BF16, 24L Pixtral ViT + projector in FP32 with TF32 off).'
+  assets_required: []
+  note: 'Served at 16,384 context on DGX Spark GB10 with 8 concurrent lanes, SM121a BF16 Tensor Core linear kernels, Triton QK-norm/RoPE/GQA, CUDA-graphed joint verify, multi-lane vision encoding, and lookup + StairCut speculation.'
+  hf_revision: 23d544085c886bbdace647bcfab91203299417e2
+  max_window: 16384
+measurements:
+  build: 0.21.0
+  date: '2026-12-12'
+  method: 'Pending DGX Spark GB10 benchmark pass; measurements recorded in docs/lightonocr-3-1b.md after device verification.'
+  source: not measured
+  rows: []
+memory:
+  parts:
+  - id: engine
+    label: Engine state, CUDA graph pools, and vision activation headroom
+    gib: 1.2
+    kind: fixed
+    source: 'Estimated for 1B LLM + 24L FP32 Pixtral ViT + 8-lane paged KV at max_len=16,384; updated after DGX Spark measurement.'
+  - id: allocator
+    label: Allocator reserve
+    gib: 0.8
+    kind: reserve
+    source: 'Reserved less allocated on DGX Spark with expandable_segments:True.'
+  sources:
+  - 'Provisional sizing for DGX Spark GB10 at --max-len 16384 with kvpool on (2026-12-12).'
+  per_window_parts:
+  - id: prefill_workspace
+    label: Prefill workspace (chunk activations and FlashAttention scratch)
+    bytes_per_token: 8192
+    max_gib: 1.5
+    kind: reserve
+    source: 'Chunk=2048 activation + FlashAttention scratch headroom.'
+components:
+- id: conductor
+  label: Chat (beta)
+  group: features
+  what: 'On: Chat tab with chatd and conductor session handling. Off (default): engine API and dashboard alone.'
+  default: false
+  required: false
+  memory_gib: 0.0
+  memory_max_gib: null
+  elastic: false
+  disk_gb: 0.1
+  depends_on: []
+  conflicts: []
+  knobs:
+    CONDUCTOR:
+      'on': 'on'
+      'off': raw
+    QSE_CONDUCTOR_CONFIG:
+      'on': ${HOME}/.qwen38-spark-engine/conductor
+      'off': 'off'
+    QSE_MODE:
+      'on': chat
+      'off': engine
+  assets: []
+  docs: docs/server.md
+  note: Off by default.
+- id: narrator
+  label: Narrator
+  group: roles
+  what: Small model that summarizes model thinking status in chat mode.
+  default: false
+  required: false
+  memory_gib: 3.6
+  memory_max_gib: null
+  elastic: true
+  disk_gb: 4.3
+  depends_on:
+  - conductor
+  conflicts: []
+  knobs:
+    QWEN38_NARRATOR_MODEL:
+      'on': qwen3.5-2b
+      'off': ''
+    QWEN38_NARRATOR_DIR:
+      'on': ${HOME}/.qwen38-spark-engine/models/qwen3.5-2b
+      'off': ''
+  assets:
+  - qwen3.5-2b
+  docs: docs/server.md
+  note: Qwen3.5-2B, 3.60 GiB in live memory split.
+- id: laya
+  label: Laya decision models
+  group: roles
+  what: Three tiny classifiers answering conductor routing questions.
+  default: false
+  with_parent: true
+  required: false
+  memory_gib: 1.6
+  memory_max_gib: null
+  elastic: false
+  disk_gb: 2.3
+  depends_on:
+  - conductor
+  conflicts: []
+  knobs:
+    QWEN38_DECIDER_MODELS:
+      'on': laya-english,laya-multilingual,laya-typed-decisions
+      'off': ''
+  assets:
+  - laya
+  docs: docs/server.md
+  note: Falls back to profile default effort when off.
+- id: vision
+  label: Vision
+  group: features
+  what: Lets the model read images sent in messages.
+  default: true
+  required: false
+  memory_gib: 0.85
+  memory_max_gib: 1.35
+  elastic: false
+  disk_gb: 0.0
+  depends_on: []
+  conflicts: []
+  knobs:
+    VISION:
+      'on': 'on'
+      'off': 'off'
+  assets: []
+  docs: docs/lightonocr-3-1b.md
+  note: 24-layer Pixtral ViT + 2x2 patch-merger projector bundled in the checkpoint (~0.79 GiB FP32 with TF32 off) + encoded image cache.
+- id: prompt_cache
+  label: Conversation cache
+  group: caches
+  what: Keeps conversation state prefixes so multi-turn chats resume without re-prefilling.
+  default: true
+  required: false
+  memory_gib: 0.0
+  memory_max_gib: 2.5
+  elastic: true
+  disk_gb: 0.0
+  depends_on: []
+  conflicts: []
+  knobs:
+    RESIDENT_GB:
+      'on': '2.5'
+      'off': '0'
+  assets: []
+  docs: docs/caches.md
+  note: Resident prefix anchors.
+- id: state_store
+  label: State store
+  group: caches
+  what: Saves model states after short chats for instant reuse.
+  default: true
+  required: false
+  memory_gib: 0.0
+  memory_max_gib: 2.0
+  elastic: true
+  disk_gb: 0.0
+  depends_on: []
+  conflicts: []
+  knobs:
+    CACHE_GB:
+      'on': '2'
+      'off': '0'
+  assets: []
+  docs: docs/caches.md
+  note: null
+- id: response_cache
+  label: Response cache
+  group: caches
+  what: Answers identical greedy requests directly from memory.
+  default: false
+  required: false
+  memory_gib: 0.25
+  memory_max_gib: null
+  elastic: false
+  disk_gb: 0.0
+  depends_on: []
+  conflicts: []
+  knobs:
+    RESPONSE_CACHE:
+      'on': 'on'
+      'off': 'off'
+  assets: []
+  docs: docs/caches.md
+  note: Off on reference serving profiles.
+- id: disk_tier
+  label: Disk cache
+  group: disk
+  what: Keeps prompt starts on NVMe SSD so returning sessions resume quickly.
+  default: true
+  required: false
+  memory_gib: 0.0
+  memory_max_gib: null
+  elastic: false
+  disk_gb: 16.0
+  depends_on: []
+  conflicts: []
+  knobs:
+    QSE_DISK_CACHE:
+      'on': null
+      'off': 'off'
+  assets: []
+  docs: docs/caches.md
+  note: Scoped per profile; stale fingerprints are swept automatically.
+- id: nvme_spill
+  label: Session spill
+  group: disk
+  what: Spills paused conversations to SSD instead of dropping them.
+  default: true
+  required: false
+  memory_gib: 0.0
+  memory_max_gib: null
+  elastic: false
+  disk_gb: 64.0
+  depends_on:
+  - disk_tier
+  conflicts: []
+  knobs:
+    SESSION_SPILL:
+      'on': 'on'
+      'off': 'off'
+  assets: []
+  docs: docs/caches.md
+  note: Compressed up to SESSION_SPILL_GB inside disk cache folder.
+parallelism:
+  slots:
+    min: 1
+    max: 8
+    default: 8
+  window:
+    min: 4096
+    max: 16384
+    default: 16384
+    step: 2048
+  kv_pool:
+    default: true
+  floor_gb:
+    min: 4
+    max: 40
+    default: 8
+  kv_hard_floor_gb: 4
+  kv_bytes_per_token: 114688
+  typical_fill_tokens: 4096
+  side_slot_const_gib: 0.15
+  knobs:
+    slots: QSE_PARALLEL
+    window: MAX_LEN
+    side_window: QSE_SIDE_MAX_LEN
+    kv_pool: QSE_KV_POOL
+    floor_gb: QSE_PARALLEL_FLOOR_GB
+  fixed: {}
+methods:
+- id: default_max_tokens
+  label: Default answer length
+  what: Default max_tokens when a client does not specify one.
+  type: int
+  min: 256
+  max: 16384
+  default: 4096
+  recommended: 4096
+  knob: DEFAULT_MAX_TOKENS
+  docs: docs/server.md
+- id: request_timeout
+  label: Request time limit
+  what: Maximum seconds per request.
+  type: int
+  min: 60
+  max: 14400
+  default: 3600
+  recommended: 3600
+  knob: REQUEST_TIMEOUT
+  docs: docs/server.md
+- id: max_queue
+  label: Queue length
+  what: Maximum queued requests waiting for a free slot.
+  type: int
+  min: 1
+  max: 64
+  default: 8
+  recommended: 8
+  knob: MAX_QUEUE
+  docs: docs/server.md
+- id: queue_timeout
+  label: Queue wait
+  what: Maximum seconds a request waits in the queue.
+  type: int
+  min: 10
+  max: 3600
+  default: 240
+  recommended: 240
+  knob: QUEUE_TIMEOUT
+  docs: docs/server.md
+advanced:
+- id: port
+  label: Port
+  what: The port the API and dashboard listen on.
+  type: int
+  min: 1024
+  max: 65535
+  default: 8000
+  recommended: 8000
+  knob: PORT
+  docs: docs/operations.md
+- id: host
+  label: Listen on
+  what: Bind to all interfaces or loopback only.
+  type: enum
+  options:
+  - value: 0.0.0.0
+    label: the whole network
+  - value: 127.0.0.1
+    label: this machine only
+  default: 0.0.0.0
+  recommended: 0.0.0.0
+  knob: HOST
+  docs: docs/operations.md
+- id: served_model
+  label: Raw engine name
+  what: Model name advertised by the raw engine endpoint.
+  type: string
+  pattern: ^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$
+  default: qwen38-spark-engine
+  recommended: qwen38-spark-engine
+  knob: SERVED_MODEL
+  docs: docs/server.md
+- id: dashboard_login
+  label: Dashboard login
+  what: Require admin password for the dashboard when set.
+  type: enum
+  options:
+  - value: 'off'
+    label: 'off'
+  - value: 'on'
+    label: 'on'
+  default: 'off'
+  recommended: 'off'
+  knob: QSE_DASHBOARD_LOGIN
+  docs: docs/server.md
+- id: admin_password
+  label: Admin password
+  what: Keep or generate an admin password in secrets.env.
+  type: enum
+  options:
+  - value: keep
+    label: keep as it is
+  - value: generate
+    label: generate one
+  default: keep
+  recommended: keep
+  knob: null
+  docs: docs/operations.md

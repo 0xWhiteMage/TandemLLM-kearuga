@@ -1,0 +1,14 @@
+{
+  "model": "paddleocr-vl-1.8",
+  "label": "PaddleOCR-VL-1.8",
+  "packs": ["paddleocr-vl-1.8-*"],
+  "context_limit": 131072,
+  "max_output": 32768,
+  "capabilities": {
+    "thinking": false,
+    "tools": false,
+    "vision": true,
+    "structured": false,
+    "parallel_tool_calls": false
+  }
+}

@@ -1,0 +1,141 @@
+{
+  "default_model": "lightonocr-3-1b",
+  "defaults": {
+    "max_loaded": 2,
+    "idle_timeout_s": 3600,
+    "mem_floor_gb": 12.0,
+    "worker_port_base": 8111,
+    "worker_port_count": 8,
+    "startup_timeout_s": 180.0,
+    "request_timeout_s": 600.0,
+    "max_doc_mb": 64,
+    "max_pages": 64
+  },
+  "models": {
+    "paddleocr-vl-1.8": {
+      "label": "PaddleOCR-VL-1.8",
+      "aliases": ["PaddleOCR-VL-1.8", "paddleocr-vl", "paddleocr"],
+      "model_dir": "~/models/paddleocr-vl-1.8",
+      "need_gb": 5.5,
+      "mem_ceiling_gib": 10,
+      "mem_peak_gib": 14,
+      "parallel": 4,
+      "max_len": 16384,
+      "default_max_tokens": 4096,
+      "drafter": "mtp",
+      "reasoning_effort": null,
+      "default_prompt": "OCR:",
+      "modes": ["OCR:", "Table Recognition:", "Formula Recognition:", "Chart Recognition:", "Spotting:"],
+      "dpi": 200,
+      "max_edge": 1600,
+      "strip_markdown_fence": false,
+      "extra_args": ["--parallel-floor-gb", "10.0", "--kv-hard-floor-gb", "8.0"],
+      "env": {
+        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"
+      }
+    },
+    "lightonocr-3-1b": {
+      "label": "LightOnOCR-3-1B",
+      "aliases": ["LightOnOCR-3-1B", "lightonocr-1b", "lightonocr"],
+      "model_dir": "~/models/lightonocr-3-1b",
+      "need_gb": 7.5,
+      "mem_ceiling_gib": 10,
+      "mem_peak_gib": 14,
+      "parallel": 4,
+      "max_len": 16384,
+      "default_max_tokens": 4096,
+      "drafter": "mtp",
+      "reasoning_effort": null,
+      "default_prompt": "",
+      "modes": ["", "grounding"],
+      "dpi": 200,
+      "max_edge": 1540,
+      "strip_markdown_fence": false,
+      "extra_args": ["--parallel-floor-gb", "10.0", "--kv-hard-floor-gb", "8.0"],
+      "env": {
+        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"
+      }
+    },
+    "lightonocr-3-4b": {
+      "label": "LightOnOCR-3-4B",
+      "aliases": ["LightOnOCR-3-4B", "lightonocr-4b"],
+      "model_dir": "~/models/lightonocr-3-4b",
+      "need_gb": 11.0,
+      "mem_ceiling_gib": 18,
+      "mem_peak_gib": 22,
+      "parallel": 4,
+      "max_len": 16384,
+      "default_max_tokens": 4096,
+      "drafter": "lookup",
+      "reasoning_effort": "off",
+      "default_prompt": "",
+      "modes": ["", "grounding"],
+      "dpi": 250,
+      "max_edge": 2048,
+      "strip_markdown_fence": false,
+      "extra_args": [
+        "--tree",
+        "--sampled-tree", "det",
+        "--side-precapture", "off",
+        "--parallel-floor-gb", "10.0",
+        "--kv-hard-floor-gb", "8.0",
+        "--side-slot-const-gb", "0.5"
+      ],
+      "env": {
+        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+        "QWEN38_FUSED_GDNPREFILL": "1",
+        "QWEN38_DECODE_ATTN": "1",
+        "QWEN38_FUSED_COMMIT": "1",
+        "QWEN38_FUSED_GDNVERIFY": "1",
+        "QWEN38_FUSED_ADDNORM": "1",
+        "QWEN38_TREE_HOST_DEPTH": "1",
+        "QWEN38_HOST_WALK": "1",
+        "QWEN38_VERIFY_GRAPH": "1",
+        "QWEN38_COMMIT_IN_VERIFY": "1",
+        "QWEN38_GDNV_ONE_WARP": "1",
+        "QWEN38_JOINT_GRAPHS": "0"
+      }
+    },
+    "ocria-1": {
+      "label": "OCRia-1",
+      "aliases": ["OCRia-1", "ocria"],
+      "model_dir": "~/models/ocria-1",
+      "need_gb": 12.0,
+      "mem_ceiling_gib": 20,
+      "mem_peak_gib": 24,
+      "parallel": 4,
+      "max_len": 16384,
+      "default_max_tokens": 4096,
+      "drafter": "lookup",
+      "reasoning_effort": "off",
+      "default_prompt": "Parse this page.",
+      "prompt_file": "prompt.txt",
+      "modes": ["markdown"],
+      "dpi": 250,
+      "max_edge": 2048,
+      "strip_markdown_fence": true,
+      "extra_args": [
+        "--tree",
+        "--sampled-tree", "det",
+        "--side-precapture", "off",
+        "--parallel-floor-gb", "10.0",
+        "--kv-hard-floor-gb", "8.0",
+        "--side-slot-const-gb", "0.5"
+      ],
+      "env": {
+        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+        "QWEN38_FUSED_GDNPREFILL": "1",
+        "QWEN38_DECODE_ATTN": "1",
+        "QWEN38_FUSED_COMMIT": "1",
+        "QWEN38_FUSED_GDNVERIFY": "1",
+        "QWEN38_FUSED_ADDNORM": "1",
+        "QWEN38_TREE_HOST_DEPTH": "1",
+        "QWEN38_HOST_WALK": "1",
+        "QWEN38_VERIFY_GRAPH": "1",
+        "QWEN38_COMMIT_IN_VERIFY": "1",
+        "QWEN38_GDNV_ONE_WARP": "1",
+        "QWEN38_JOINT_GRAPHS": "0"
+      }
+    }
+  }
+}

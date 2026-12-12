@@ -1,0 +1,14 @@
+{
+  "model": "ocria-1",
+  "label": "OCRia-1",
+  "packs": ["ocria-1-*"],
+  "context_limit": 262144,
+  "max_output": 16384,
+  "capabilities": {
+    "thinking": false,
+    "tools": false,
+    "vision": true,
+    "structured": false,
+    "parallel_tool_calls": false
+  }
+}

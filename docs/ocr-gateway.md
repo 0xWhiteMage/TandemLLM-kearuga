@@ -1,0 +1,116 @@
+# On-Demand OCR REST Gateway
+
+TandemEngine includes an on-demand OCR REST gateway (`server/ocr_gateway.py`) that serves specialized vision-language OCR models beside the primary chat engine (`:8000`) without stopping, restarting, or crowding the primary model.
+
+## Architecture & Lifecycle
+
+- **Co-resident `QSE_PEER` workers:** Each OCR model runs as an isolated loopback `server/app.py` worker with `QSE_PEER=ocr-<id>` in its environment (`OPS-197`), so the primary engine's `ops/start.sh`, `ops/stop.sh`, and `ops/watchdog.sh` never interfere with OCR workers.
+- **Lazy load on first call:** No OCR model consumes GPU memory at gateway startup. The first REST request targeting a model spawns its worker (with single-flight deduplication across concurrent requests) and waits for `/health`.
+- **LRU pool cap (`max_loaded`, default `2`):** At most `max_loaded` OCR workers stay loaded simultaneously (configurable to `2`, `3`, etc. via `OCR_MAX_LOADED` or `--max-loaded`). Loading another model cleanly evicts the least-recently-used idle worker.
+- **Memory headroom guard (`mem_floor_gb`, default `12.0` GiB):** Before spawning any worker, host `MemAvailable` is checked against `need_gb + mem_floor_gb`. Idle LRU workers are evicted if needed; if active workers cannot free enough headroom, the gateway returns HTTP `503` (`Retry-After`) instead of risking OOM beside the primary engine.
+- **Idle auto-unload (`idle_timeout_s`, default `3600` s = 60 min):** A background reaper automatically unloads any OCR worker with zero inflight requests once it has been idle for 60 minutes.
+- **Stateless OCR worker tuning & client abort propagation:** Workers run with multi-turn chat carry heuristics disabled (`--resident-gb 0 --cache-budget-gb 0`, `QWEN38_SIDE_NEW_FIRST=off`, `QWEN38_SIDE_CARRY=off`, `QWEN38_SIDE_NEW_WAIT_S=0`, `QWEN38_SIDE_SLOT0_WAIT_S=0`), eliminating 20 s idle-GPU stalls between independent pages and trimming ~1 GiB of unused cache overhead per worker. `/v1/ocr` streams page responses from local workers while monitoring `request.is_disconnected()`, cancelling upstream GPU decode within ~1 s on client abort.
+- **Fast PDF rendering & page-cache reclamation:** Multi-page PDFs are rendered in parallel with `pdftoppm -jpeg -scale-to <edge>` (preventing 30+ MP blowups on 72-ppi scanned PDFs), and loaded checkpoint `*.safetensors` page-cache pages are released via `posix_fadvise(POSIX_FADV_DONTNEED)` immediately after worker startup so unified-memory headroom stays high.
+- **Model-agnostic catalog:** All available OCR models, paths, memory estimates, default prompts, DPI, resize caps, and aliases live in `ops/ocr-models.json`.
+
+## Measured Throughput on DGX Spark GB10 (Co-Resident Beside 35B Chat Engine)
+
+| Model | Resident VRAM | Cold Load | 1-Page Wall | 7-Page PDF Wall | 7-Page Agg Tok/s | Best Use Case |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| `paddleocr-vl-1.8` | 3.46 GiB | 15.2 s | 8.6 s | 20.0 s (2.85 s/p) | 397.2 | Ultra-fast plain-text OCR & specialized prompts |
+| `lightonocr-3-1b` | 3.44 GiB | 15.4 s | 15.2 s | 44.5 s (6.36 s/p) | 208.3 | Fast daily-driver Markdown & tables (default) |
+| `lightonocr-3-4b` | 10.62 GiB | 25.6 s | 53.3 s | 138.6 s (19.8 s/p) | 63.4 (130.1 decode) | Highest accuracy: forms, checkboxes, handwriting, dense lab tables |
+| `ocria-1` | 11.81 GiB | 27.0 s | 53.8 s | 143.7 s (20.5 s/p) | 60.0 | Rich semantic HTML/Markdown formatting & margin annotations |
+
+## Starting the Gateway
+
+```bash
+OCR_GW_PYTHON=/path/to/venv/bin/python \
+OCR_MAX_LOADED=2 \
+OCR_IDLE_TIMEOUT_S=3600 \
+OCR_MEM_FLOOR_GB=12.0 \
+bash ops/ocr-gateway.sh start
+```
+
+Manage the gateway with `ops/ocr-gateway.sh {start|stop|restart|status}`.
+
+## REST API Reference (`http://<host>:8100`)
+
+### 1. Mistral-Compatible OCR Endpoint — `POST /v1/ocr`
+
+Accepts either **JSON** (`document_url` or `image_url`, base64 `data:` URL or `https://` URL) or **`multipart/form-data`** file upload (PDF, PNG, JPEG, WEBP, BMP, GIF). Multi-page PDFs are rendered with `pdftoppm` and dispatched concurrently across the worker's parallel lanes.
+
+**Multipart PDF upload (`curl`):**
+```bash
+curl -X POST http://localhost:8100/v1/ocr \
+  -F "model=lightonocr-3-1b" \
+  -F "file=@document.pdf"
+```
+
+**JSON request (Mistral OCR schema):**
+```bash
+curl -X POST http://localhost:8100/v1/ocr \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "lightonocr-3-1b",
+    "document": {
+      "type": "document_url",
+      "document_url": "data:application/pdf;base64,<BASE64_PDF>"
+    },
+    "pages": [0, 1],
+    "temperature": 0.0
+  }'
+```
+
+**Response format:**
+```json
+{
+  "model": "lightonocr-3-1b",
+  "pages": [
+    {
+      "index": 0,
+      "markdown": "...",
+      "images": [],
+      "dimensions": {"dpi": 200, "height": 1540, "width": 1089}
+    }
+  ],
+  "usage_info": {
+    "pages_processed": 1,
+    "doc_size_bytes": 412890,
+    "prompt_tokens": 609,
+    "completion_tokens": 512,
+    "render_ms": 182.4,
+    "load_ms": 0.0,
+    "page_ms": [2410.5],
+    "elapsed_ms": 2610.2
+  }
+}
+```
+
+### 2. OpenAI-Compatible Chat Completions — `POST /v1/chat/completions`
+
+Supports standard OpenAI multimodal requests (both JSON and SSE `stream: true`), lazily loading the requested model on demand:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8100/v1", api_key="not-needed")
+resp = client.chat.completions.create(
+    model="lightonocr-3-1b",
+    temperature=0.0,
+    messages=[{
+        "role": "user",
+        "content": [
+            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{img_b64}"}},
+        ],
+    }],
+)
+print(resp.choices[0].message.content)
+```
+
+### 3. Discovery & Lifecycle Controls
+
+- `GET /v1/models` — OpenAI-compatible model list with live `tandem_ocr` loaded/idle metadata.
+- `GET /v1/ocr/status` & `GET /health` — Live pool status, `MemAvailable`, loaded PIDs/ports, idle timers, and load/unload counters.
+- `POST /v1/ocr/load` — Explicitly pre-warm a model: `{"model": "lightonocr-3-1b"}`.
+- `POST /v1/ocr/unload` — Explicitly unload one idle model (`{"model": "lightonocr-3-1b"}`) or all idle models (`{"all": true}`).

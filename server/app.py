@@ -14131,7 +14131,7 @@ def parser() -> argparse.ArgumentParser:
                          "content (default, and what Open WebUI folds on), as OpenAI-style "
                          "reasoning_content deltas, or both. Overridable per request")
     ap.add_argument("--drafter", default="mtp",
-                    choices=("mtp", "router", "merged", "dflash2", "lenrouter", "none"))
+                    choices=("mtp", "router", "merged", "dflash2", "lenrouter", "lookup", "none"))
     ap.add_argument("--tree", action="store_true",
                     help="verify a draft TREE per step instead of a chain, where the drafter "
                          "builds one; see docs/speculative-decoding.md")
