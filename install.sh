@@ -57,7 +57,11 @@ set -euo pipefail
 # Pinned versions
 # ---------------------------------------------------------------------------------------------
 
-# The engine release. v0.20.0 adds Qwen4-35B-A3B (40-layer hybrid GDN/QSA sparse MoE, 4-stream
+# The engine release. v0.22.0 adds native OCR models (PaddleOCR-VL-1.8, LightOnOCR-3-1B/4B, OCRia-1),
+# the /v1/ocr and /v1/ocr/compose gateway with automatic peer cache reclaim, live server memory reclaim
+# and idle KV/stash/image_cache trimming fixes (server/-only, preserving disk_cache fingerprints), and
+# Wave 3B SM121a MoE + fused NVFP4 DSpark + exact FP64 long-context RoPE speedups for MiniCPM5-15B-A2.5B;
+# v0.21.0 adds standalone HC-Cascade v4.0 adapter support over Qwen4-35B-A3B-NVFP4; v0.20.0 adds Qwen4-35B-A3B (40-layer hybrid GDN/QSA sparse MoE, 4-stream
 # Hyper-Connections, L1 n-gram PLE, bundled 27-layer FP32 ViT, and causal DFlash2 drafter) with
 # SM121a prefill/decode kernels across both Qwen4-35B-A3B and MiniCPM5-15B-A2.5B, ban_in_think
 # constrained tool-call protection, canonical TEB/long-context measurement logs, and optional
@@ -125,7 +129,7 @@ set -euo pipefail
 # engines. The raw path (X-Tandem: raw) decodes as in v0.3.0; v0.2.0-staircut is the StairCut paper's
 # version (merge c111fa7).
 # Any tag, branch or commit of the repository works here (TANDEM_REF=main for the newest code).
-TANDEM_REF="${TANDEM_REF:-v0.21.0}"
+TANDEM_REF="${TANDEM_REF:-v0.22.0}"
 TANDEM_REPO="${TANDEM_REPO:-https://github.com/TandemLLM/TandemEngine.git}"
 
 # The weights. The base checkpoint gives every tensor the NVFP4 overlays do not replace
