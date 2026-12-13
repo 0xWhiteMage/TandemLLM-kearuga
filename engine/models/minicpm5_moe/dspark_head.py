@@ -178,24 +178,41 @@ class _DraftFP8Linear:
 
 
 class _DraftNVFP4Linear:
-    """Block-16 NVFP4 linear for fast SM121a draft steps (`nvfp4_linear_mma_rows_cuda` + FP8 fallback for M > 64)."""
+    """Block-16 NVFP4 linear for fast SM121a draft steps (fused zero-SMEM `nvfp4_mma_prequant` + FP8 fallback for M > 64)."""
 
-    def __init__(self, w_bf16: torch.Tensor):
+    def __init__(self, w_bf16: torch.Tensor, interleaved: bool = False):
         from tools.k_sm121_mma import quant_nvfp4_rows_cuda
         w = w_bf16.contiguous().to(torch.bfloat16)
+        self.interleaved = bool(interleaved)
+        if self.interleaved:
+            I = int(w.shape[0]) // 2
+            w = w.view(2, I, int(w.shape[1])).transpose(0, 1).reshape(2 * I, int(w.shape[1])).contiguous()
         self.N, self.K = int(w.shape[0]), int(w.shape[1])
         self.w_q, self.w_sf, self.w_rs = quant_nvfp4_rows_cuda(w)
+        self._sm121 = w.is_cuda and K.is_sm12x_cuda(w.device) and (self.K % 128) == 0
         self._fp8_fb: _DraftFP8Linear | None = None
         if self.N <= 20000:  # keep lightweight FP8 fallback for context-projection layers (not lm_head)
-            self._fp8_fb = _DraftFP8Linear(w)
+            self._fp8_fb = _DraftFP8Linear(w, interleaved=False)
 
-    def __call__(self, x: torch.Tensor, f32: bool = False) -> torch.Tensor:
+    def call_prequant(
+        self, x_q: torch.Tensor, x_sf: torch.Tensor, x_rs: torch.Tensor,
+        f32: bool = False, silu_inter: bool = False,
+    ) -> torch.Tensor:
+        return K.nvfp4_mma_prequant(
+            x_q, x_sf, x_rs, self.w_q, self.w_sf, self.w_rs, f32=f32, silu_inter=silu_inter,
+        )
+
+    def __call__(self, x: torch.Tensor, f32: bool = False, silu_inter: bool = False) -> torch.Tensor:
         x2 = x.reshape(-1, self.K).contiguous().to(torch.bfloat16)
-        if x2.is_cuda and x2.shape[0] <= 64 and (self.K % 128) == 0:
+        out_n = (self.N // 2) if silu_inter else self.N
+        if x2.is_cuda and x2.shape[0] <= 64 and self._sm121:
+            y = K.nvfp4_mma_linear_fast(x2, self.w_q, self.w_sf, self.w_rs, f32=f32, silu_inter=silu_inter)
+            return y.view(*x.shape[:-1], out_n)
+        if x2.is_cuda and x2.shape[0] <= 64 and (self.K % 128) == 0 and not silu_inter:
             from tools.k_sm121_mma import nvfp4_linear_mma_rows_cuda
             y = nvfp4_linear_mma_rows_cuda(x2, self.w_q, self.w_sf, self.w_rs, f32=f32)
             return y.view(*x.shape[:-1], self.N)
-        if self._fp8_fb is not None:
+        if self._fp8_fb is not None and not silu_inter:
             return self._fp8_fb(x, f32=f32)
         raise RuntimeError(f"_DraftNVFP4Linear M={x2.shape[0]} > 64 without fallback")
 
@@ -206,7 +223,7 @@ def _make_draft_lin(w: torch.Tensor, mode: str, interleaved: bool = False):
     if mode == "nvfp4" and (w.shape[1] % 128) == 0:
         from tools.k_sm121_mma import is_sm12x_cuda
         if is_sm12x_cuda(w.device):
-            return _DraftNVFP4Linear(w)
+            return _DraftNVFP4Linear(w, interleaved=interleaved)
     if mode in ("fp8", "nvfp4") and (w.shape[1] % 64) == 0:
         from tools.k_sm121_mma import is_sm12x_cuda
         if is_sm12x_cuda(w.device):
@@ -287,7 +304,7 @@ class MiniCPM5DSparkModel:
         self.kv_ctx_lin = _make_draft_lin(kv_cat, proj_mode)
         self.knorm_stack = torch.stack([W[f"layers.{i}.self_attn.k_norm.weight"] for i in range(L)], dim=0).contiguous()
 
-        inter_gu = self._use_sm121 and (proj_mode == "fp8")
+        inter_gu = self._use_sm121 and (proj_mode in ("fp8", "nvfp4"))
         self.layers = []
         for i in range(L):
             p = f"layers.{i}."
@@ -388,6 +405,20 @@ class MiniCPM5DSparkModel:
                 _, _ = K.add_rms_cuda(fc_out, None, self.hidden_norm_w, eps, out_fp8=(xq, sx))
                 kv = K.fp8_scaled_mm(xq, sx, self.kv_ctx_lin.w_fp8_t, self.kv_ctx_lin.scale_t)
             kv = kv.view(N, L, 2, c.num_key_value_heads, c.head_dim)
+        elif self._use_sm121 and isinstance(self.kv_ctx_lin, _DraftNVFP4Linear):
+            if N <= 64:
+                nv4_ws = K.get_nv4_ws(self.device, N, 2048)
+                _, _ = K.add_rms_cuda(fc_out, None, self.hidden_norm_w, eps, out_nv4=nv4_ws)
+                kv = self.kv_ctx_lin.call_prequant(nv4_ws[0], nv4_ws[1], nv4_ws[2])
+            elif self.kv_ctx_lin._fp8_fb is not None:
+                xq = torch.empty((N, 2048), dtype=torch.uint8, device=self.device)
+                sx = torch.empty((N,), dtype=torch.float32, device=self.device)
+                _, _ = K.add_rms_cuda(fc_out, None, self.hidden_norm_w, eps, out_fp8=(xq, sx))
+                kv = K.fp8_scaled_mm(xq, sx, self.kv_ctx_lin._fp8_fb.w_fp8_t, self.kv_ctx_lin._fp8_fb.scale_t)
+            else:
+                g = _rms(fc_out, self.hidden_norm_w, eps)
+                kv = self.kv_ctx_lin(g)
+            kv = kv.view(N, L, 2, c.num_key_value_heads, c.head_dim)
         else:
             g = _rms(fc_out, self.hidden_norm_w, eps)
             kv = self.kv_ctx_lin(g).view(N, L, 2, c.num_key_value_heads, c.head_dim)
@@ -413,25 +444,42 @@ class MiniCPM5DSparkModel:
         L, eps = c.num_hidden_layers, c.rms_norm_eps
         M = B * 7
         dev = self.device
-        ws = K.get_dspark_attn_ws(dev, B, ns=32)
+        # Wave-align DSpark split-K to GB10's 48 SMs (B=1 -> 24x2=48 CTAs = 1.0 wave; B>=2 -> 12 splits).
+        ns_attn = 24 if B == 1 else 12
+        ws = K.get_dspark_attn_ws(dev, B, ns=ns_attn)
         fp8_h = K.get_fp8_ws(dev, M, 2048, slot=0)
+        nv4_h = K.get_nv4_ws(dev, M, 2048)
 
         h = F.embedding(d_ids, self.embed_w)  # [B*7, 2048]
-        qkv0_fp8 = isinstance(self.layers[0]["qkv"], _DraftFP8Linear)
-        _, x = K.add_rms_cuda(h, None, self.layers[0]["in_norm"], eps, out_fp8=(fp8_h if qkv0_fp8 else None))
+        qkv0_lin = self.layers[0]["qkv"]
+        qkv0_fp8 = isinstance(qkv0_lin, _DraftFP8Linear)
+        qkv0_nv4 = isinstance(qkv0_lin, _DraftNVFP4Linear)
+        _, x = K.add_rms_cuda(
+            h, None, self.layers[0]["in_norm"], eps,
+            out_fp8=(fp8_h if qkv0_fp8 else None),
+            out_nv4=(nv4_h if qkv0_nv4 else None),
+        )
 
         for i, lay in enumerate(self.layers):
             qkv_lin = lay["qkv"]
-            qkv = qkv_lin.call_prequant(fp8_h[0], fp8_h[1]) if isinstance(qkv_lin, _DraftFP8Linear) else qkv_lin(x)
+            if isinstance(qkv_lin, _DraftFP8Linear):
+                qkv = qkv_lin.call_prequant(fp8_h[0], fp8_h[1])
+            elif isinstance(qkv_lin, _DraftNVFP4Linear):
+                qkv = qkv_lin.call_prequant(nv4_h[0], nv4_h[1], nv4_h[2])
+            else:
+                qkv = qkv_lin(x)
+            o_lin = lay["o"]
+            o_is_fp8 = isinstance(o_lin, _DraftFP8Linear)
+            o_is_nv4 = isinstance(o_lin, _DraftNVFP4Linear)
             if B == 1:
                 assert k_bufs is not None and v_bufs is not None
                 K.dspark_qk_norm_rope_scatter(
                     qkv, lay["q_norm"], lay["k_norm"], self.inv_freq, d_pos0, d_ctx_len,
                     ws["q"], B=1, blk=7, eps=eps, kb0=k_bufs[i], vb0=v_bufs[i],
                 )
-                o_is_fp8 = isinstance(lay["o"], _DraftFP8Linear)
                 a_out = K.dspark_gqa_attn_sm121(
-                    ws["q"], d_ctx_len, ws, B=1, ns=32, out_fp8=o_is_fp8, kb0=k_bufs[i], vb0=v_bufs[i],
+                    ws["q"], d_ctx_len, ws, B=1, ns=ns_attn,
+                    out_fp8=o_is_fp8, out_nv4=o_is_nv4, kb0=k_bufs[i], vb0=v_bufs[i],
                 )
             else:
                 assert kb_ptrs is not None and vb_ptrs is not None and s_kh_ptrs is not None
@@ -440,18 +488,30 @@ class MiniCPM5DSparkModel:
                     ws["q"], B=B, blk=7, eps=eps,
                     kb_ptrs=kb_ptrs[i], vb_ptrs=vb_ptrs[i], s_kh_ptrs=s_kh_ptrs[i],
                 )
-                o_is_fp8 = isinstance(lay["o"], _DraftFP8Linear)
                 a_out = K.dspark_gqa_attn_sm121(
-                    ws["q"], d_ctx_len, ws, B=B, ns=32, out_fp8=o_is_fp8,
+                    ws["q"], d_ctx_len, ws, B=B, ns=ns_attn,
+                    out_fp8=o_is_fp8, out_nv4=o_is_nv4,
                     kb_ptrs=kb_ptrs[i], vb_ptrs=vb_ptrs[i], s_kh_ptrs=s_kh_ptrs[i],
                 )
-            o_proj = lay["o"].call_prequant(a_out[0], a_out[1]) if o_is_fp8 else lay["o"](a_out)
+            if o_is_fp8:
+                o_proj = o_lin.call_prequant(a_out[0], a_out[1])
+            elif o_is_nv4:
+                o_proj = o_lin.call_prequant(a_out[0], a_out[1], a_out[2])
+            else:
+                o_proj = o_lin(a_out)
 
             gu_lin = lay["gate_up"]
             gu_is_fp8 = isinstance(gu_lin, _DraftFP8Linear)
-            h, x = K.add_rms_cuda(h, o_proj, lay["post_norm"], eps, out_fp8=(fp8_h if gu_is_fp8 else None))
+            gu_is_nv4 = isinstance(gu_lin, _DraftNVFP4Linear)
+            h, x = K.add_rms_cuda(
+                h, o_proj, lay["post_norm"], eps,
+                out_fp8=(fp8_h if gu_is_fp8 else None),
+                out_nv4=(nv4_h if gu_is_nv4 else None),
+            )
             if gu_is_fp8 and gu_lin.interleaved:
                 act = gu_lin.call_prequant(fp8_h[0], fp8_h[1], silu_inter=True)
+            elif gu_is_nv4 and gu_lin.interleaved:
+                act = gu_lin.call_prequant(nv4_h[0], nv4_h[1], nv4_h[2], silu_inter=True)
             else:
                 gu = gu_lin(x)
                 gate, up = gu.split((self.inter, self.inter), dim=-1)
@@ -459,14 +519,18 @@ class MiniCPM5DSparkModel:
             d_out = lay["down"](act)
 
             if i + 1 < L:
+                nxt_lin = self.layers[i + 1]["qkv"]
                 nxt_w = self.layers[i + 1]["in_norm"]
-                nxt_fp8 = fp8_h if isinstance(self.layers[i + 1]["qkv"], _DraftFP8Linear) else None
+                nxt_fp8 = fp8_h if isinstance(nxt_lin, _DraftFP8Linear) else None
+                nxt_nv4 = nv4_h if isinstance(nxt_lin, _DraftNVFP4Linear) else None
             else:
                 nxt_w = self.final_norm_w
-                nxt_fp8 = None
-            h, x = K.add_rms_cuda(h, d_out, nxt_w, eps, out_fp8=nxt_fp8)
+                nxt_fp8 = fp8_h if (c.sample_from_anchor and isinstance(self.head_lin, _DraftFP8Linear)) else None
+                nxt_nv4 = nv4_h if (c.sample_from_anchor and isinstance(self.head_lin, _DraftNVFP4Linear)) else None
+            h, x = K.add_rms_cuda(h, d_out, nxt_w, eps, out_fp8=nxt_fp8, out_nv4=nxt_nv4)
 
         if c.sample_from_anchor:
+            K.set_last_norm(x, nxt_fp8, nxt_nv4)
             return x
         return x.view(B, 7, -1)[:, 1:].reshape(B * 6, -1).contiguous()
 
@@ -517,8 +581,13 @@ class MiniCPM5DSparkModel:
             h = h + lay["o"](o_t.reshape(blk, -1))
 
             x = _rms(h, lay["post_norm"], eps)
-            gu = lay["gate_up"](x)
-            gate, up = gu.split((self.inter, self.inter), dim=-1)
+            gu_lin = lay["gate_up"]
+            if getattr(gu_lin, "interleaved", False):
+                gu = gu_lin(x)
+                gate, up = gu[..., 0::2], gu[..., 1::2]
+            else:
+                gu = gu_lin(x)
+                gate, up = gu.split((self.inter, self.inter), dim=-1)
             h = h + lay["down"](F.silu(gate) * up)
 
         h = _rms(h, self.final_norm_w, eps)
@@ -569,8 +638,13 @@ class MiniCPM5DSparkModel:
             h = h + lay["o"](o[0].transpose(0, 1).reshape(blk, -1))
 
             x = _rms(h, lay["post_norm"], eps)
-            gu = lay["gate_up"](x)
-            gate, up = gu.split((self.inter, self.inter), dim=-1)
+            gu_lin = lay["gate_up"]
+            if getattr(gu_lin, "interleaved", False):
+                gu = gu_lin(x)
+                gate, up = gu[..., 0::2], gu[..., 1::2]
+            else:
+                gu = gu_lin(x)
+                gate, up = gu.split((self.inter, self.inter), dim=-1)
             h = h + lay["down"](F.silu(gate) * up)
 
         h = _rms(h, self.final_norm_w, eps)
@@ -1293,7 +1367,7 @@ def _attach_taps(srv, tap_keys: tuple[int, ...], hidden: int, device, dtype) -> 
         head = srv.heads.get("dspark")
         if sink is not None and head is not None and sink.ring:
             hi = int(srv.st.length)
-            if (hi - head._primed_to) >= (sink.cap // 2):
+            if (hi - head._primed_to) >= (sink.cap // 3):
                 head.prime_range(head._primed_to, hi)
         return out
 

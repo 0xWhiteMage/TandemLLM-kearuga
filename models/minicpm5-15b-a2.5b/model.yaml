@@ -106,7 +106,7 @@ profiles:
     source: '96-position teacher-forced comparison against openbmb/MiniCPM5-15B-A2.5B BF16 on DGX Spark GB10 (math KL 0.0076 / top-1 100.0%, code KL 0.0189 / top-1 96.9%, prose KL 0.0794 / top-1 93.8%; average KL 0.0353, top-1 96.9%; see models/minicpm5-15b-a2.5b/measurements/2026-12-04-long-context.json for both the 2026-12-03 baseline and the 2026-12-04 a8906296 apples-to-apples harness). Bit-exact self_check across M=1..64 (67 cases, first difference None) on CUDA sm_121a.'
   assets_required:
   - minicpm5-15b-a2.5b-dspark
-  note: 'Served at 262,144 tokens on DGX Spark GB10 across 8 lanes (14.54 GiB allocated / 15.59 GiB reserved, leaving ~99.6 GiB MemAvailable; 3.42 s cold load). Served HTTP prefill (X-Tandem raw, cache_prompt false): 9,768-10,069 tok/s (2k, 0.20-0.21 s), 9,468-9,950 tok/s (8k, 0.82-0.87 s), 7,432-7,527 tok/s (32k, 4.35-4.41 s), 5,418 tok/s (64k, 12.10 s), 3,383 tok/s (128k, 38.74 s), 1,973 tok/s (248k, 128.7 s). Served card-v1 greedy decode: 164.5 tok/s code, 105.8-110.0 tok/s prose; multi-lane concurrency (prose): 110.0 (x1), 157.6 (x2), 226.5 (x4), 336.8 tok/s (x8). Sampled (T=0.7, top_k=20, top_p=0.95): 163.6 tok/s code, 102.4 prose / 96.5 (x1), 155.3 (x2), 217.2 (x4), 319.9 tok/s (x8). Steady long-context greedy decode: 76.1 (32k), 49.1 (64k), 35.6 tok/s (128k). Raw measurements under models/minicpm5-15b-a2.5b/measurements/.'
+  note: 'Served at 262,144 tokens on DGX Spark GB10 across 8 lanes (13.88 GiB allocated / 15.49 GiB reserved, leaving ~98.5 GiB MemAvailable; 4.43 s cold load). Served HTTP prefill (X-Tandem raw, cache_prompt false): 9,634 tok/s (2k, 0.21 s), 10,175 tok/s (8k, 0.81 s), 7,502-7,695 tok/s (32k, 3.92-4.37 s), 5,618 tok/s (64k, 10.74 s), 3,576 tok/s (128k, 33.74 s), 1,973 tok/s (248k, 128.7 s). Served card-v1 greedy decode: 176.0 tok/s code, 108.7 tok/s prose; multi-lane concurrency (prose, QSE_RUNNER_LANE_PLAIN=0 packed NVFP4 DSpark): 107.5 (x1), 158.6 (x2), 236.9 (x4), 353.5 tok/s (x8). Sampled (T=0.7, top_k=20, top_p=0.95): 192.8 tok/s code, 100.0-103.3 (x1), 153.6 (x2), 224.9 (x4), 333.1 tok/s (x8). Steady long-context greedy decode: 106.6 (32k), 76.4 (64k), 53.1 tok/s (128k). Raw measurements under models/minicpm5-15b-a2.5b/measurements/.'
   hf_revision: 5b9d93b42d64efdefbdc85e274fb1bf195f9b34b
   max_window: 262144
   tool_eval:
@@ -167,25 +167,25 @@ profiles:
   hf_revision: 7fb38b9e63b56bf2bf9558a961bccca65fc2d2b6
   max_window: 262144
 measurements:
-  build: 0.19.0
-  date: '2026-12-04'
+  build: 0.21.0
+  date: '2026-12-13'
   method: 'Measured with tools/parallel_card.py (see parallel section and raw files under models/minicpm5-15b-a2.5b/measurements/).'
-  source: models/minicpm5-15b-a2.5b/measurements/parallel-2026-12-04-nvfp4-greedy.json
+  source: models/minicpm5-15b-a2.5b/measurements/parallel-2026-12-13-nvfp4-greedy.json
   rows: []
 parallel:
   method: >-
     tools/parallel_card.py against the served minicpm5-15b-a2.5b-nvfp4 profile on a DGX Spark (8 lanes, 262,144
-    window, kv_pool on, QSE_ROUND_RUNNER=1, QSE_RUNNER_PIPE=0, QSE_RUNNER_LANE_PLAIN=1, DSpark depth=7 cs Markov
-    + confidence head), raw /v1/completions with X-Tandem raw, cache_prompt false, suffix store off, response
+    window, kv_pool on, QSE_ROUND_RUNNER=1, QSE_RUNNER_PIPE=0, QSE_RUNNER_LANE_PLAIN=0, fused NVFP4 DSpark depth=7
+    cs Markov + confidence head), raw /v1/completions with X-Tandem raw, cache_prompt false, suffix store off, response
     cache off, thinking off, prompts bench/card-prompts-v1.json, 256 new tokens, median of 3 runs per workload,
     cold prefill at 2,048, 8,192 and 32,768 tokens (cached=0), and 1, 2, 4 and 8 prose requests released together
     with /health proof (at_once == N).
   rows:
   - profile: minicpm5-15b-a2.5b-nvfp4
-    build: 0.19.0
-    commit: a8906296
-    date: '2026-12-04'
-    raw: models/minicpm5-15b-a2.5b/measurements/parallel-2026-12-04-nvfp4-greedy.json
+    build: 0.21.0
+    commit: w3b-lp0
+    date: '2026-12-13'
+    raw: models/minicpm5-15b-a2.5b/measurements/parallel-2026-12-13-nvfp4-greedy.json
     setup:
       env: live8-cold-greedy
       lanes: 8
@@ -204,48 +204,48 @@ parallel:
         set: card-v1
         sha256: eb44b3d5e32e2b9c
         prompt_tokens:
-          code: 243
-          prose: 180
+          code: 240
+          prose: 182
     rounds: 3
     decode:
-      code: 164.5
-      prose: 105.8
+      code: 176.0
+      prose: 108.7
     prefill:
       '2048':
         ttft_s: 0.21
-        tok_s: 9768.0
-        prompt_tokens: 2053
+        tok_s: 9634.0
+        prompt_tokens: 2055
       '8192':
-        ttft_s: 0.87
-        tok_s: 9468.0
-        prompt_tokens: 8201
+        ttft_s: 0.81
+        tok_s: 10175.0
+        prompt_tokens: 8198
       '32768':
-        ttft_s: 4.41
-        tok_s: 7432.0
-        prompt_tokens: 32776
+        ttft_s: 4.37
+        tok_s: 7502.0
+        prompt_tokens: 32772
     levels:
       '1':
-        wall_tok_s: 106.9
-        decode_tok_s: 110.0
+        wall_tok_s: 104.3
+        decode_tok_s: 107.5
         ttft_s: 0.08
         at_once: 1
         rounds: 3
       '2':
-        wall_tok_s: 150.4
-        decode_tok_s: 157.6
-        ttft_s: 0.17
+        wall_tok_s: 150.8
+        decode_tok_s: 158.6
+        ttft_s: 0.19
         at_once: 2
         rounds: 3
       '4':
-        wall_tok_s: 213.0
-        decode_tok_s: 226.5
-        ttft_s: 0.31
+        wall_tok_s: 222.8
+        decode_tok_s: 236.9
+        ttft_s: 0.29
         at_once: 4
         rounds: 3
       '8':
-        wall_tok_s: 307.4
-        decode_tok_s: 336.8
-        ttft_s: 0.59
+        wall_tok_s: 322.9
+        decode_tok_s: 353.5
+        ttft_s: 0.57
         at_once: 8
         rounds: 3
 memory:

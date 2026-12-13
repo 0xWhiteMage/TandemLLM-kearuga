@@ -294,8 +294,11 @@ GOLDEN_FP4 = {
     # zero-SMEM ldg NVFP4 MoE with E=161 decode shared-expert fusion and cached FP8 chunk shared expert,
     # FP32 sigmoid+bias top-16/160 router, xml_attr tool format, MiniCPM5Tokenizer, and SM121a DSpark head
     # (batched FP8 CS Markov pruning, calibrated per-position confidence head, short-context skip reset);
-    # shared graph pools + bounded GraphCache + per-lane row-buffer slab (no bit change).
-    "minicpm5_moe": "b1cb78dcdcca173a75284cafafcc2a2f9a713acbdc1578316099172f44b6a587",
+    # shared graph pools + bounded GraphCache + per-lane row-buffer slab (no bit change);
+    # Wave 3B SM121a kernels: M=1 route_fp32_gemv, hybrid M=1/2..8/9..64 zero-SMEM NVFP4 MoE, fused shared_out
+    # gather-reduce + tile_k=256 prefill FC2, prefix_end fast attention loop, exact FP64-modulo DSpark RoPE fix,
+    # double-buffered wave-aligned DSpark split-K, and zero-SMEM fused NVFP4 DSpark linear/SwiGLU projections.
+    "minicpm5_moe": "e652aaf3f5f3ded153bab1da2a7cb414b8b2e92c439dd69a80cf1b68e8e08151",
     # Qwen4-MoE (Qwen/Qwen4-35B-A3B): declarative description over shared ops/passes/serving with 4-stream HC,
     # 30 GDN (SM121a fused conv+L2 + blocked-16x16 bf16x3-state Triton WY prefill) + 10 block-4 QSA sparse
     # full-attention layers (SM121a fused indexer score + 2-pass radix top-512 + adaptive L2-split block-4 Triton FA,

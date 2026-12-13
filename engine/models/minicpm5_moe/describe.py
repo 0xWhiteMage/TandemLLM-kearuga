@@ -767,10 +767,9 @@ class MiniCPM5MoEOp(Op):
                     from tools.k_sm121_mma import is_sm12x_cuda, nvfp4_moe_sm121_decode, nvfp4_moe_sm121_prefill
                     if is_sm12x_cuda(n.device):
                         if chunk and M > BLOCK_ROWS:
-                            if S > 16:
-                                y = K.nvfp4_moe_prefill_fused(n, ids, wts, bank)
-                            else:
-                                y = nvfp4_moe_sm121_prefill(n, ids, wts, bank, gate_cap=0.0, up_cap=0.0)
+                            if use_fast_nv4:
+                                return K.nvfp4_moe_prefill_fused(n, ids, wts, bank, shared_out=shared_out)
+                            y = nvfp4_moe_sm121_prefill(n, ids, wts, bank, gate_cap=0.0, up_cap=0.0)
                             return y if shared_out is None else (y + shared_out)
                         ws = _decode_ws(n.device, bank.E, M * S, I, H)
                         y = nvfp4_moe_sm121_decode(

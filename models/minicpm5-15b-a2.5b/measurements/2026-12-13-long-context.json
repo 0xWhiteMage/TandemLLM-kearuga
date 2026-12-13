@@ -1,0 +1,70 @@
+{
+ "schema": 1,
+ "model": "minicpm5-15b-a2.5b",
+ "profile": "minicpm5-15b-a2.5b-nvfp4",
+ "build": "0.21.0",
+ "commit": "w3b-lp0",
+ "date": "2026-12-13",
+ "device": "NVIDIA DGX Spark (GB10, sm_121a)",
+ "footprint": {
+  "lanes": 8,
+  "window": 262144,
+  "kv_pool": true,
+  "cold_load_s": 4.43,
+  "allocated_gib": 13.88,
+  "reserved_gib": 15.49,
+  "mem_available_gib": 98.52
+ },
+ "dspark_draft_ms": {
+  "b1_2k": 2.359,
+  "b1_6k": 2.305,
+  "b1_16k": 2.733,
+  "b1_28k": 2.796,
+  "b1_60k": 3.776,
+  "b1_124k": 5.056,
+  "b1_224k": 7.414,
+  "packed_b2_2k": 2.50,
+  "packed_b4_2k": 3.14,
+  "packed_b8_2k": 5.09
+ },
+ "served_long_context": {
+  "method": "Live 8-lane server on DGX Spark GB10 (X-Tandem: raw, cache_prompt: false, cached=0, suffix_store off, response_cache off, QSE_RUNNER_LANE_PLAIN=0, QWEN38_MINICPM5_DSPARK_PROJ=nvfp4, greedy max_tokens=128).",
+  "depths": {
+   "32768": {
+    "prompt_tokens": 30183,
+    "ttft_s": 3.922,
+    "prefill_tok_s": 7695.1,
+    "decode_tok_s": 106.6,
+    "baseline_2026_12_04_decode_tok_s": 76.1,
+    "standalone_plain_ms": 13.618
+   },
+   "65536": {
+    "prompt_tokens": 60338,
+    "ttft_s": 10.741,
+    "prefill_tok_s": 5617.8,
+    "decode_tok_s": 76.4,
+    "baseline_2026_12_04_decode_tok_s": 49.1,
+    "standalone_plain_ms": 18.263
+   },
+   "131072": {
+    "prompt_tokens": 120648,
+    "ttft_s": 33.737,
+    "prefill_tok_s": 3576.2,
+    "decode_tok_s": 53.1,
+    "baseline_2026_12_04_decode_tok_s": 35.6,
+    "standalone_plain_ms": 26.901
+   }
+  }
+ },
+ "quality_and_parity": {
+  "self_check": {
+   "cases": 67,
+   "max_rows": 64,
+   "first_difference": null
+  },
+  "dspark_sm121_vs_sdpa_bf16_cos": 0.999935,
+  "dspark_sm121_vs_sdpa_fp8_cos": 0.996925,
+  "dspark_nvfp4_prequant_max_diff": 0.0,
+  "target_bit_exact_diff": 0.0
+ }
+}

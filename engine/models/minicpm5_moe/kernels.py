@@ -80,6 +80,8 @@ def prewarm_workspaces(dev: torch.device, E: int = 161, K_top: int = 17, H: int 
     get_fp8_ws(dev, 64, 4096, slot=1)
     get_fp8_ws(dev, 64, 8192, slot=1)
     get_nv4_ws(dev, 64, H)
+    get_nv4_ws(dev, 64, 4096)
+    get_nv4_ws(dev, 64, 6144)
     get_route_ws(dev, 64, 160, K_top)
     get_moe_dec_ws(dev, 64, K_top, E, H, I)
     for m in range(1, 65):
@@ -286,6 +288,9 @@ def get_dspark_attn_ws(dev: torch.device, B: int, ns: int = 32) -> dict[str, tor
             "out": torch.empty((m, 4096), dtype=torch.bfloat16, device=dev),
             "out_fp8": torch.empty((m, 4096), dtype=torch.uint8, device=dev),
             "out_s": torch.empty((m,), dtype=torch.float32, device=dev),
+            "out_nv4_q": torch.empty((m, 2048), dtype=torch.uint8, device=dev),
+            "out_nv4_sf": torch.empty((m, 256), dtype=torch.uint8, device=dev),
+            "out_nv4_rs": torch.empty((m,), dtype=torch.float32, device=dev),
         }
     return ws
 
@@ -383,6 +388,44 @@ def fp8_mma_linear_fast(
     return fp8_mma_prequant(xq, sx, w_u8, scale_w, out=out, add_in=add_in, f32=f32, silu_inter=silu_inter)
 
 
+def quant_nvfp4_rows_fast(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    xc = x.contiguous()
+    M, K = int(xc.shape[0]), int(xc.shape[1])
+    if M <= 64:
+        xq, xsf, xrs = get_nv4_ws(xc.device, M, K)
+    else:
+        xq = torch.empty((M, K // 2), dtype=torch.uint8, device=xc.device)
+        xsf = torch.empty((M, K // 16), dtype=torch.uint8, device=xc.device)
+        xrs = torch.empty((M,), dtype=torch.float32, device=xc.device)
+    _load_ext().quant_nvfp4_rows_fast_cuda(xc, xq, xsf, xrs)
+    return xq, xsf, xrs
+
+
+def nvfp4_mma_prequant(
+    x_q: torch.Tensor, x_sf: torch.Tensor, x_rs: torch.Tensor,
+    w_q: torch.Tensor, w_sf: torch.Tensor, w_rs: torch.Tensor,
+    out: torch.Tensor | None = None, f32: bool = False, silu_inter: bool = False,
+) -> torch.Tensor:
+    M = int(x_q.shape[0])
+    N = int(w_q.shape[0])
+    out_n = (N // 2) if silu_inter else N
+    dt = torch.float32 if f32 else torch.bfloat16
+    y = torch.empty((M, out_n), dtype=dt, device=x_q.device) if out is None else out
+    if M == 0 or N == 0:
+        return y
+    _load_ext().nvfp4_mma_prequant_cuda(x_q, x_sf, x_rs, w_q, w_sf, w_rs, y, bool(f32), bool(silu_inter))
+    return y
+
+
+def nvfp4_mma_linear_fast(
+    x: torch.Tensor, w_q: torch.Tensor, w_sf: torch.Tensor, w_rs: torch.Tensor,
+    out: torch.Tensor | None = None, f32: bool = False, silu_inter: bool = False,
+) -> torch.Tensor:
+    cached = get_cached_nv4(x)
+    xq, xsf, xrs = cached if cached is not None else quant_nvfp4_rows_fast(x)
+    return nvfp4_mma_prequant(xq, xsf, xrs, w_q, w_sf, w_rs, out=out, f32=f32, silu_inter=silu_inter)
+
+
 def route_fp32_topk16(
     x: torch.Tensor, w: torch.Tensor, bias: torch.Tensor, scale: float,
     eps: float = 1e-20, append_shared_id: int = -1,
@@ -403,8 +446,9 @@ def route_fp32_topk16(
 
 def nvfp4_moe_prefill_fused(
     x: torch.Tensor, top_k_index: torch.Tensor, top_k_weights: torch.Tensor, bank,
+    shared_out: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """SM121a NVFP4 MoE prefill supporting `K_top <= 32` (e.g. `E=161, K_top=17` with fused shared expert)."""
+    """SM121a NVFP4 MoE prefill supporting `K_top <= 32` with `tile_k=256` on FC2 and optional fused `+ shared_out`."""
     import flashinfer
     from tools.k_sm121_mma import _ensure_fi_swizzled_bank_scales, _get_fi_nvfp4_pf_ws, _load_sm121_mma_ext
 
@@ -444,13 +488,15 @@ def nvfp4_moe_prefill_fused(
         E, gs_act, 0.0, 0.0, bool(getattr(bank, "interleaved", False)),
     )
 
+    tk2 = 256 if (M >= 4096 and (I % 256) == 0) else 128
     flashinfer.gemm.group_gemm_nvfp4_nt_groupwise(
         act_fp4, bank.w2, act_sf_swiz, w2_sw, m_indptr,
-        alpha=alpha2, tile_m=128, tile_n=tn, tile_k=128, swap_ab=False, out=down, out_dtype=torch.bfloat16,
+        alpha=alpha2, tile_m=128, tile_n=tn, tile_k=tk2, swap_ab=False, out=down, out_dtype=torch.bfloat16,
     )
 
     out = torch.empty((M, H), dtype=torch.bfloat16, device=dev)
-    _load_ext().fi_gather_reduce_bf16_k32_cuda(down, pair_to_dst, tw32.reshape(-1), out, M, K_top)
+    sh_c = None if shared_out is None else shared_out.contiguous()
+    _load_ext().fi_gather_reduce_bf16_k32_cuda(down, pair_to_dst, tw32.reshape(-1), sh_c, out, M, K_top)
     return out
 
 
@@ -568,9 +614,9 @@ def flashinfer_prefill_hnd(q_nhd: torch.Tensor, k_hnd: torch.Tensor, v_hnd: torc
 
 
 def fp8_prefill_gqa_sm121(
-    q_nhd: torch.Tensor, kc_hnd: torch.Tensor, vc_hnd: torch.Tensor, L: int,
+    q_nhd: torch.Tensor, kc_hnd: torch.Tensor, vc_hnd: torch.Tensor, L: int, nw: int = 4,
 ) -> torch.Tensor:
-    """Native SM121a FP8 causal 16:1 GQA FlashAttention prefill (24KB SMEM, K-mean smoothing, ~152 TFLOP/s)."""
+    """Native SM121a FP8 causal 16:1 GQA FlashAttention prefill (24KB SMEM, K-mean smoothing)."""
     T = int(q_nhd.shape[0])
     dev = _norm_dev(q_nhd.device)
     if T == 0:
@@ -614,7 +660,7 @@ def fp8_prefill_gqa_sm121(
         q_nhd.contiguous(), kc_hnd, vc_hnd,
         q_fp8, s_q, k_fp8, s_k, v_fp8_t,
         part_ks, part_vm, ws["k_mean"], ws["s_v"],
-        out, int(L), int(n_blk),
+        out, int(L), int(n_blk), int(nw),
     )
     return out
 
@@ -667,7 +713,7 @@ def dspark_qk_norm_rope_scatter(
 
 def dspark_gqa_attn_sm121(
     q: torch.Tensor, ctx_ptr: torch.Tensor, ws: dict[str, torch.Tensor],
-    B: int = 1, ns: int = 32, out_fp8: bool = False,
+    B: int = 1, ns: int = 24, out_fp8: bool = False, out_nv4: bool = False,
     *,
     kb0: torch.Tensor | None = None, vb0: torch.Tensor | None = None,
     kb_ptrs: torch.Tensor | None = None, vb_ptrs: torch.Tensor | None = None, s_kh_ptrs: torch.Tensor | None = None,
@@ -678,6 +724,11 @@ def dspark_gqa_attn_sm121(
         ws["pm"], ws["pl"], ws["pacc"], ws["out"],
         ws["out_fp8"] if out_fp8 else None,
         ws["out_s"] if out_fp8 else None,
+        ws["out_nv4_q"] if out_nv4 else None,
+        ws["out_nv4_sf"] if out_nv4 else None,
+        ws["out_nv4_rs"] if out_nv4 else None,
         int(B), int(ns), scale_l2,
     )
+    if out_nv4:
+        return ws["out_nv4_q"], ws["out_nv4_sf"], ws["out_nv4_rs"]
     return (ws["out_fp8"], ws["out_s"]) if out_fp8 else ws["out"]
