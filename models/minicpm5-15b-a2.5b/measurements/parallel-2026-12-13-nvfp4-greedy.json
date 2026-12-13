@@ -4,7 +4,7 @@
  "model": "minicpm5-15b-a2.5b",
  "profile": "minicpm5-15b-a2.5b-nvfp4",
  "build": "0.21.0",
- "commit": "w3b-lp0",
+ "commit": "3d7d65a6",
  "date": "2026-12-13",
  "started": "2026-12-13T03:02:46+0100",
  "args": {
@@ -15,7 +15,7 @@
   "env_name": "live8-cold-greedy",
   "env_file": "minicpm5_bench.env",
   "tokenizer": "minicpm5-15b-a2.5b-nvfp4",
-  "commit": "w3b-lp0",
+  "commit": "3d7d65a6",
   "build": null,
   "out": "parallel-2026-12-13-nvfp4-greedy.json",
   "row_out": null,
@@ -1909,7 +1909,7 @@
  "row": {
   "profile": "minicpm5-15b-a2.5b-nvfp4",
   "build": "0.21.0",
-  "commit": "w3b-lp0",
+  "commit": "3d7d65a6",
   "date": "2026-12-13",
   "raw": "models/minicpm5-15b-a2.5b/measurements/parallel-2026-12-13-nvfp4-greedy.json",
   "setup": {

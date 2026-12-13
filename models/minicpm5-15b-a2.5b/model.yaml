@@ -183,7 +183,7 @@ parallel:
   rows:
   - profile: minicpm5-15b-a2.5b-nvfp4
     build: 0.21.0
-    commit: w3b-lp0
+    commit: 3d7d65a6
     date: '2026-12-13'
     raw: models/minicpm5-15b-a2.5b/measurements/parallel-2026-12-13-nvfp4-greedy.json
     setup:

@@ -3,7 +3,7 @@
  "model": "minicpm5-15b-a2.5b",
  "profile": "minicpm5-15b-a2.5b-nvfp4",
  "build": "0.21.0",
- "commit": "w3b-lp0",
+ "commit": "3d7d65a6",
  "date": "2026-12-13",
  "device": "NVIDIA DGX Spark (GB10, sm_121a)",
  "footprint": {

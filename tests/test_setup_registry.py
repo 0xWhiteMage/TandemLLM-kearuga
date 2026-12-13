@@ -333,7 +333,10 @@ def test_every_pack_names_its_maker():
              "Blackfrost-AI": ("vendor", "Blackfrost-AI"),
              "openbmb": ("vendor", "OpenBMB"),
              "tuevuong": ("community", "tuevuong"),
-             "RadixArk": ("community", "RadixArk")}
+             "RadixArk": ("community", "RadixArk"),
+             "PaddlePaddle": ("vendor", "PaddlePaddle"),
+             "lightonai": ("vendor", "LightOn"),
+             "llamaindex": ("vendor", "LlamaIndex")}
     repo_overrides = {
         "nemotron-bolt-iq2": "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF",
         "hc-cascade-v40-qwen4-35b-a3b-nvfp4": "0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B",
