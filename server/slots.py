@@ -977,6 +977,7 @@ class Slot:
         # started (server/app.py `_pending_mark`), else None
         self.pending_rows: int | None = None
         self.t_start = None
+        self.t_end: float = 0.0
         # FX10 (SRV-213): `gen` counts the grants; `carry` is the end of the last request this
         # side slot served (server/app.py `_side_keep_end`), usable while `gen` is unchanged: no
         # other request has written the slot's buffers since
@@ -1471,6 +1472,7 @@ class Pool:
         slot.phase = ""
         slot.pending_rows = None
         slot.t_start = None
+        slot.t_end = time.monotonic()
         slot.lock.release()
 
     def running(self) -> int:

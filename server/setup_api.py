@@ -576,11 +576,21 @@ def clear_live(app, what: str) -> int:
     if what == "suffix_store":
         # its own lock: appends take it, and a rebuild that read the old log is dropped
         return int(obj.clear() or 0)
+    freed = 0
     with app.LOCK:
-        obj.clear()
         if what == "resident":
-            obj.shed_park()
-    return 0
+            rel = getattr(app, "_release_resident_buffers", None)
+            if callable(rel):
+                freed = int(rel(obj, clear_pin=True, clear_park=True) or 0)
+            else:
+                obj.clear()
+                obj.shed_park()
+        else:
+            freed = int(obj.clear() or 0)
+    empty = getattr(app, "_empty_allocator", None)
+    if callable(empty):
+        empty("clear", blocking=True)
+    return freed
 
 
 def reset_route(h, app, body) -> None:

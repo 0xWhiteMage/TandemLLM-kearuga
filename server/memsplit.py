@@ -237,9 +237,13 @@ def split(state: dict, probe=None, avail=mem_available, total=mem_total, pool=No
     caches = drafter_caches(state.get("drafter"))
     put("drafter_kv", sum(static(d._ck, getattr(d, "_cv", None)) for d in caches))
     put("vision", getattr(state.get("vision"), "nbytes", 0))
+    put("image_embeds", int(getattr(state.get("image_cache"), "bytes", 0) or 0))
     put("state_store", getattr(state.get("state_store"), "bytes", 0))
-    res = state.get("resident")
-    put("resident_prefix", (res.report().get("bytes") or 0) if hasattr(res, "report") else 0)
+    res_pool = state.get("pool")
+    side_res = [(s.values or {}).get("resident")
+                for s in (res_pool.side() if res_pool is not None and hasattr(res_pool, "side") else ())]
+    for r in [state.get("resident")] + side_res:
+        put("resident_prefix", (r.report().get("bytes") or 0) if hasattr(r, "report") else 0)
     for name, n in _roles(state).items():
         put(name, n)
     in_alloc = sum(parts.values())

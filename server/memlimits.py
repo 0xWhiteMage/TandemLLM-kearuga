@@ -18,8 +18,21 @@ hold the bytes (engine/cache.py), and they give back what is over a lower cap.
 
 from __future__ import annotations
 
+import os
+
 GIB = 1 << 30
 MIB = 1 << 20
+
+
+def side_stash_bytes_for(total_bytes: int, n_side: int, cap_bytes: int = GIB) -> int:
+    """Per-side-slot guest stash budget: 0 when `total_bytes <= 0`, else
+    `min(cap_bytes, max(total_bytes // max(1, n_side), min(total_bytes, 512 MiB)))`."""
+    total = max(0, int(total_bytes))
+    if total <= 0:
+        return 0
+    cap = max(0, int(cap_bytes))
+    n = max(1, int(n_side))
+    return min(cap, max(total // n, min(total, 512 * MIB)))
 
 # key (serve.env and the document), flag dest, unit, live, what it caps
 LIMITS: tuple = (
@@ -198,6 +211,22 @@ def apply(state: dict, values: dict) -> list[str]:
             res.set_limits(budget=b)
         elif key == "RESIDENT_STASH_GB" and res is not None:
             res.set_limits(stash=b)
+            from engine.settings import SETTINGS as _S
+            explicit = (bool(state.get("side_stash_explicit"))
+                        or _S.is_set("SIDE_STASH_GB")
+                        or bool(os.environ.get("QSE_SIDE_STASH_GB")))
+            if not explicit:
+                pool = state.get("pool")
+                sides = list(pool.side()) if pool is not None and hasattr(pool, "side") else []
+                if sides:
+                    cap = state.get("side_stash_cap")
+                    if cap is None:
+                        cap = int(float(_S.get("SIDE_STASH_GB") or 1.0) * GIB)
+                    per = side_stash_bytes_for(b, len(sides), cap)
+                    for s in sides:
+                        sr = (s.values or {}).get("resident")
+                        if sr is not None and hasattr(sr, "set_limits"):
+                            sr.set_limits(stash=per)
         elif key == "RESIDENT_GUEST_MAX" and res is not None:
             res.set_limits(guest_max=b)
         elif key == "RESIDENT_PIN_GB" and res is not None:
@@ -210,11 +239,14 @@ def apply(state: dict, values: dict) -> list[str]:
             store.set_limits(max_entry_bytes=b)
         elif key == "VISION_EMBED_MB" and state.get("image_cache") is not None:
             ic = state["image_cache"]
-            ic.budget = b
-            while ic.bytes > ic.budget and ic._d:
-                _, o = ic._d.popitem(last=False)
-                ic.bytes -= o.numel() * o.element_size()
-                ic.stats["evictions"] += 1
+            if hasattr(ic, "set_limits"):
+                ic.set_limits(b)
+            else:
+                ic.budget = b
+                while ic.bytes > ic.budget and ic._d:
+                    _, o = ic._d.popitem(last=False)
+                    ic.bytes -= o.numel() * o.element_size()
+                    ic.stats["evictions"] += 1
         elif key == "SUFFIX_STORE_MB" and state.get("suffix_store") is not None:
             state["suffix_store"].max_tokens = b // 4      # applies at its next rebuild
         applied[key] = v

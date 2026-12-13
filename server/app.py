@@ -46,6 +46,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from engine import cache  # noqa: E402
 from engine import kvpool  # noqa: E402  (SRV-307 the shared KV pool)
 from engine import capture_lock  # noqa: E402  (no CUDA call inside a graph capture)
+from engine.vision import EmbedCache  # noqa: E402
 from engine.settings import SETTINGS as _S  # noqa: E402  (every QWEN38_* knob)
 from engine.drafters import tree_steps  # noqa: E402
 from engine.methods import walk  # noqa: E402  (ENG-E8 the walk every model's blocks take)
@@ -1193,6 +1194,15 @@ SIDE_SLOT0_WAIT_S = float(_S.get("SIDE_SLOT0_WAIT_S") or 3.0)
 SIDE_RESIDENT_GB = float(_S.get("SIDE_RESIDENT_GB") or 0.5)
 SIDE_STASH_GB = float(_S.get("SIDE_STASH_GB") or 1.0)
 
+#: Idle maintenance thresholds (QSE_* env knobs; <= 0 disables):
+#: STASH_IDLE_S settles stale guest stashes and sheds idle stash buffers; KV_OLDER_IDLE_S evicts dead older
+#: copies; KV_IDLE_TRIM_S trims NVMe-current idle slots to 0; IDLE_EMPTY_S trims excess CUDA allocator reserve.
+STASH_IDLE_S = float(os.environ.get("QSE_STASH_IDLE_S") or 60.0)
+KV_OLDER_IDLE_S = float(os.environ.get("QSE_KV_OLDER_IDLE_S") or 60.0)
+KV_IDLE_TRIM_S = float(os.environ.get("QSE_KV_IDLE_TRIM_S") or 1800.0)
+IDLE_EMPTY_S = float(os.environ.get("QSE_IDLE_EMPTY_S") or 120.0)
+_IDLE_EMPTY_RESERVE = [0]
+
 #: SPD-257: `on`: every resident prefix (slot 0's and each side slot's) holds its end anchor's buffers
 #: from the load on, outside the memory policy (`ResidentPrefix.reserve_end`), so a turn's end is
 #: never refused for room the other caches hold; `off`: asked of the policy at every end, as before
@@ -2066,6 +2076,7 @@ def _par_end_slot(pool, side, cid) -> None:
     (side if side is not None else pool.slots[0]).pending_rows = None     # SRV-763
     if side is None:
         pool.slots[0].phase = ""
+        pool.slots[0].t_end = time.monotonic()
         return
     side.phase = ""
     try:
@@ -5381,10 +5392,17 @@ def _carry_from_side(ids: list[int], session=None) -> dict | None:
         if side_res is not None:
             # the rows are slot 0's conversation now; the side slot holds nobody's
             try:
-                side_res.clear()
+                _release_resident_buffers(side_res)
             except Exception:                                      # noqa: BLE001
                 pass
             sv["slot_view"] = None
+        try:
+            seng.kv.length = 0
+            spages = getattr(getattr(seng, "kv", None), "pages", None)
+            if spages is not None:
+                spages.trim(0)
+        except Exception:                                          # noqa: BLE001
+            pass
         info = {"slot": slot.index, "tokens": e, "end": pair is not None, "resident": how,
                 "ms": round((time.perf_counter() - t0) * 1e3, 1)}
         STATE["side_carried"] = info
@@ -6391,6 +6409,10 @@ def _prepare_loop() -> None:
     while True:
         time.sleep(PREPARE_EVERY_S)
         try:
+            _idle_memory_once()
+        except Exception:                                          # noqa: BLE001
+            logbuf.print_exc()
+        try:
             if graphs_once() in ("captured", "stopped"):
                 continue                # the graphs had the idle moment
         except Exception:                                          # noqa: BLE001
@@ -7084,15 +7106,16 @@ def _reclaim_lines(head: str, kw: dict) -> None:
 
 
 def _kv_keep_rows(eng, res, slot=None) -> int:
-    """The rows a slot still needs after a generation: its KV length, the rows its resident
-    prefix holds valid (a guest's stash puts rows back below it, the end anchor and the anchors
-    sit inside it) and, on a side slot, the end its next turn may carry into slot 0."""
-    keep = int(getattr(eng.kv, "length", 0) or 0)
+    """The rows a slot still needs after a generation: the rows its resident prefix holds valid
+    (a guest's stash puts rows back below it, the end anchor and the anchors sit inside it) and,
+    on a side slot, the end its next turn may carry into slot 0. Without a resident prefix, keeps
+    the engine's KV length."""
+    carry_at = (int(slot.carry.get("at") or 0)
+                if slot is not None and slot.carry is not None and slot.carry.get("gen") == slot.gen
+                else 0)
     if res is not None:
-        keep = max(keep, int(getattr(res, "valid", 0) or 0))
-    if slot is not None and slot.carry is not None and slot.carry.get("gen") == slot.gen:
-        keep = max(keep, int(slot.carry.get("at") or 0))
-    return keep
+        return max(int(getattr(res, "valid", 0) or 0), carry_at)
+    return max(int(getattr(eng.kv, "length", 0) or 0), carry_at)
 
 
 def kv_trim_current() -> int:
@@ -7103,11 +7126,245 @@ def kv_trim_current() -> int:
     pages = getattr(getattr(eng, "kv", None), "pages", None)
     if pages is None:
         return 0
+    slot = slots_mod.current()
+    res = STATE.get("resident")
+    drafter = STATE.get("drafter")
+    keep = _kv_keep_rows(eng, res, slot)
     try:
-        return pages.trim(_kv_keep_rows(eng, STATE.get("resident"), slots_mod.current()))
+        if slot is None:
+            disk = dict.get(STATE, "disk_cache")
+            if disk is not None and callable(getattr(disk, "fence", None)):
+                disk.fence(keep)
+        if res is not None and int(getattr(eng.kv, "length", 0) or 0) > keep:
+            if keep == 0:
+                eng.kv.length = 0
+            else:
+                with capture_lock.GUARD, torch.no_grad():
+                    if callable(getattr(eng, "resume_at", None)):
+                        eng.resume_at(keep)
+                    else:
+                        eng.kv.length = keep
+                    if callable(getattr(eng, "cache_state", None)):
+                        cache.drafter_resume(eng, drafter, keep)
+                    elif drafter is not None and hasattr(drafter, "state_resume"):
+                        drafter.state_resume(keep)
+        return int(pages.trim(keep) or 0)
     except Exception:                                              # noqa: BLE001
         logbuf.print_exc()
         return 0
+
+
+def _shed_res_anchors(r, safe: bool = False) -> int:
+    """Thread-safe `ResidentPrefix.shed_anchors` under `r.lock`."""
+    lk = getattr(r, "lock", None)
+    with (lk if lk is not None else contextlib.nullcontext()):
+        return int(r.shed_anchors(safe) or 0)
+
+
+def _release_resident_buffers(res, *, clear_pin: bool = False, clear_park: bool = False) -> int:
+    """Clear a ResidentPrefix and release its freed anchor, prompt-end, and stash buffers."""
+    if res is None:
+        return 0
+    freed = 0
+    slk = getattr(res, "_stash_lock", None)
+    if slk is not None:
+        with slk:
+            if not getattr(res, "_stash_busy", False):
+                res._stash = None
+    lk = getattr(res, "lock", None)
+    with (lk if lk is not None else contextlib.nullcontext()):
+        if callable(getattr(res, "clear", None)):
+            res.clear()
+        if callable(getattr(res, "shed_anchors", None)):
+            freed += int(res.shed_anchors(True) or 0)
+        if getattr(res, "_pend_bufs", None) is not None:
+            freed += int(getattr(res, "pend_bytes", 0) or 0)
+            res._pend_bufs = None
+        if hasattr(res, "pend"):
+            res.pend = None
+        if clear_pin and callable(getattr(res, "shed_pin", None)):
+            freed += int(res.shed_pin() or 0)
+        if clear_park and callable(getattr(res, "shed_park", None)):
+            freed += int(res.shed_park() or 0)
+    if callable(getattr(res, "shed_stash", None)):
+        freed += int(res.shed_stash(True) or 0)
+    return freed
+
+
+def _try_empty_allocator(why: str, blocking: bool = False) -> tuple[bool, int]:
+    """Release PyTorch caching allocator free blocks under `capture_lock.GUARD`.
+    Returns `(acquired_or_no_mem, freed_bytes)`."""
+    mem = dict.get(STATE, "mem")
+    if mem is None:
+        return True, 0
+    if not capture_lock.GUARD.acquire(blocking=blocking):
+        return False, 0
+    try:
+        got = int(mem.empty(why) or 0)
+        try:
+            a, r = mem.memory()
+            _IDLE_EMPTY_RESERVE[0] = max(0, int(r) - int(a))
+        except Exception:                                          # noqa: BLE001
+            pass
+        return True, got
+    finally:
+        capture_lock.GUARD.release()
+
+
+def _empty_allocator(why: str, blocking: bool = False) -> int:
+    """Release PyTorch caching allocator free blocks under `capture_lock.GUARD`."""
+    _, got = _try_empty_allocator(why, blocking=blocking)
+    return got
+
+
+def _slot_idle_s(slot, res, now: float) -> float:
+    """Seconds a slot has been idle since its last completed turn (resident or guest)."""
+    if slot is None:
+        pool = dict.get(STATE, "pool")
+        t0 = (float(getattr(pool.slots[0], "t_end", 0.0) or 0.0)
+              if pool is not None and pool.slots else 0.0)
+        last = max(float(getattr(res, "t_used", 0.0) or 0.0),
+                   float(STATE.get("slot0_end_mono") or 0.0),
+                   t0)
+    else:
+        last = max(float(getattr(res, "t_used", 0.0) or 0.0),
+                   float(getattr(slot, "t_end", 0.0) or 0.0),
+                   float((slot.carry or {}).get("t") or 0.0))
+    return max(0.0, now - last) if last > 0 else 0.0
+
+
+def _idle_memory_once(now: float | None = None) -> dict:
+    """Periodic idle memory maintenance (called from `_prepare_loop`):
+    1. Settle stale guest `stash_waiting` and shed idle `_stash_bufs` after `STASH_IDLE_S`.
+    2. Evict dead `_older_copy` slots after `KV_OLDER_IDLE_S`, trim NVMe-current idle slots
+       after `KV_IDLE_TRIM_S`, and trim excess KV pages above `_kv_keep_rows`.
+    3. Reclaim excess PyTorch allocator reserve once idle (`IDLE_EMPTY_S`) or after any shed,
+       always under `capture_lock.GUARD` with no slot lock held."""
+    out = {"settled": 0, "stash_freed": 0, "shed_freed": 0, "kv_freed": 0, "emptied": 0}
+    if STATE.get("draining"):
+        return out
+    now = time.monotonic() if now is None else float(now)
+    newest = _newer_copies()
+    sp = dict.get(STATE, "spill")
+    pool = dict.get(STATE, "pool")
+    disk = dict.get(STATE, "disk_cache")
+
+    def _maintain_slot(idx: int, slot, eng, res, drafter) -> None:
+        if eng is None:
+            return
+        idle_s = _slot_idle_s(slot, res, now)
+        if res is not None and STASH_IDLE_S > 0 and idle_s >= STASH_IDLE_S:
+            if getattr(res, "_stash", None) is not None and callable(getattr(res, "settle_guest", None)):
+                if idx == 0 and disk is not None and callable(getattr(disk, "fence", None)):
+                    disk.fence(0)
+                if capture_lock.GUARD.acquire(blocking=False):
+                    try:
+                        with torch.no_grad():
+                            res.settle_guest(eng)
+                        out["settled"] += 1
+                    finally:
+                        capture_lock.GUARD.release()
+            if getattr(res, "_stash", None) is None and getattr(res, "_stash_bufs", None) is not None:
+                if callable(getattr(res, "shed_stash", None)):
+                    out["stash_freed"] += int(res.shed_stash(True) or 0)
+
+        pages = getattr(getattr(eng, "kv", None), "pages", None)
+        if pages is not None and pages.committed_bytes() > 0:
+            dead = (res is not None and _older_copy(idx, res, newest)
+                    and KV_OLDER_IDLE_S > 0 and idle_s >= KV_OLDER_IDLE_S
+                    and not _comes_back(getattr(res, "owner", None), now))
+            cur = None
+            if (not dead and res is not None and sp is not None
+                    and KV_IDLE_TRIM_S > 0 and idle_s >= KV_IDLE_TRIM_S
+                    and int(getattr(res, "valid", 0) or 0) > 0
+                    and getattr(res, "_stash", None) is None
+                    and not _comes_back(getattr(res, "owner", None), now)):
+                cur = sp.current(res)
+            spilled_idle = cur is not None
+            if dead or spilled_idle:
+                if slot is not None:
+                    if spilled_idle:
+                        eid = cur["eid"] if isinstance(cur, dict) else cur.eid
+                        slot.written = {"eid": eid, "owner": res.owner}
+                    else:
+                        slot.written = None
+                    slot.carry = None
+                    if slot.values is not None and "slot_view" in slot.values:
+                        slot.values["slot_view"] = None
+                elif disk is not None and callable(getattr(disk, "fence", None)):
+                    disk.fence(0)
+                out["shed_freed"] += _release_resident_buffers(res)
+                eng.kv.length = 0
+                out["kv_freed"] += int(pages.trim(0) or 0)
+            else:
+                keep = _kv_keep_rows(eng, res, slot)
+                if idx == 0 and disk is not None and callable(getattr(disk, "fence", None)):
+                    disk.fence(keep)
+                clamped = True
+                if res is not None and int(getattr(eng.kv, "length", 0) or 0) > keep:
+                    if keep == 0:
+                        eng.kv.length = 0
+                    elif capture_lock.GUARD.acquire(blocking=False):
+                        try:
+                            with torch.no_grad():
+                                if callable(getattr(eng, "resume_at", None)):
+                                    eng.resume_at(keep)
+                                else:
+                                    eng.kv.length = keep
+                                if callable(getattr(eng, "cache_state", None)):
+                                    cache.drafter_resume(eng, drafter, keep)
+                                elif drafter is not None and hasattr(drafter, "state_resume"):
+                                    drafter.state_resume(keep)
+                        finally:
+                            capture_lock.GUARD.release()
+                    else:
+                        clamped = False
+                if clamped:
+                    out["kv_freed"] += int(pages.trim(keep) or 0)
+
+    eng0 = dict.get(STATE, "engine")
+    if eng0 is not None:
+        with QUEUE:
+            q_busy = bool(INFLIGHT["waiting"] or INFLIGHT["running"] or WAITERS)
+        if not q_busy and LOCK._lk.acquire(blocking=False):
+            try:
+                slot0 = pool.slots[0] if pool is not None and pool.slots else None
+                if not _slot_in_use(slot0, eng0):
+                    _maintain_slot(0, None, eng0, dict.get(STATE, "resident"), dict.get(STATE, "drafter"))
+            finally:
+                LOCK._lk.release()
+
+    for s in (pool.side() if pool is not None and hasattr(pool, "side") else ()):
+        if s.busy or not s.lock.acquire(blocking=False):
+            continue
+        try:
+            vals = s.values or {}
+            seng = vals.get("engine")
+            if seng is not None and not _slot_in_use(s, seng):
+                _maintain_slot(s.index, s, seng, vals.get("resident"), vals.get("drafter"))
+        finally:
+            s.lock.release()
+
+    if out["stash_freed"] > 0 or out["shed_freed"] > 0:
+        out["emptied"] += _empty_allocator("idle_shed", blocking=False)
+    elif IDLE_EMPTY_S > 0:
+        with QUEUE:
+            all_idle = (INFLIGHT["running"] == 0 and INFLIGHT["waiting"] == 0 and not WAITERS)
+        last_end = float(STATE.get("last_end_mono") or 0.0)
+        if all_idle and last_end > 0 and now - last_end >= IDLE_EMPTY_S:
+            mem = dict.get(STATE, "mem")
+            if mem is not None and getattr(mem, "on", False):
+                alloc, reserved = mem.memory()
+                res_gap = max(0, int(reserved) - int(alloc))
+                if (mem.default_free(alloc, reserved) > (64 << 20)
+                        and res_gap > _IDLE_EMPTY_RESERVE[0] + (64 << 20)):
+                    out["emptied"] += _empty_allocator("idle_trim", blocking=False)
+                    try:
+                        a2, r2 = mem.memory()
+                        _IDLE_EMPTY_RESERVE[0] = max(0, int(r2) - int(a2))
+                    except Exception:                              # noqa: BLE001
+                        pass
+    return out
 
 
 def _kv_reclaim_caches(want: int, owner) -> int:
@@ -7148,6 +7405,7 @@ def _kv_reclaim_kept_park(want: int, owner) -> int:
     finally:
         _PARK_LET_GO.on = False
     if n:
+        _empty_allocator("kv_pool", blocking=False)
         print(f"[memory] the park went unwritten for the KV pool ({owner}): {_gib(n)} GiB",
               flush=True)
     return n
@@ -7253,6 +7511,7 @@ def _kv_reclaim_side(want: int, owner, write: bool = True, only_written: bool = 
     # slot by `_par_admit`)
     idle.sort(key=lambda s: (not older(s), int(getattr(s, "prio", 1)), now - ended(s) < RECLAIM_RECENT_S, ended(s)))
     wait_s = KEEP_IO_WAIT_S if getattr(_RECLAIM, "wait", False) else 0.0
+    shed_total = 0
     for s in idle:
         if got >= want:
             break
@@ -7295,17 +7554,25 @@ def _kv_reclaim_side(want: int, owner, write: bool = True, only_written: bool = 
                     continue
             elif res is not None:
                 v["why"] = "nothing_else_left"
+            shed_n = 0
             if res is not None:
-                res.clear()
+                shed_n = _release_resident_buffers(res)
+                shed_total += shed_n
+            if "slot_view" in vals:
+                s.values["slot_view"] = None
             s.carry = None
             eng.kv.length = 0
-            n = pages.trim(0)
+            n = int(pages.trim(0) or 0)
             got += n
             if n:
                 v["bytes"] = n
                 _RECLAIM.victims.append(v)
         finally:
             s.lock.release()
+    if shed_total > 0:
+        ran, _ = _try_empty_allocator("kv_pool", blocking=False)
+        if ran:
+            got += shed_total
     return got
 
 
@@ -7334,6 +7601,11 @@ def _kv_give_back_own() -> int:
         return 0
     res = STATE.get("resident")
     slot = slots_mod.current()
+    if slot is None:
+        disk = dict.get(STATE, "disk_cache")
+        if disk is not None and callable(getattr(disk, "fence", None)):
+            disk.fence(0)
+    shed_n = 0
     if res is not None:
         rows, why, t0 = int(res.valid), None, time.perf_counter()
         info = None
@@ -7355,9 +7627,14 @@ def _kv_give_back_own() -> int:
         v = {"slot": slot.index if slot is not None else 0, "conv": res.owner, "rows": rows,
              "written": info is not None, "why": why, "ms": (time.perf_counter() - t0) * 1e3}
         print(f"[kv-pool] give back {_victim_words(v)}", flush=True)
-        res.clear()
+        shed_n = _release_resident_buffers(res)
     eng.kv.length = 0
-    return int(pages.trim(0))
+    trimmed = int(pages.trim(0) or 0)
+    if shed_n > 0:
+        ran, _ = _try_empty_allocator("kv_pool", blocking=False)
+        if ran:
+            trimmed += shed_n
+    return trimmed
 
 
 def _give_way_hold(streak: int, long: bool = True) -> float:
@@ -7414,8 +7691,11 @@ def _kv_reclaim_slot0(want: int, owner) -> int:
     pages = getattr(getattr(eng, "kv", None), "pages", None)
     if pages is None or pages.committed_bytes() == 0 or not LOCK._lk.acquire(False):
         return 0
+    shed_n = 0
+    trimmed = 0
     try:
         res = dict.get(STATE, "resident")
+        sp = None
         if res is not None:
             sp = res.spiller
             if sp is not None and (sp.current(res) is not None or _older_copy(0, res, _newer_copies())):
@@ -7425,15 +7705,24 @@ def _kv_reclaim_slot0(want: int, owner) -> int:
                 # SRV-779: the spill's I/O is held, maybe by this very thread (a side slot's
                 # restore whose page gate asks): the save would wait for it, so slot 0 stays
                 return 0
+        disk = dict.get(STATE, "disk_cache")
+        if disk is not None and callable(getattr(disk, "fence", None)):
+            disk.fence(0)
+        if res is not None:
             if res._stash is not None:
                 res.settle_guest(eng)
             if sp is not None and res.valid >= getattr(sp, "min_tokens", 1 << 30):
                 res._spill(eng, dict.get(STATE, "drafter"), "kv_pool")
-            res.clear()
+            shed_n = _release_resident_buffers(res)
         eng.kv.length = 0
-        return pages.trim(0)
+        trimmed = int(pages.trim(0) or 0)
     finally:
         LOCK._lk.release()
+    if shed_n > 0:
+        ran, _ = _try_empty_allocator("kv_pool", blocking=False)
+        if ran:
+            trimmed += shed_n
+    return trimmed
 
 
 def _kv_reclaim_graphs(want: int, owner) -> int:
@@ -7794,13 +8083,13 @@ TRIM_HOST_EVERY_S = 30.0
 _TRIM = {"t": -1e18, "calls": 0, "ms": 0.0}
 
 
-def _trim_host(why: str) -> None:
+def _trim_host(why: str, force: bool = False) -> None:
     """SRV-E6 (plan 2.5): after a reclaim gave memory back, glibc's free pages to the system
     (`malloc_trim(0)`): what the host side of the freed caches and conversations held stays in
     the heap's arenas otherwise (host RSS 15.0 GiB before the 2026-11-05 23:07 restart, 9.19 after).
-    Linux only, at most every TRIM_HOST_EVERY_S; RSS before and after in the log line."""
+    Linux only, at most every TRIM_HOST_EVERY_S unless `force`; RSS before and after in the log line."""
     now = time.monotonic()
-    if not sys.platform.startswith("linux") or now - _TRIM["t"] < TRIM_HOST_EVERY_S:
+    if not sys.platform.startswith("linux") or (not force and now - _TRIM["t"] < TRIM_HOST_EVERY_S):
         return
     _TRIM["t"] = now
 
@@ -7893,6 +8182,7 @@ def _memory_release(want: int, why: str = "sandbox") -> dict:
     if why == "sandbox":
         _SANDBOX_CLAIM[:] = [max(0, int(want)), time.monotonic()]      # SRV-785: the guard counts it
     if want > 0 and _lock_when_idle():
+        p = 0
         try:
             n = _kv_reclaim_caches(want, "release")
             if n:
@@ -7906,6 +8196,8 @@ def _memory_release(want: int, why: str = "sandbox") -> dict:
                     got, levels["park"] = got + p, p
         finally:
             LOCK.release()
+        if p > 0:
+            _empty_allocator("release", blocking=False)
     pool = kvpool.POOL
     rm = dict.get(STATE, "role_mem")
     if rm is not None and got < want:
@@ -7928,8 +8220,29 @@ def _memory_release(want: int, why: str = "sandbox") -> dict:
                                {"level": name, "bytes": n, "owner": "release"})
     finally:
         _RECLAIM.wait = False
+    if want > 0 and dict.get(STATE, "mem") is not None:
+        swept = 0
+        for r in _slot_residents():
+            if r is None:
+                continue
+            try:
+                if callable(getattr(r, "shed_anchors", None)):
+                    swept += _shed_res_anchors(r, True)
+                if callable(getattr(r, "shed_stash", None)):
+                    swept += int(r.shed_stash(True) or 0)
+            except Exception:                                      # noqa: BLE001
+                pass
+        if swept > 0:
+            got += swept
+            levels["caches"] = levels.get("caches", 0) + swept
+        if got > 0 or got < want:
+            emptied = _empty_allocator("release", blocking=True)
+            extra = max(0, emptied - swept)
+            if extra > 0:
+                got += extra
+                levels["caches"] = levels.get("caches", 0) + extra
     if got:
-        _trim_host(why)
+        _trim_host(why, force=True)
     after = memsplit.mem_available()
     print(f"[memory] release for {why}: asked {_gib(want)} GiB, gave back {_gib(got)} GiB "
           f"({', '.join(levels) or 'nothing idle'}), MemAvailable {_gib(before)} -> "
@@ -10894,12 +11207,27 @@ class Handler(BaseHTTPRequestHandler):
                                                   "type": "invalid_request_error"}})
             if tier in ("ram", "all"):
                 with LOCK:
-                    for name in ("state_store", "response_cache", "resident"):
+                    for name in ("state_store", "response_cache", "image_cache"):
                         obj = STATE.get(name)
-                        if obj is not None:
-                            obj.clear() if hasattr(obj, "clear") else None
+                        if obj is not None and hasattr(obj, "clear"):
+                            obj.clear()
                     if STATE.get("resident") is not None:
-                        STATE["resident"].shed_park()  # another session's rows are a warm start
+                        _release_resident_buffers(STATE["resident"], clear_pin=True, clear_park=True)
+                    pool = dict.get(STATE, "pool")
+                    for s in (pool.side() if pool is not None and hasattr(pool, "side") else ()):
+                        if not s.lock.acquire(blocking=False):
+                            continue
+                        try:
+                            sres = (s.values or {}).get("resident")
+                            if sres is not None:
+                                _release_resident_buffers(sres, clear_pin=True, clear_park=True)
+                            s.carry = None
+                            if s.values is not None and "slot_view" in s.values:
+                                s.values["slot_view"] = None
+                        finally:
+                            s.lock.release()
+                _empty_allocator("clear", blocking=True)
+                _trim_host("clear", force=True)
             if tier in ("disk", "all"):
                 # the writer deletes the files between two of its writes; no request waits on it
                 diskcache_mod.clear(STATE)
@@ -13565,6 +13893,8 @@ class Handler(BaseHTTPRequestHandler):
                         HOLDER["who"] = None
                     LOCK.release()
                 STATE["last_end_mono"] = time.monotonic()   # the preparer's idle clock
+                if side is None:
+                    STATE["slot0_end_mono"] = STATE["last_end_mono"]
                 if me.get("t_hold") is not None:
                     # how long it held the engine, for the waiting line's estimate
                     CLOCK.done(me["rank"], STATE["last_end_mono"] - me["t_hold"])
@@ -15204,6 +15534,10 @@ def _load_caches(a, eng, tok, drafter, rcache) -> dict:
     if store is not None:
         mem.register("store", store.shed)
         mem.register_partial("store", store.shed_to)      # SPD-249: the gate takes what it needs
+    def _shed_image_cache(safe: bool = False) -> int:
+        ic = dict.get(STATE, "image_cache")
+        return int(ic.clear() or 0) if ic is not None and callable(getattr(ic, "clear", None)) else 0
+
     if resident is not None:
         resident.glue = glue_ids(tok)
         if END_RESERVE == "on":
@@ -15218,12 +15552,15 @@ def _load_caches(a, eng, tok, drafter, rcache) -> dict:
         # SRV-546: the guest stash's buffers while no guest's rows wait in them, before anything
         # that holds a conversation (live 10:14:34: the end anchor went for 0.31 GB, then 1.27 GB
         # of idle stash, and the next turn read the chat again)
-        mem.register("stash_idle", lambda safe: resident.shed_stash(True))
-        mem.register("anchors", resident.shed_anchors)
+        mem.register("stash_idle",
+                     lambda safe=False: int(resident.shed_stash(True) or 0) + _shed_image_cache(safe))
+        mem.register("anchors", lambda safe=False: _shed_res_anchors(resident, safe))
         mem.register("end", resident.shed_end)
         mem.register("stash", resident.shed_stash)
         mem.register("park", lambda safe=False: _shed_park(resident, safe))
         mem.register("pin", resident.shed_pin)
+    else:
+        mem.register("stash_idle", _shed_image_cache)
     suffix = None
     if a.suffix_store:
         try:
@@ -15433,6 +15770,21 @@ def _par_budgets_left() -> tuple[int, int]:
             g += max(0, total - int(getattr(res, "bytes", 0) or 0))
         except Exception:                                          # noqa: BLE001
             pass
+    pool = dict.get(STATE, "pool")
+    for s in (pool.side() if pool is not None and hasattr(pool, "side") else ()):
+        sres = (s.values or {}).get("resident")
+        if sres is not None:
+            try:
+                total = sum(int(getattr(sres, k, 0) or 0) for k in ("budget", "stash_budget"))
+                g += max(0, total - int(getattr(sres, "bytes", 0) or 0))
+            except Exception:                                      # noqa: BLE001
+                pass
+    ic = dict.get(STATE, "image_cache")
+    if ic is not None:
+        try:
+            g += max(0, int(getattr(ic, "budget", 0) or 0) - int(getattr(ic, "bytes", 0) or 0))
+        except Exception:                                          # noqa: BLE001
+            pass
     if rc is not None:
         try:
             rcg = max(0, int(rc.budget) - int(getattr(rc, "bytes", 0)))
@@ -15523,16 +15875,40 @@ def _warm_prefill(gen, tok, res=None) -> None:
         t0 = time.time()
         list(gen(torch.tensor(ids, dtype=torch.long).cuda(), 2, set()))
         if res is not None:
-            res.clear()                      # the warm-up's rows are nobody's conversation
+            _release_resident_buffers(res)   # the warm-up's rows are nobody's conversation
         print(f"[server] warm-up prefill of {n} tokens in {time.time() - t0:.1f}s", flush=True)
     except Exception as exc:                                       # noqa: BLE001
         print(f"[server] warm-up prefill skipped: {type(exc).__name__}: {exc}", flush=True)
 
 
+def _side_stash_bytes_for(total_bytes: int, n_side: int) -> int:
+    """Per-side-slot guest stash budget capped by `SIDE_STASH_GB` (delegates to `memlimits`)."""
+    cap = max(0, int(float(SIDE_STASH_GB) * (1 << 30)))
+    return memlimits.side_stash_bytes_for(total_bytes, n_side, cap)
+
+
+def _side_stash_bytes(a, res0) -> int:
+    """Resolve a side slot's guest stash budget from env override, `--resident-stash-gb` / `--parallel`,
+    or fallback to `res0.stash_budget`."""
+    gib = 1 << 30
+    qse = os.environ.get("QSE_SIDE_STASH_GB")
+    explicit = bool(qse) or _S.is_set("SIDE_STASH_GB") or (SIDE_STASH_GB != 1.0)
+    raw_cap = qse if qse else (_S.get("SIDE_STASH_GB") if _S.is_set("SIDE_STASH_GB") else SIDE_STASH_GB)
+    cap = max(0, int(float(raw_cap) * gib))
+    dict.__setitem__(STATE, "side_stash_cap", cap)
+    dict.__setitem__(STATE, "side_stash_explicit", explicit)
+    if explicit:
+        return cap
+    rs_gb = getattr(a, "resident_stash_gb", None)
+    total = int(float(rs_gb) * gib) if rs_gb is not None else int(getattr(res0, "stash_budget", 0) or 0)
+    n_side = max(1, int(getattr(a, "parallel", 2) or 2) - 1)
+    return memlimits.side_stash_bytes_for(total, n_side, cap)
+
+
 def _side_resident(a, tok):
     """FX16: a side slot's own resident prefix (engine/cache.py `ResidentPrefix`), or None with
     `QSE_SIDE_RESIDENT_GB=0` or when slot 0 has none. The anchors it holds, its stash for a guest
-    and its end anchor are sized by `SIDE_RESIDENT_GB` / `SIDE_STASH_GB`; no pin, no park, no
+    and its end anchor are sized by `SIDE_RESIDENT_GB` / `_side_stash_bytes`; no pin, no park, no
     disk tier and no NVMe spill of its own (`OVERLAY` keeps those None on a side slot); SRV-779:
     it writes to and reads from slot 0's spill (`_side_spills`). Its
     buffers are given back under the memory policy's levels with slot 0's, the side's after.
@@ -15552,7 +15928,7 @@ def _side_resident(a, tok):
     # a guest here (the router's question, a title task, a new short chat), so the conversation
     # the slot holds survives it through the stash whatever its length
     res = cache.ResidentPrefix(int(gb * gib), int(a.prefix_chunk), tail=a.resident_tail,
-                               stash_bytes=int(float(SIDE_STASH_GB) * gib),
+                               stash_bytes=_side_stash_bytes(a, res0),
                                guest_max=a.resident_guest_max, guest_frac=1.0, pin_bytes=0,
                                park_bytes=0, mem=mem, end=res0.end_on,
                                chat_first=bool(getattr(res0, "chat_first", False)),     # SRV-907, as slot 0's
@@ -15565,7 +15941,8 @@ def _side_resident(a, tok):
         # SPD-257: a side slot's idle stash buffers (no guest's rows in them) go with slot 0's at
         # `stash_idle`, before the anchors and the ends: they were given back only at `stash`, after them
         for level, fn in (("stash_idle", lambda safe=False: res.shed_stash(True)),
-                          ("anchors", res.shed_anchors), ("end", res.shed_end),
+                          ("anchors", lambda safe=False, r=res: _shed_res_anchors(r, safe)),
+                          ("end", res.shed_end),
                           ("stash", res.shed_stash)):
             prev = mem.shedders.get(level)
 
@@ -15736,7 +16113,7 @@ def _build_side_slots(a, cfg, w, tok, hooks: dict | None = None) -> None:
             values.update({k: None for k in ("last_ctx", "last_prompt_n", "hidden_spans",
                                              "blocks", "last_prefill")})
             if res_i is not None:
-                res_i.clear()                 # the warm-up's rows are nobody's conversation
+                _release_resident_buffers(res_i)  # the warm-up's rows are nobody's conversation
             if e2.kv.pages is not None:
                 e2.kv.length = 0
                 e2.kv.pages.trim(0)           # SRV-307: and their pages go back to the pool
@@ -15862,13 +16239,56 @@ def _limits_line(a) -> str:
     return memlimits.start_line(head, STATE, tail)
 
 
+class LockedEmbedCache(EmbedCache):
+    """Thread-safe `EmbedCache` wrapper for concurrent side-slot vision encodes, with clear/shed/resize."""
+
+    def __init__(self, budget_bytes: int):
+        super().__init__(budget_bytes)
+        self._mu = threading.Lock()
+
+    def get(self, digest: bytes):
+        with self._mu:
+            return super().get(digest)
+
+    def put(self, digest: bytes, x) -> None:
+        with self._mu:
+            super().put(digest, x)
+
+    def clear(self) -> int:
+        with self._mu:
+            freed = int(self.bytes)
+            self._d.clear()
+            self.bytes = 0
+            return freed
+
+    def shed(self, safe: bool = False) -> int:
+        return self.clear()
+
+    def set_limits(self, budget_bytes: int) -> int:
+        b = max(0, int(budget_bytes))
+        freed = 0
+        with self._mu:
+            self.budget = b
+            while self.bytes > self.budget and self._d:
+                _, o = self._d.popitem(last=False)
+                eb = o.numel() * o.element_size()
+                self.bytes -= eb
+                freed += eb
+                self.stats["evictions"] += 1
+        return freed
+
+    def report(self) -> dict:
+        with self._mu:
+            return super().report()
+
+
 def _load_vision(a, path: str, tower_of=None, config_of=None) -> None:
     """The checkpoint's vision tower (bf16, as stored; or `tower_of(vision config)`, the tower a
     model's builder makes in its own weight format, VIS-97), its image processor and the embedding
     cache -- when the checkpoint has a tower and `--vision on`. `config_of(path)`: a builder's own
     vision config reader (Super VL's RADIO tower, ENG-365), whose tower brings its own processor
     (`preprocessor`), warm-up (`warm`) and prompt rows (`context`)."""
-    from engine.vision import EmbedCache, VisionTower, load_vision_config
+    from engine.vision import VisionTower, load_vision_config
     vcfg = (config_of or load_vision_config)(path) if getattr(a, "vision", "on") == "on" else None
     if vcfg is None:
         print("[vision] off" + (" (the checkpoint has no vision tower)"
@@ -15885,27 +16305,8 @@ def _load_vision(a, path: str, tower_of=None, config_of=None) -> None:
            images_mod.Preprocessor(path, vcfg.spatial_merge_size,
                                    max_pixels=int(a.image_max_pixels), dtype=tower.dtype,
                                    backend=getattr(a, "image_backend", "torchvision")))
-    class _LockedEmbedCache(EmbedCache):
-        """Thread-safe `EmbedCache` wrapper for concurrent side-slot vision encodes."""
-
-        def __init__(self, budget_bytes: int):
-            super().__init__(budget_bytes)
-            self._mu = threading.Lock()
-
-        def get(self, digest: bytes):
-            with self._mu:
-                return super().get(digest)
-
-        def put(self, digest: bytes, x) -> None:
-            with self._mu:
-                super().put(digest, x)
-
-        def report(self) -> dict:
-            with self._mu:
-                return super().report()
-
     STATE.update(vision=tower, image_pre=pre,
-                 image_cache=_LockedEmbedCache(int(a.image_cache_mb * (1 << 20))),
+                 image_cache=LockedEmbedCache(int(a.image_cache_mb * (1 << 20))),
                  image_limits=images_mod.Limits(
                      max_bytes=int(a.image_max_mb * (1 << 20)),
                      max_decode_pixels=int(a.image_max_decode_pixels),
