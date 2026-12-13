@@ -38,6 +38,7 @@ TandemEngine is an inference engine, and we measure its speed on raw `/v1/comple
 | [quality-gate.md](quality-gate.md) | the report a pull request carries: the command, what a diff needs, the suites, the verdicts, the check |
 | [adding-a-model.md](adding-a-model.md) | the adapter path a new model takes, the seams, and the tests it must pass |
 | [shadow-reader.md](shadow-reader.md) | the small model that follows each session and answers questions about it |
+| [ocr-gateway.md](ocr-gateway.md) | the standalone OCR REST gateway (`/v1/ocr`, `/v1/ocr/compose`), on-demand loading, 60-minute idle unloading, peer cache reclaim, live config and usage metrics |
 
 ## The models
 
@@ -52,6 +53,10 @@ TandemEngine is an inference engine, and we measure its speed on raw `/v1/comple
 | [inkling-2-mini.md](inkling-2-mini.md) | Thinking Machines Lab's Inkling-2-Mini: the looped MoE architecture, its NVFP4+MXFP8 profiles, DFlash2 drafting, SM121a kernels, channel_json tool calls, speed, what is not measured |
 | [minicpm5-15b-a2.5b.md](minicpm5-15b-a2.5b.md) | OpenBMB's MiniCPM5-15B-A2.5B: the 160-expert MoE architecture, calibrated NVFP4, MXFP8, and BF16 profiles, DSpark Markov drafting, xml_attr tool calls, speed, tool-eval-bench, what is not measured |
 | [qwen4-35b-a3b.md](qwen4-35b-a3b.md) | Qwen4-35B-A3B: the 40-layer hybrid GDN/QSA + 4-stream HC + PLE MoE architecture, NVFP4 profile, causal DFlash2 drafting, 27-layer FP32 ViT, XML tool calls, speed, what is not measured |
+| [paddleocr-vl-1.8.md](paddleocr-vl-1.8.md) | PaddlePaddle's PaddleOCR-VL-1.8: native vision-language OCR adapter, BF16 profile, SM121a kernels, serving through the OCR gateway |
+| [lightonocr-3-1b.md](lightonocr-3-1b.md) | LightOn's LightOnOCR-3-1B: compact vision-language OCR adapter, BF16 profile, SM121a kernels, serving through the OCR gateway |
+| [lightonocr-3-4b.md](lightonocr-3-4b.md) | LightOn's LightOnOCR-3-4B: high-accuracy vision-language OCR adapter, BF16 profile, SM121a kernels, serving through the OCR gateway |
+| [ocria-1.md](ocria-1.md) | LlamaIndex's OCRia-1: forms and handwriting vision-language OCR adapter, BF16 profile, SM121a kernels, serving through the OCR gateway |
 
 ## Reference
 

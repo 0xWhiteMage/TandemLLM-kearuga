@@ -28,7 +28,7 @@
 | `--argloop` | `on` | the tool-argument loop guard (server/api/argloop.py): `on` stops a held tool call whose arguments loop and tells the model on its next turn. One of: on, log, off. |
 | `--default-max-tokens` | `8192; served: 32768` | what a request that does not send max\_tokens gets. |
 | `--reasoning-format` | `tags` | how the reasoning block reaches the client: inside &lt;think&gt;&lt;/think&gt; in content (default, and what Open WebUI folds on), as OpenAI-style reasoning\_content deltas, or both. One of: tags, reasoning\_content, both. |
-| `--drafter` | `mtp` | the drafter set. lenrouter, the served one, holds both DFlash2 widths beside the lookup drafter; none decodes one token a step. One of: mtp, router, merged, dflash2, lenrouter, none. |
+| `--drafter` | `mtp` | the drafter set. lenrouter, the served one, holds both DFlash2 widths beside the lookup drafter; none decodes one token a step. One of: mtp, router, merged, dflash2, lenrouter, lookup, none. |
 | `--tree` | `off (a switch)` | verify a draft TREE per step instead of a chain, where the drafter builds one; see docs/speculative-decoding.md. |
 | `--regenerate` | `sample (QWEN38_REGENERATE)` | : a regenerate (the same conversation again after it was answered, under a TandemLLM plan; or X-Tandem-Regenerate: 1) samples with a fresh seed; every other request keeps its own sampling (greedy by default). One of: sample, off. |
 | `--regenerate-temperature` | `0.7 (QWEN38_REGEN_TEMPERATURE)` | a regenerate's temperature (QWEN38\_REGEN\_TEMPERATURE). |
