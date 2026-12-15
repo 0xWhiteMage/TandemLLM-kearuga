@@ -32,7 +32,6 @@ cuBLAS workspace of the set's capture stream, which its other graphs baked in, e
 
 from __future__ import annotations
 
-import torch
 
 #: rows a captured pass may write past a state's length (a block of at most 33 rows; a commit's moves)
 CAPTURE_ROWS = 64
@@ -68,7 +67,9 @@ MAX_GRAPHS = 64
 
 
 class GraphCache:
-    def __init__(self, graph_set=None, warmups: int = 2, max_graphs: int = MAX_GRAPHS):
+    def __init__(self, graph_set=None, warmups: int = 2, max_graphs: int = MAX_GRAPHS, *, backend=None):
+        from engine.methods.execution import bind
+        self.backend = bind("cuda" if backend is None else backend)
         self.graph_set, self.warmups, self.max_graphs = graph_set, int(warmups), int(max_graphs)
         self.graphs: dict = {}
         self.captures = 0
@@ -81,34 +82,27 @@ class GraphCache:
         self._on_drop.append(fn)
 
     def _capture(self, fn, states):
-        from engine import capture_lock
         kept = saved(states)
-        s = torch.cuda.Stream()
-        s.wait_stream(torch.cuda.current_stream())
-        with torch.cuda.stream(s):
-            for _ in range(self.warmups):
-                fn()
-        torch.cuda.current_stream().wait_stream(s)
-        g = torch.cuda.CUDAGraph()
-        kw = {"stream": self.graph_set.stream(), "pool": self.graph_set.pool()} if self.graph_set is not None else {}
-        with capture_lock.LOCK, torch.cuda.graph(g, **kw):
-            fn()
-        torch.cuda.synchronize()
-        restore(kept)
+        try:
+            g = self.backend.capture(fn, self.warmups, self.graph_set)
+        finally:
+            restore(kept)
         self.captures += 1
         if self.graph_set is not None:
             self.graph_set.holding = True
         return g
 
     def run(self, k, fn, states=()) -> None:
+        if not self.backend.can_capture:
+            fn()
+            return
         g = self.graphs.get(k)
         if g is None:
             if self.max_graphs > 0 and len(self.graphs) >= self.max_graphs:
                 from engine import capture_lock
                 with capture_lock.GUARD:
                     self.drop()
-                    if torch.cuda.is_available():
-                        torch.cuda.empty_cache()
+                    self.backend.trim()
                     capture_lock.graphs_reset()
                 self.bound_drops += 1
             g = self.graphs[k] = self._capture(fn, states)

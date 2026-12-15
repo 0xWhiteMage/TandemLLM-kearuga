@@ -106,14 +106,16 @@ def build(family: Family, path: str, max_len: int, tok=None, mark=lambda stage: 
     from engine.methods.passes.runtime import Runtime
     from engine.methods.passes.selfcheck import self_check
     from engine.methods.serving import serving as SV
-    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    from engine.methods.execution import bind
+    backend = bind(device)
+    device = str(backend.device)
     cfg, loaded, timing = family.load(path, device, log)
     mark("weights")
     missing = [f for f in CFG_FIELDS if not hasattr(cfg, f)]
     if missing:
         raise ValueError(f"{family.label}: the loader's config has no {', '.join(missing)} (the server reads them)")
     model = family.describe(cfg, loaded, device, max_len)
-    rt = Runtime(model, device, max_len)
+    rt = Runtime(model, backend, max_len)
     if kv_pool is not None:
         kv_pool()                           # the pool before the state that pages through it
     srv = SV.serving_class(family)(rt, max_len, family, cfg)
@@ -128,7 +130,7 @@ def build(family: Family, path: str, max_len: int, tok=None, mark=lambda stage: 
         gc = None
         if srv.gc is not None:
             from engine.methods.passes.graphs import GraphCache
-            gc = GraphCache(srv.graph_set)  # the check's own graphs (keyed by its states), dropped after it
+            gc = GraphCache(srv.graph_set, backend=backend)  # the check's own graphs (keyed by its states), dropped after it
         try:
             res = self_check(rt, _check_prompt(family, tok, model.vocab), graphs=gc, log=log)
         finally:
@@ -264,7 +266,7 @@ def prices(family: Family, path: str, max_len: int, text: list, contexts: list, 
     if not (info["self_check"] and info["self_check"]["ok"]):
         raise RuntimeError(f"{family.label}: the load-time self-check did not pass; nothing is priced")
     dev = info["device"]
-    sync = torch.cuda.synchronize if str(dev).startswith("cuda") else (lambda: None)
+    sync = srv.fn.backend.sync
     rows = int(rows or srv.fn.model.block_rows)
     recs = measure_prices(srv, text, contexts, rows, reps=reps, skip=skip, sync=sync, log=log)
     doc = price_doc(recs, note)

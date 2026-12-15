@@ -250,6 +250,12 @@ def files(root: str, m: Manifest) -> list[str]:
     sources it compiles (engine/native_build.py: `<dir>/csrc/<name>/`), then the reader of those sources
     when there are any (absolute paths, in order; ENG-411)."""
     mods = [os.path.join(root, p) for p in m.modules]
+    # The runtime selects device operations for all descriptions. Track that dependency
+    # here so adding a backend never requires editing the consuming families.
+    runtime = "engine/methods/passes/runtime.py"
+    execution = "engine/methods/execution.py"
+    if runtime in m.modules and execution not in m.modules:
+        mods.append(os.path.join(root, execution))
     out, native = [], False
     for p in mods + dc._tools_modules(root, mods):
         src = native_build.sources(p)

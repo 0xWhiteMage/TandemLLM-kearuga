@@ -117,7 +117,9 @@ class CommitCtx:
 
 class Runtime:
     def __init__(self, model: P.Model, device="cuda", max_len: int = 32768):
-        self.model, self.device, self.max_len = model, torch.device(device), int(max_len)
+        from engine.methods.execution import bind
+        self.backend = bind(device)
+        self.model, self.device, self.max_len = model, self.backend.device, int(max_len)
         self.plans = {r: P.compile(model, r, self.device) for r in ("row", "block")}
         self.cols = S.columns(model.ops())
         self.ccols = S.columns(model.ops(), chunk=True)
@@ -288,15 +290,13 @@ class Runtime:
                     self._regrown -= hit
                     with capture_lock.GUARD:
                         graphs.drop()
-                        if torch.cuda.is_available():
-                            torch.cuda.empty_cache()
+                        self.backend.trim()
                         capture_lock.graphs_reset()
             graphs.run(G.key(plan, parts, write), lambda: plan.run(ctx), [p.state for p in parts])
         self._taken_in(parts)
 
     def _sync(self) -> None:
-        if self.device.type == "cuda":
-            torch.cuda.current_stream().synchronize()
+        self.backend.sync(stream=True)
 
     @torch.no_grad()
     def decode(self, token: int, st, key=None, trace=None, graphs=None, inputs=None) -> dict:
@@ -432,7 +432,7 @@ class Runtime:
         n = key[1]
         sizes = [("idx", n), ("src", n), ("dst", n)] + [(c[0], c[1]) for c in self._ccols]
         tot = sum(w for _, w in sizes)
-        hbuf = torch.zeros(tot, dtype=torch.int64, pin_memory=self.device.type == "cuda")
+        hbuf = torch.zeros(tot, dtype=torch.int64, pin_memory=self.backend.pinned)
         dbuf = torch.zeros(tot, dtype=torch.int64, device=self.device)
 
         def views(b):

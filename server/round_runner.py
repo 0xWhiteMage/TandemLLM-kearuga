@@ -280,7 +280,9 @@ class Task:
 
 class Runner:
     def __init__(self, pool, app):
+        from engine.methods.execution import bind
         self.pool, self.app = pool, app
+        self._timing = bind(getattr(app, "STATE", {}).get("device"))
         self.tasks: list[Task] = []
         self.lock = threading.Lock()
         self.cv = threading.Condition(self.lock)
@@ -889,9 +891,8 @@ class Runner:
         return t1
 
     def _mark(self, label) -> None:
-        if torch.cuda.is_available():
-            ev = torch.cuda.Event(enable_timing=True)
-            ev.record()
+        ev = self._timing.event()
+        if ev is not None:
             self._ev.append((label, ev))
 
     def _gpu_read(self) -> None:

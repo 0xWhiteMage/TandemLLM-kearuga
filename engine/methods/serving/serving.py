@@ -117,9 +117,9 @@ class Serving:
         self.state = self.st
         self.kv = _KV(self)
         self.graph_set = GraphSet()
-        on = rt.device.type == "cuda" and (family.graphs is None or bool(family.graphs()))
-        self.gc = GraphCache(self.graph_set) if on else None
-        if rt.device.type == "cuda" and lane is None:
+        on = rt.backend.can_capture and (family.graphs is None or bool(family.graphs()))
+        self.gc = GraphCache(self.graph_set, backend=rt.backend) if on else None
+        if rt.backend.streams and lane is None:
             rt.row_buffers(1, None)         # slot 0's slab now, at build (even when `build(..., check=False)`)
         self.loaded = None                  # what the family's loader returned (the memory split's weights)
         self.picks = None
