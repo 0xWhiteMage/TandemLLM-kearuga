@@ -85,6 +85,18 @@ def test_p2_cases_on_fresh_lanes():
     return f"{sum(a[k]['launches'] for k in a if 'launches' in a[k])} launches over 3 cases; block.33 skipped"
 
 
+def test_p2_records_attention_with_a_causal_bias():
+    from torch.nn.attention.bias import CausalBias, causal_lower_right
+    original = CausalBias.__new__
+    for family in ("lightonocr", "paddleocr_vl"):
+        record = FC.record_p2(FC.driver(family), chunks=(8,), blocks=(1,))
+        for case in record.values():
+            assert "skipped" not in case, case.get("skipped")
+            assert any("attention" in str(e) for e in case["events"])
+        assert CausalBias.__new__ is original
+        assert causal_lower_right(2, 2).seq_len_q == 2
+
+
 def test_the_served_records_rules():
     p4 = {"texts": {"q1": {"plain": "a b", "drafted": "a b"}}, "self_check": "[selfcheck] PASS", "accepted": 12}
     assert FC.check(_rec("p4", p4)) == []

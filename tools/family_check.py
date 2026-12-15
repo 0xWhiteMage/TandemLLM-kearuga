@@ -86,6 +86,29 @@ def driver(family: str, source: str = "tiny", perturb: bool = False):
 
 
 # ------------------------------------------------------------------ P2
+def _bias_metadata():
+    """Let PyTorch create the storage-free attention mask while the recorder is installed.
+
+    A dispatch mode returns a plain tensor during the subclass constructor on some
+    versions. Suppress the recorder for that constructor alone. Materializing a mask
+    and executing attention must still appear in the trace.
+    """
+    from contextlib import nullcontext
+    from unittest.mock import patch
+    try:
+        from torch.nn.attention.bias import CausalBias
+        from torch.utils._python_dispatch import _pop_mode_temporarily
+    except ImportError:
+        return nullcontext()
+    allocate = CausalBias.__new__
+
+    def create(cls, *args, **kwargs):
+        with _pop_mode_temporarily():
+            return allocate(cls, *args, **kwargs)
+
+    return patch.object(CausalBias, "__new__", staticmethod(create))
+
+
 def record_p2(d, chunks=P2_CHUNKS, blocks=P2_BLOCKS) -> dict:
     """Each case on a fresh lane under the recorder; a case the lane cannot hold is recorded as skipped."""
     from engine.methods.passes import trace as T
@@ -104,7 +127,8 @@ def record_p2(d, chunks=P2_CHUNKS, blocks=P2_BLOCKS) -> dict:
             with T.Recorder() as rec:
                 T.default_flags(rec)
                 rec.wrap_triton()
-                fn(lane)
+                with _bias_metadata():
+                    fn(lane)
         except (ValueError, RuntimeError, IndexError, AssertionError) as e:
             cases[name] = {"skipped": f"{type(e).__name__}: {str(e)[:200]}"}
             return
