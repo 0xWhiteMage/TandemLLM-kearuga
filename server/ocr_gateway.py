@@ -922,17 +922,26 @@ class WorkerPool:
                 )
                 return handle, load_ms
             except (Exception, asyncio.CancelledError) as exc:
-                await self._stop_worker(handle, reason="startup-failed")
-                if self.claims:
-                    self.claims.change(spec.id, "released")
-                async with self._lock:
-                    self._reserved_ports.pop(spec.id, None)
-                    fut = self._loading.pop(spec.id, None)
-                    if fut is not None and not fut.done():
-                        fut.set_exception(exc)
+                await asyncio.shield(self._abort_start(handle, exc))
                 if isinstance(exc, (HTTPException, asyncio.CancelledError)):
                     raise
                 raise HTTPException(status_code=503, detail=str(exc)) from None
+
+    async def _abort_start(self, handle, exc):
+        key = handle.spec.id
+        try:
+            await self._stop_worker(handle, reason="startup-failed")
+        finally:
+            async with self._lock:
+                if self.claims:
+                    self.claims.change(key, "released")
+                self._reserved_ports.pop(key, None)
+                future = self._loading.pop(key, None)
+                if future is not None and not future.done():
+                    # Only the caller that initiated the load was cancelled.
+                    if isinstance(exc, asyncio.CancelledError):
+                        exc = HTTPException(503, "worker startup cancelled", headers={"Retry-After": "5"})
+                    future.set_exception(exc)
 
     async def release(self, w: WorkerHandle) -> None:
         async with self._lock:

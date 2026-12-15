@@ -495,7 +495,7 @@ class Admission:
             margin = int(after) - int(floor)
         if self.claims.change(key, phase, size, margin):
             return True
-        check.update(ok=False, reason="peer memory reservation")
+        check.update(ok=False, reason="peer memory reservation" if self.claims.last else "claim ledger unavailable")
         if self.claims.last and check.get("after") is not None:
             check["after"] = check["floor"] - self.claims.last["missing_bytes"]
         self.last_refused = check
@@ -515,7 +515,7 @@ class Admission:
             if key in self.held:
                 self.held[key] = self.kv.get(key, (0,))[0]
                 if self.claims:
-                    self.claims.change(key, "decode", self.held[key])
+                    self.claims.change(key, "decode", self._kv_left(key))
 
     def forwards(self, key, rows: int, ws: int | None = None) -> tuple[bool, dict | None]:
         """SRV-801: the rows `key`'s prefill forwards as the prefill found them: the guard's chunk is at least

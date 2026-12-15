@@ -33,6 +33,42 @@ def test_same_pool_and_release(tmp_path):
     assert ocr.report()["active"] == 0
 
 
+def test_release_retries_after_database_contention(tmp_path):
+    import sqlite3
+    path = tmp_path / "ledger"
+    owner = Ledger(path, "text", "enforce")
+    peer = Ledger(path, "ocr", "enforce")
+    assert owner.change("lane", "admit", 100, 0)
+    with sqlite3.connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        assert owner.change("lane", "released")
+        assert owner.change("lane", "released")
+        assert owner.report()["pending_releases"] == 1
+    assert owner.change("lane", "admit", 2, 0)
+    assert owner.report()["pending_releases"] == 0
+    assert owner.report()["finished"] == 1
+    assert peer.change("load", "loading", 15, 2)
+
+
+def test_process_exit_reaps_abandoned_claim(tmp_path):
+    import subprocess
+    import sys
+    path = tmp_path / "ledger"
+    owner = Ledger(path, "text", "enforce")
+    script = ("from server.resource_claims import Ledger; import sys; "
+              "ledger = Ledger(sys.argv[1], 'ocr', 'enforce'); "
+              "assert ledger.change('load', 'loading', 100, 0); print('ready', flush=True); input()")
+    with subprocess.Popen([sys.executable, "-c", script, str(path)], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as child:
+        try:
+            assert child.stdout.readline().strip() == "ready"
+            assert not owner.change(1, "admit", 50, 20)
+        finally:
+            child.terminate()
+            child.wait(timeout=5)
+    assert owner.change(1, "admit", 50, 20)
+
+
 def test_shadow_and_discrete_domains(tmp_path):
     file = tmp_path / "claims.db"
     a, b = Ledger(file, "text"), Ledger(file, "ocr")
@@ -62,11 +98,20 @@ def test_cancelled_loader_returns_its_claim(tmp_path):
         pool._wait_healthy = stall
         job = asyncio.create_task(pool.acquire("m-fast"))
         await asyncio.wait_for(entered.wait(), 3)
+        follower = asyncio.create_task(pool.acquire("m-fast"))
+        await asyncio.sleep(0)
         job.cancel()
         try:
             await job
         except asyncio.CancelledError:
             pass
+        from fastapi import HTTPException
+        try:
+            await asyncio.wait_for(follower, 3)
+        except HTTPException as error:
+            assert error.status_code == 503
+        else:
+            raise AssertionError("a cancelled startup returned a worker")
         assert not pool._loading and not pool._reserved_ports
         assert pool.claims.report()["active"] == 0 and pool.claims.report()["finished"] == 1
     asyncio.run(run())

@@ -56,6 +56,7 @@ class Ledger:
         self.birth = _birth(self.pid)
         self.lock = threading.Lock()
         self.keys = {}
+        self.retired = set()
         self.conflicts = self.errors = self.finished = 0
         self.last = None
         with sqlite3.connect(self.path, timeout=1) as db:
@@ -66,6 +67,9 @@ class Ledger:
     def _set(self, token, phase, size, margin):
         with sqlite3.connect(self.path, timeout=0.1) as db:
             db.execute("BEGIN IMMEDIATE")
+            if self.retired:
+                db.executemany("DELETE FROM claims WHERE session=? AND token=?",
+                               [(self.session, t) for t in self.retired])
             for pid, birth in db.execute("SELECT DISTINCT pid,birth FROM claims WHERE pid != ?", (self.pid,)):
                 if not _alive(pid, birth):
                     db.execute("DELETE FROM claims WHERE pid=? AND birth=?", (pid, birth))
@@ -94,7 +98,15 @@ class Ledger:
                 allowed = self._set(token, phase, max(0, int(pending)), margin)
             except sqlite3.Error:
                 self.errors += 1
-                return self.mode == "shadow"
+                self.last = None
+                if phase != "released":
+                    return self.mode == "shadow"
+                # A lane key can be reused before the database lock clears. Retire
+                # only this generation and retry its deletion on the next change.
+                self.retired.add(token)
+                allowed = True
+            else:
+                self.retired.clear()
             if allowed and phase == "released":
                 self.keys.pop(key, None)
                 self.finished += 1
@@ -105,7 +117,8 @@ class Ledger:
     def report(self):
         with self.lock:
             return dict(mode=self.mode, pool=self.pool, active=len(self.keys), finished=self.finished,
-                        conflicts=self.conflicts, errors=self.errors, last=self.last)
+                        conflicts=self.conflicts, errors=self.errors, last=self.last,
+                        pending_releases=len(self.retired))
 
 
 def configured(owner):
