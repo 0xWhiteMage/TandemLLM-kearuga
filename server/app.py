@@ -2231,6 +2231,19 @@ def _first_forward(eng, tokens, start: int, whole: bool):
     return None
 
 
+def _joint_prefill_hooks(eng):
+    """Resolve the public adapter hooks first, then an enabled shared runtime."""
+    ok = getattr(eng, "prefill_joint_ok", None)
+    if callable(ok):
+        return ok, type(eng).prefill_joint, getattr(eng, "prefill_joint_prepare", None)
+    runtime = getattr(eng, "fn", None)
+    if getattr(runtime, "_joint_prefill", False):
+        ok = getattr(eng, "_prefill_joint_ok", None)
+        if callable(ok):
+            return ok, type(eng)._prefill_joint, getattr(eng, "_prefill_joint_prepare", None)
+    return None
+
+
 def _joint_forward(eng, tokens, start: int, whole: bool, short=None):
     """SPD-245, engine/cache.py `FIRST_FORWARD`: a burst member's prompt into the burst's joint forward,
     when that forward can take it (the prompt's only forward, `prefill_joint_ok`); its logits, or None
@@ -2245,15 +2258,11 @@ def _joint_forward(eng, tokens, start: int, whole: bool, short=None):
         return None
     # SPD-249: an adapter with its own joint prefill (`prefill_joint_ok(T, start)` and a static
     # `prefill_joint(items)` of the same contract) runs the burst through it; else engine/model.py's
-    own_ok = getattr(eng, "prefill_joint_ok", None)
-    own_rt = (own_ok is None and bool(getattr(getattr(eng, "fn", None), "_joint_prefill", False))
-              and hasattr(eng, "_prefill_joint_ok"))
+    hooks = _joint_prefill_hooks(eng)
     err = None
-    if own_ok is not None or own_rt:
-        ok_fn = own_ok if own_ok is not None else eng._prefill_joint_ok
+    if hooks is not None:
+        ok_fn, run, prep = hooks
         ok = bool(short is None and whole and tokens is not None and ok_fn(int(tokens.numel()), int(start)))
-        run = type(eng).prefill_joint if own_ok is not None else type(eng)._prefill_joint
-        prep = getattr(eng, "prefill_joint_prepare" if own_ok is not None else "_prefill_joint_prepare", None)
         if ok and prep is not None:
             # SPD-249: the member's own steps before the forward (its chain, its start, its KV pages) on its
             # own thread: what fails there is this member's alone. It joins with no job (out of the joint forward,
@@ -4754,14 +4763,15 @@ def _close_read(committed: list[int], conv_id: str | None, n_p: int, hidden: lis
             turn_hook(done, total)
     top = min(len(committed), int(eng.kv.length))
     prev_mm = getattr(eng, "mm", None)
-    prev_delta = getattr(eng, "pos_delta", 0)
+    absent = object()
+    prev_delta = getattr(eng, "pos_delta", absent)
     try:
         if _CLOSE_STOP.is_set():
             how = "stopped"                            # the server stops: no read starts
         else:
             if mm is not None:
                 eng.mm = mm
-                if hasattr(eng, "pos_delta"):
+                if prev_delta is not absent:
                     eng.pos_delta = int(mm.delta)
             with _prefill_mark(max(0, (top if upto is None else min(top, int(upto))) - n_p)):
                 how = res.reread_end(eng, drafter, committed, n_p, device=STATE.get("device"), on_chunk=hook,
@@ -4771,7 +4781,7 @@ def _close_read(committed: list[int], conv_id: str | None, n_p: int, hidden: lis
     finally:
         if mm is not None:
             eng.mm = prev_mm
-            if hasattr(eng, "pos_delta"):
+            if prev_delta is not absent:
                 eng.pos_delta = prev_delta
         if held:
             dict.get(STATE, "mem").prefill_done()      # its workspace leaves the policy's prefills in flight
@@ -7820,11 +7830,11 @@ def _graphs_lru(owner=None) -> list:
     return [h for h, _ in lru([(h, h[3].graph_set) for h in _graph_holders(owner)])]
 
 
-def _slot_in_use(slot, eng) -> bool:
+def _slot_in_use(slot, eng, *, holder=None) -> bool:
     """SRV-795: a request still works on the slot past its lock: it is in a phase (prefill, decode, the round
     runner's), or the round runner holds a task over its engine (`_runner_decode`'s request may give the slot back
     before the runner sees its task cancelled). The joint graphs: any round that may replay them (`_joint_busy`)."""
-    if isinstance(eng, _JointGraphs):
+    if holder == JOINT:
         return _joint_busy()
     if slot is not None and slot.phase:
         return True
@@ -7888,7 +7898,7 @@ def _drop_slot_graphs(idx, slot, lk, eng, why: str) -> int | None:
     works on it (`_slot_in_use`; the joint graphs: no round that may replay them), no idle capture step holds its set
     and no capture runs (`capture_lock.GUARD`). The GPU turn this thread holds as its own slot's (`_turn_mine`) counts
     as taken. Returns the bytes the set's own pools gave back, None when skipped; one log line (`_reset_graphs`)."""
-    if _slot_in_use(slot, eng) or (lk is not None and not lk.acquire(blocking=False)):
+    if _slot_in_use(slot, eng, holder=idx) or (lk is not None and not lk.acquire(blocking=False)):
         return None
     turn = LOCK.turn if idx in (0, JOINT) else None
     took = False
@@ -7900,7 +7910,7 @@ def _drop_slot_graphs(idx, slot, lk, eng, why: str) -> int | None:
                 if not took:
                     return None
         gs = eng.graph_set
-        if _slot_in_use(slot, eng) or not gs.lock.acquire(blocking=False):
+        if _slot_in_use(slot, eng, holder=idx) or not gs.lock.acquire(blocking=False):
             return None
         try:
             if not capture_lock.GUARD.acquire(blocking=False):

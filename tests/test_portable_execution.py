@@ -48,6 +48,62 @@ def test_server_warms_the_selected_device_within_the_lane_window():
     assert calls == [("cpu", [5, 6, 5, 6, 5], 2)]
 
 
+def test_joint_prefill_hook_precedence_and_opt_in():
+    from types import SimpleNamespace
+    from server.app import _joint_prefill_hooks
+
+    class Shared:
+        def _prefill_joint_ok(self, rows, start):
+            return True
+
+        @staticmethod
+        def _prefill_joint(items):
+            return "shared"
+
+    class Adapter(Shared):
+        def prefill_joint_ok(self, rows, start):
+            return False
+
+        @staticmethod
+        def prefill_joint(items):
+            return "adapter"
+
+    lane = Shared()
+    assert _joint_prefill_hooks(lane) is None
+    lane.fn = SimpleNamespace(_joint_prefill=True)
+    ok, run, prep = _joint_prefill_hooks(lane)
+    assert ok(1, 0) and run([]) == "shared" and prep is None
+    custom = Adapter()
+    custom.fn = lane.fn
+    ok, run, prep = _joint_prefill_hooks(custom)
+    assert not ok(1, 0) and run([]) == "adapter" and prep is None
+
+
+def test_failed_reread_restores_optional_position_delta():
+    from types import SimpleNamespace
+    from server import app
+
+    image = SimpleNamespace(n=2, delta=7)
+    for position in ({}, {"pos_delta": 0}, {"pos_delta": 3}):
+        lane = SimpleNamespace(kv=SimpleNamespace(length=3), mm=None, **position)
+
+        def fail(eng, *args, **kwargs):
+            assert eng.mm is image
+            assert getattr(eng, "pos_delta", None) == (7 if position else None)
+            raise RuntimeError("interrupted")
+
+        state = dict(engine=lane, drafter=None, resident=SimpleNamespace(reread_end=fail))
+        with patch.object(app, "STATE", state), patch.object(app, "_reread_gate", return_value=(None, False)):
+            try:
+                app._close_read([5, 6, 7], None, 2, [], [], mm=image)
+            except RuntimeError as err:
+                assert str(err) == "interrupted"
+            else:
+                raise AssertionError("reread did not run")
+        assert lane.mm is None and getattr(lane, "pos_delta", None) == position.get("pos_delta")
+        assert ("pos_delta" in vars(lane)) == bool(position)
+
+
 def test_explicit_accelerator_is_not_substituted():
     assert not bind("cuda:1", capture=False).can_capture
     try:
