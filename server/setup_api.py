@@ -273,6 +273,8 @@ def _post(h, app, parts: list[str], body) -> None:
         out = estimate_mod.estimate(m, checked,
                                     available_gb=round(mem["MemAvailable"], 2)
                                     if "MemAvailable" in mem else None)
+        from server.capabilities import check_device, topology
+        check_device(out, topology(app.STATE))
         if ask is not None:
             from server.setup import split as split_mod
             out["split"] = split_mod.block(m, checked, ask)

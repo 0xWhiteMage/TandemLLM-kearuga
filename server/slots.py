@@ -167,6 +167,8 @@ class Admission:
 
     def __init__(self, floor_bytes: int, *, meminfo=read_meminfo, growth=None, room=None,
                  spare=None, committed=None, guard=None, pool_floor=None, relieve=None, unrelieve=None):
+        from server.resource_claims import configured
+        self.claims = configured("text")
         self.cap = int(floor_bytes)
         # SRV-785: (rows) -> (bytes, inputs) or None, the floor from the live state (`guard`) at the class of the
         # longest prefill in flight or this one (`rows`); never above `cap`. None, or no answer: `cap`, as before
@@ -452,6 +454,10 @@ class Admission:
                         self.stats["relieved"] = self.stats.get("relieved", 0) + 1
                     else:
                         self._unrelieve(key)
+            if ok and self.claims and not self._claim(key, "admit", need, d):
+                if key in self.relieved:
+                    self._unrelieve(key)
+                ok = False
             if alone:
                 self.stats["alone"] += 1
                 self.stats["lone_checked"] += 1
@@ -482,6 +488,19 @@ class Admission:
             except Exception:                                      # noqa: BLE001
                 pass
 
+    def _claim(self, key, phase, size, check):
+        margin = None
+        if check.get("after") is not None:
+            after, floor = self.binding(check)
+            margin = int(after) - int(floor)
+        if self.claims.change(key, phase, size, margin):
+            return True
+        check.update(ok=False, reason="peer memory reservation")
+        if self.claims.last and check.get("after") is not None:
+            check["after"] = check["floor"] - self.claims.last["missing_bytes"]
+        self.last_refused = check
+        return False
+
     def prefilled(self, key) -> None:
         """SRV-775: `key`'s prefill has run: its workspace leaves the reservation, its KV part stays until
         `release`. SRV-797: the caches' room it was let in on for its prefill alone is theirs again; room its answer's
@@ -495,6 +514,8 @@ class Admission:
             self.win.pop(key, None)
             if key in self.held:
                 self.held[key] = self.kv.get(key, (0,))[0]
+                if self.claims:
+                    self.claims.change(key, "decode", self.held[key])
 
     def forwards(self, key, rows: int, ws: int | None = None) -> tuple[bool, dict | None]:
         """SRV-801: the rows `key`'s prefill forwards as the prefill found them: the guard's chunk is at least
@@ -527,6 +548,8 @@ class Admission:
             if ok:
                 with self.lock:
                     if key in self.held:
+                        if self.claims and not self._claim(key, "prefill", self.held[key] + more, d):
+                            return False, d
                         self.held[key] += more
                 self.stats["raised"] = self.stats.get("raised", 0) + 1
             else:
@@ -555,6 +578,8 @@ class Admission:
             if ok:
                 with self.lock:
                     if key in self.held:
+                        if self.claims and not self._claim(key, "prefill", self.held[key] + more, d):
+                            return False, d
                         self.held[key] += more
                         self.win[key] = got + more
                 self.stats["windows"] = self.stats.get("windows", 0) + 1
@@ -705,6 +730,8 @@ class Admission:
             self._unrelieve(key)
         with self.lock:
             self.held.pop(key, None)
+            if self.claims:
+                self.claims.change(key, "released")
             self.kv.pop(key, None)
             self.rows.pop(key, None)
             self.fwd.pop(key, None)
@@ -810,6 +837,7 @@ class Admission:
         ws, kv = self._held()
         floor, gin = self.floor_at()
         return {"floor_gib": round(self.cap / GiB, 2), "in_flight": len(held),
+                **({"peer_claims": self.claims.report()} if self.claims else {}),
                 # SRV-785: the floor a check holds now, and its inputs (null: the configured floor)
                 "guard_gib": round(floor / GiB, 2),
                 "guard": ({k: round(v / GiB, 3) for k, v in gin.items()} if gin else None),

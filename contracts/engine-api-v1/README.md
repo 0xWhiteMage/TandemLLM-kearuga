@@ -286,3 +286,11 @@ The values TandemApp keeps equal to the engine's are held from TandemApp's side 
 - v1.2: the optional `split` ask and block of `POST /v1/setup/estimate`, the optional `stage` block of `/health` and the tail's `degraded` status, the error types `invalid_split`, `stage_down`, `stage_text_only`, `stage_front`, and `node/control.json` `stage` (SRV-817). Additive: 1.0 and 1.1 engines stay valid.
 - v1.1: `GET /v1/replica/identity` (SRV-741). TandemApp reads it through TandemNode's relay for a Replicas member whose engine says 1.1 or later, and sends the cache routes and `/v1/tokenize` to a Replicas member (SRV-741, no change to the engine API).
 - v1.0, first version (SRV-747).
+
+## Deployment capabilities in 1.10
+
+`GET /v1/capabilities` uses the model list's access rules. The controller reads it from each engine. Clients can check `version` independently of the engine API minor version. A missing endpoint or an unknown version leaves optional features unconfirmed.
+
+The response identifies the loaded profile, hardware, precision and effective limits. Each change of load generation invalidates previous decisions. Capacity is a sample from the time of the request. The setup estimate and the admission check still decide whether the work fits. A null feature means unknown. A false feature means unavailable in that deployment.
+
+See [the schema](capabilities.schema.json) and [an example](capabilities.example.json).

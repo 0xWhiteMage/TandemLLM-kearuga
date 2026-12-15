@@ -568,6 +568,8 @@ class WorkerPool:
         self._peer_release_calls = 0
         self._peer_released_gb = 0.0
         self._spawn_fn = spawn_fn or self._default_spawn
+        from server.resource_claims import configured
+        self.claims = configured("ocr")
         self._mem_fn = mem_fn or read_mem_available_gb
         self._clock = clock_fn or time.monotonic
 
@@ -863,6 +865,13 @@ class WorkerPool:
                     t0 = time.perf_counter()
                     try:
                         await self._make_room_locked(spec)
+                        if self.claims:
+                            avail = self._mem_fn()
+                            pending = sum(self.specs[k].need_gb for k in self._loading if k != spec.id)
+                            margin = None if avail is None else int(
+                                (avail - pending - self.mem_floor_gb - spec.need_gb) * (1 << 30))
+                            if not self.claims.change(spec.id, "loading", spec.need_gb * (1 << 30), margin):
+                                raise HTTPException(503, "peer memory reservation", headers={"Retry-After": "5"})
                         port = self._free_port()
                         self._reserved_ports[spec.id] = port
                         peer = safe_peer_name(spec.id)
@@ -874,7 +883,9 @@ class WorkerPool:
                             spec=spec, port=port, proc=proc, peer_name=peer,
                             log_path=log_path, loaded_at=now, last_used=now,
                         )
-                    except Exception as exc:
+                    except (Exception, asyncio.CancelledError) as exc:
+                        if self.claims:
+                            self.claims.change(spec.id, "released")
                         self._reserved_ports.pop(spec.id, None)
                         self._loading.pop(spec.id, None)
                         if not fut.done():
@@ -896,6 +907,9 @@ class WorkerPool:
                     handle.inflight += 1
                     handle.requests += 1
                     self._workers[spec.id] = handle
+                    if self.claims:
+                        # The ready worker is resident and now included in MemAvailable.
+                        self.claims.change(spec.id, "released")
                     self._reserved_ports.pop(spec.id, None)
                     self._load_counts[spec.id] = self._load_counts.get(spec.id, 0) + 1
                     fut = self._loading.pop(spec.id, None)
@@ -907,14 +921,16 @@ class WorkerPool:
                     flush=True,
                 )
                 return handle, load_ms
-            except Exception as exc:
+            except (Exception, asyncio.CancelledError) as exc:
                 await self._stop_worker(handle, reason="startup-failed")
+                if self.claims:
+                    self.claims.change(spec.id, "released")
                 async with self._lock:
                     self._reserved_ports.pop(spec.id, None)
                     fut = self._loading.pop(spec.id, None)
                     if fut is not None and not fut.done():
                         fut.set_exception(exc)
-                if isinstance(exc, HTTPException):
+                if isinstance(exc, (HTTPException, asyncio.CancelledError)):
                     raise
                 raise HTTPException(status_code=503, detail=str(exc)) from None
 
@@ -1286,6 +1302,7 @@ class WorkerPool:
             "default_model": self.default_model,
             "max_loaded": self.max_loaded,
             "loaded_count": sum(1 for m in models_info.values() if m["loaded"]),
+            **({"peer_claims": self.claims.report()} if self.claims else {}),
             "idle_timeout_s": self.idle_timeout_s,
             "mem_floor_gb": self.mem_floor_gb,
             "mem_available_gb": None if avail is None else round(avail, 2),
@@ -1429,26 +1446,42 @@ def build_app(
         is_stream = bool(fwd_body.get("stream", False))
 
         if is_stream:
-            client = httpx.AsyncClient(timeout=httpx.Timeout(runtime.request_timeout_s, connect=10.0))
-            req = client.build_request("POST", f"{w.base_url}/v1/chat/completions", json=fwd_body)
-            try:
-                upstream = await client.send(req, stream=True)
-            except Exception as exc:
-                await client.aclose()
-                await pool.release(w)
-                raise HTTPException(status_code=502, detail=f"worker request failed: {exc}") from None
+            async def _stream():
+                async for chunk in upstream.aiter_bytes():
+                    yield chunk
 
-            async def _gen():
+            # A disconnect can cancel the response before the iterator has started.
+            # The response owns the lease through the last write, including error paths.
+            async def _close():
                 try:
-                    async for chunk in upstream.aiter_bytes():
-                        yield chunk
+                    if upstream is not None:
+                        await upstream.aclose()
                 finally:
-                    await upstream.aclose()
-                    await client.aclose()
-                    await pool.release(w)
+                    try:
+                        if client is not None:
+                            await client.aclose()
+                    finally:
+                        await pool.release(w)
 
-            ct = upstream.headers.get("content-type", "text/event-stream")
-            return StreamingResponse(_gen(), status_code=upstream.status_code, media_type=ct)
+            class WorkerResponse(StreamingResponse):
+                async def __call__(self, scope, receive, send):
+                    try:
+                        await super().__call__(scope, receive, send)
+                    finally:
+                        await asyncio.shield(_close())
+
+            client = upstream = None
+            try:
+                client = httpx.AsyncClient(timeout=httpx.Timeout(runtime.request_timeout_s, connect=10.0))
+                req = client.build_request("POST", f"{w.base_url}/v1/chat/completions", json=fwd_body)
+                upstream = await client.send(req, stream=True)
+                ct = upstream.headers.get("content-type", "text/event-stream")
+                return WorkerResponse(_stream(), status_code=upstream.status_code, media_type=ct)
+            except (Exception, asyncio.CancelledError) as exc:
+                await asyncio.shield(_close())
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
+                raise HTTPException(status_code=502, detail=f"worker request failed: {exc}") from None
 
         async def _run_with_disconnect(coro):
             task = asyncio.create_task(coro)

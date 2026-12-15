@@ -1,0 +1,167 @@
+{
+  "type": "object",
+  "required": [
+    "version",
+    "generation",
+    "ready",
+    "revision",
+    "profile",
+    "precision",
+    "features",
+    "limits",
+    "hardware",
+    "capacity",
+    "reasons",
+    "sampled_at"
+  ],
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "generation": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ready": {
+      "type": "boolean"
+    },
+    "revision": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "profile": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "precision": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "features": {
+      "type": "object",
+      "required": [
+        "vision",
+        "speculation",
+        "graphs"
+      ],
+      "properties": {
+        "vision": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "speculation": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "graphs": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "required": [
+        "slots",
+        "context"
+      ],
+      "properties": {
+        "slots": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "context": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "hardware": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "ordinal": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "pool": {
+          "enum": [
+            "host",
+            "device",
+            "unified"
+          ]
+        },
+        "total_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "capacity": {
+      "type": "object",
+      "required": [
+        "host_available_bytes",
+        "device_free_bytes",
+        "idle_slots"
+      ],
+      "properties": {
+        "host_available_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "device_free_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "idle_slots": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "reasons": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "sampled_at": {
+      "type": "number"
+    }
+  }
+}

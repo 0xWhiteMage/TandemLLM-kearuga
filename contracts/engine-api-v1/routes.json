@@ -1,5 +1,5 @@
 {
-  "version": "1.9",
+  "version": "1.10",
   "routes": [
     {
       "method": "POST",
@@ -946,6 +946,20 @@
       "consumer": "TandemApp's onboarding (planned, SRV-827)",
       "since": "1.9",
       "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/capabilities",
+      "aliases": [],
+      "group": 1,
+      "used_by": [
+        "proxy/nodeengines.py",
+        "proxy/nodesource.py"
+      ],
+      "doc": "Effective model features, deployment generation, limits and sampled headroom.",
+      "schema": "capabilities.schema.json",
+      "since": "1.10",
+      "live": true
     }
   ],
   "app_routes_via_engine": [

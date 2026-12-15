@@ -1,0 +1,30 @@
+{
+  "version": "1.0",
+  "generation": "example-1",
+  "ready": true,
+  "revision": "example",
+  "profile": "example-bf16",
+  "precision": "bf16",
+  "features": {
+    "vision": true,
+    "speculation": false,
+    "graphs": true
+  },
+  "limits": {
+    "slots": 4,
+    "context": 8192
+  },
+  "hardware": {
+    "backend": "cuda",
+    "ordinal": 0,
+    "pool": "device",
+    "total_bytes": 17179869184
+  },
+  "capacity": {
+    "host_available_bytes": 12345678,
+    "device_free_bytes": 23456789,
+    "idle_slots": 2
+  },
+  "reasons": [],
+  "sampled_at": 1770000000
+}

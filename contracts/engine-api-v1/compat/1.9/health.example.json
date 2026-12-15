@@ -1,0 +1,35 @@
+{
+  "status": "ok",
+  "status_port": 8009,
+  "engine_api": "1.9",
+  "model": "TandemLLM",
+  "base_model": "Qwen/Qwen3.8-27B-FP8",
+  "version": "0.15.0",
+  "weights": {
+    "name": "nvfp4-bf16"
+  },
+  "uptime_s": 5321.4,
+  "engine_busy": false,
+  "max_len": 262144,
+  "default_max_tokens": 32768,
+  "memory": {
+    "allocated_gib": 61.2,
+    "reserved_gib": 63.0
+  },
+  "parallel": {
+    "n": 4,
+    "running": 1,
+    "decoding": [
+      0
+    ],
+    "max_running": 4,
+    "slots": []
+  },
+  "extensions": [
+    {
+      "name": "tandemapp",
+      "version": "0.15.0",
+      "ext_api": "3.2"
+    }
+  ]
+}

@@ -82,7 +82,7 @@ FALLBACK_MODEL = {"id": "TandemLLM", "object": "model", "owned_by": "tandemllm",
                   "description": "TandemLLM (the engine is restarting or stopped for maintenance)"}
 #: SRV-747: the engine API's version its /health carries (contracts/engine-api-v1), the same as
 #: server/engine_api.py VERSION; a literal, since this script imports nothing of the engine
-ENGINE_API = "1.9"
+ENGINE_API = "1.10"
 KEEP_STARTS = 5
 #: a start takes about this long when none was measured yet (the 27B engine: 3 to 5 minutes)
 DEFAULT_START_S = 300

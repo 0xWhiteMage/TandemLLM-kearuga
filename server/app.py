@@ -10953,6 +10953,11 @@ class Handler(BaseHTTPRequestHandler):
             from urllib.parse import parse_qs, urlsplit
             q = parse_qs(urlsplit(self.path).query)
             return self._json(200, memory_owners(pools=(q.get("pools") or ["0"])[-1] == "1"))
+        if path == "/v1/capabilities":
+            from server.capabilities import snapshot
+            available = (slots_mod.read_meminfo() or {}).get("MemAvailable")
+            return self._json(200, snapshot(STATE, weights_profile(), available),
+                              extra_headers=(("Cache-Control", "no-store"),))
         if path == "/v1/replica/identity":
             # SRV-741: what replicas compare before they serve one model (server/identity.py); the
             # caller rule of /v1/models

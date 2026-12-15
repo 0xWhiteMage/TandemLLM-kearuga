@@ -26,4 +26,4 @@ is not trusted-local needs the bearer token on every route but the status, and Q
 imported.
 """
 
-VERSION = "1.9"
+VERSION = "1.10"

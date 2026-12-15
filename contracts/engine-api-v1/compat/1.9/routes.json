@@ -1,0 +1,1112 @@
+{
+  "version": "1.9",
+  "routes": [
+    {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "aliases": [],
+      "group": 1,
+      "used_by": [
+        "proxy/service.py",
+        "proxy/canary.py",
+        "tandemapp/conductor/classify.py",
+        "chatd/engine.py",
+        "chatd/agent.py",
+        "chatd/service.py",
+        "dashboard/src/api/client.ts",
+        "dashboard/src/views/playground.ts"
+      ],
+      "doc": "OpenAI chat completions; the extensions below",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/completions",
+      "aliases": [],
+      "group": 1,
+      "used_by": [
+        "proxy/service.py"
+      ],
+      "doc": "OpenAI completions",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/embeddings",
+      "aliases": [],
+      "group": 1,
+      "used_by": [
+        "proxy/service.py",
+        "proxy/relay.py"
+      ],
+      "doc": "OpenAI embeddings",
+      "live": false,
+      "relay_only": "the engine never answered this path itself: the --backends proxy relayed it to a backend, and an engine without --backends answered 404 not_found. Since 1.8 every engine answers so; TandemApp's controller relays it"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/responses",
+      "aliases": [],
+      "group": 1,
+      "used_by": [
+        "proxy/service.py"
+      ],
+      "doc": "OpenAI responses",
+      "live": false,
+      "relay_only": "the engine never answered this path itself: the --backends proxy relayed it to a backend, and an engine without --backends answered 404 not_found. Since 1.8 every engine answers so; TandemApp's controller relays it"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/models",
+      "aliases": [],
+      "group": 1,
+      "used_by": [
+        "proxy/nodeengines.py",
+        "proxy/nodesource.py",
+        "tandemapp/conductor/classify.py",
+        "chatd/engine.py",
+        "dashboard/src/api/fleet.ts"
+      ],
+      "doc": "OpenAI model list; each model's `tandem` card, and `decision_models`",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/models/{id}",
+      "aliases": [],
+      "group": 1,
+      "used_by": [
+        "proxy/service.py",
+        "tandemapp/conductor/classify.py"
+      ],
+      "doc": "one model's card",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/health",
+      "aliases": [
+        "/healthz",
+        "/v1/health"
+      ],
+      "group": 2,
+      "used_by": [
+        "proxy/nodeengines.py",
+        "chatd/engine.py",
+        "dashboard/src/app.ts",
+        "dashboard/src/setup/api.ts",
+        "dashboard/src/setup/install.ts"
+      ],
+      "schema": "health.schema.json",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/metrics",
+      "aliases": [],
+      "group": 2,
+      "used_by": [
+        "proxy/nodeengines.py",
+        "proxy/nodesource.py",
+        "dashboard/src/views/performance.ts"
+      ],
+      "doc": "Prometheus text, the qse_* families (tandemapp/METRICS.md)",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/metrics/up",
+      "aliases": [],
+      "group": 2,
+      "used_by": [],
+      "doc": "one number for a scraper: the engine answers",
+      "consumer": "a Prometheus scrape (the engine's ops/monitoring); no TandemApp file",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/replica/identity",
+      "aliases": [],
+      "group": 2,
+      "used_by": [
+        "proxy/canary.py",
+        "proxy/nodeengines.py"
+      ],
+      "doc": "the replica identity block (server/identity.py): what two engines compare before they serve one model; 503 identity_pending until it is computed, once after the start. Since 1.1",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/dashboard/live",
+      "aliases": [],
+      "group": 3,
+      "used_by": [
+        "proxy/nodeengines.py",
+        "proxy/nodesource.py",
+        "chatd/engine.py",
+        "dashboard/src/api/client.ts",
+        "dashboard/src/views/live-panel.ts"
+      ],
+      "schema": "dashboard/live.schema.json",
+      "query": "follow=0",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/dashboard/system",
+      "aliases": [],
+      "group": 3,
+      "used_by": [
+        "proxy/nodeengines.py",
+        "proxy/nodesource.py",
+        "chatd/engine.py",
+        "dashboard/src/api/client.ts"
+      ],
+      "schema": "dashboard/system.schema.json",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/dashboard/logs",
+      "aliases": [],
+      "group": 3,
+      "used_by": [
+        "proxy/nodeengines.py",
+        "proxy/nodesource.py",
+        "proxy/nodeagent.py",
+        "dashboard/src/api/client.ts"
+      ],
+      "schema": "dashboard/logs-json.schema.json",
+      "query": "follow=0",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/dashboard/logs/export",
+      "aliases": [],
+      "group": 3,
+      "used_by": [
+        "dashboard/src/lib/log-export.ts"
+      ],
+      "doc": "the whole log ring as one text file (SRV-803), as ../dashboard-v1/logs-export.example.txt",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/dashboard/parallel",
+      "aliases": [],
+      "group": 3,
+      "used_by": [
+        "proxy/relay.py",
+        "tandemapp/parallel.py",
+        "dashboard/src/api/client.ts",
+        "dashboard/src/views/parallel.ts"
+      ],
+      "schema": "dashboard/parallel.schema.json",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/dashboard/metrics",
+      "aliases": [],
+      "group": 3,
+      "used_by": [
+        "dashboard/src/api/client.ts"
+      ],
+      "doc": "the /metrics text under the dashboard's access rule",
+      "live": true,
+      "leaves": "2.0: only the dashboard page on the engine's origin reads /metrics this way (its cookie access rule); the page leaves the engine (2026-11-13), callers read GET /metrics. Served through every 1.x"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/dashboard/summary",
+      "aliases": [],
+      "group": 4,
+      "used_by": [
+        "dashboard/src/api/client.ts"
+      ],
+      "schema": "dashboard/summary.schema.json",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/dashboard/usage",
+      "aliases": [],
+      "group": 4,
+      "used_by": [
+        "dashboard/src/api/client.ts"
+      ],
+      "schema": "dashboard/usage.schema.json",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/dashboard/requests",
+      "aliases": [],
+      "group": 4,
+      "used_by": [
+        "dashboard/src/api/client.ts",
+        "tools/tandem_eval.py"
+      ],
+      "schema": "dashboard/requests.schema.json",
+      "live": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tokenize",
+      "aliases": [],
+      "group": 5,
+      "used_by": [
+        "chatd/agent.py",
+        "proxy/deployments.py"
+      ],
+      "doc": "the exact prompt tokens of a request (the model's own template)",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cache/peek",
+      "aliases": [],
+      "group": 5,
+      "used_by": [
+        "chatd/service.py",
+        "proxy/deployments.py"
+      ],
+      "doc": "where a prompt's prefix is cached (tier per tandemapp/usage.py TIER_OF)",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cache/prewarm",
+      "aliases": [],
+      "group": 5,
+      "used_by": [
+        "chatd/service.py",
+        "proxy/deployments.py"
+      ],
+      "doc": "load a prompt's prefix ahead of its request",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cache/release",
+      "aliases": [],
+      "group": 5,
+      "used_by": [
+        "chatd/engine.py",
+        "proxy/deployments.py"
+      ],
+      "doc": "the engine gives back memory it holds",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cache/clear",
+      "aliases": [],
+      "group": 5,
+      "used_by": [
+        "tools/tandem_eval.py"
+      ],
+      "doc": "the prefix store emptied (the admin bearer)",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/setup/models",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/setup/models/{id}",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/setup/models/{id}/steps",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/setup/models/{id}/current",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/setup/device",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/setup/weights",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts",
+        "proxy/nodeagent.py"
+      ],
+      "doc": "docs/setup.md",
+      "live": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/setup/remove",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts",
+        "proxy/nodeagent.py"
+      ],
+      "doc": "docs/setup.md",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/setup/status",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts",
+        "dashboard/src/lib/restart.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/setup/community",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/setup/community/sync",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/setup/estimate",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts",
+        "proxy/placement.py"
+      ],
+      "doc": "docs/setup.md; since 1.2 the optional split ask and block, setup/split.schema.json (422 invalid_split)",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/setup/plan",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/setup/apply",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/setup/jobs/{id}",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/setup/jobs/{id}/retry",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/setup/jobs/{id}/diagnostics",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/setup/reset",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/setup/reset",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/setup/assistant/status",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/setup/assistant/load",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/setup/assistant/unload",
+      "aliases": [],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/setup/assistant/chat",
+      "aliases": [
+        "/v1/setup/chat"
+      ],
+      "group": 6,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts",
+        "dashboard/src/setup/wren.ts"
+      ],
+      "doc": "docs/setup.md",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/health",
+      "aliases": [],
+      "group": 7,
+      "used_by": [
+        "dashboard/src/app.ts",
+        "dashboard/src/setup/install.ts"
+      ],
+      "schema": "health.schema.json",
+      "doc": "ops/engine_status.py: 503, `status` the engine's state, the facts under `engine`",
+      "port": "QSE_STATUS_PORT",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/models",
+      "aliases": [
+        "/models",
+        "/v1/models/{id}"
+      ],
+      "group": 7,
+      "used_by": [],
+      "doc": "ops/engine_status.py: 200, the engine's last model list",
+      "port": "QSE_STATUS_PORT",
+      "consumer": "an OpenAI client's model list while the engine restarts (OPS-67); no TandemApp file",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/setup/status",
+      "aliases": [],
+      "group": 7,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/lib/restart.ts"
+      ],
+      "doc": "docs/setup.md",
+      "port": "QSE_STATUS_PORT",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/setup/jobs/{id}",
+      "aliases": [],
+      "group": 7,
+      "used_by": [
+        "relay:/v1/setup/",
+        "dashboard/src/setup/api.ts"
+      ],
+      "doc": "docs/setup.md",
+      "port": "QSE_STATUS_PORT",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/_tandem/status",
+      "aliases": [],
+      "group": 7,
+      "used_by": [],
+      "doc": "ops/engine_status.py: the responder's tree, status file, version and pid",
+      "port": "QSE_STATUS_PORT",
+      "consumer": "ops/engine_status.py ensure (the engine's own scripts); no TandemApp file",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/systemone",
+      "aliases": [
+        "/v1/predict"
+      ],
+      "group": 8,
+      "used_by": [
+        "tandemapp/conductor/classify.py"
+      ],
+      "schema": "decision/systemone.schema.json",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/readyz",
+      "aliases": [],
+      "group": 8,
+      "used_by": [
+        "tandemapp/conductor/classify.py"
+      ],
+      "doc": "200 once the engine's decision models are ready",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/engine/residency/plan",
+      "aliases": [],
+      "group": 9,
+      "used_by": [
+        "dashboard/src/api/client.ts"
+      ],
+      "schema": "engine/residency-plan.schema.json",
+      "doc": "the residency planner's view (OPS-41, OPS-47); the dashboard's rule",
+      "replaces": "/v1/conductor/residency/plan",
+      "since": "1.5",
+      "live": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/engine/disk",
+      "aliases": [],
+      "group": 9,
+      "used_by": [
+        "dashboard/src/api/conductor.ts"
+      ],
+      "schema": "engine/disk.schema.json",
+      "doc": "the disk tier (C1); conductor_write, as the Memory screen's",
+      "replaces": "/v1/conductor/memory/disk",
+      "since": "1.5",
+      "live": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/engine/disk/clear",
+      "aliases": [],
+      "group": 9,
+      "used_by": [
+        "dashboard/src/api/conductor.ts"
+      ],
+      "schema": "engine/disk-clear.schema.json",
+      "doc": "every entry of the disk tier gone (C1); 409 not_running; conductor_write",
+      "replaces": "/v1/conductor/memory/disk/clear",
+      "since": "1.5",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/engine/deciders/status",
+      "aliases": [],
+      "group": 9,
+      "used_by": [
+        "dashboard/src/api/conductor.ts"
+      ],
+      "schema": "engine/deciders-status.schema.json",
+      "doc": "the decision models (ENG-179); the dashboard's rule",
+      "replaces": "/v1/conductor/deciders/*",
+      "since": "1.5",
+      "live": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/engine/deciders/test",
+      "aliases": [],
+      "group": 9,
+      "used_by": [
+        "dashboard/src/api/conductor.ts"
+      ],
+      "doc": "one question to the decision models: /v1/systemone's answer (decision/systemone.schema.json); the dashboard's rule",
+      "replaces": "/v1/conductor/deciders/*",
+      "since": "1.5",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/engine/deciders/autoload",
+      "aliases": [],
+      "group": 9,
+      "used_by": [],
+      "doc": "202 {queued}: the on_start models load through the planner; conductor_write",
+      "consumer": "ops/start.sh, once /health answers (the engine's own start); no TandemApp file",
+      "replaces": "/v1/conductor/deciders/*",
+      "since": "1.5",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/engine/deciders/models/{name}/load",
+      "aliases": [],
+      "group": 9,
+      "used_by": [
+        "dashboard/src/api/conductor.ts"
+      ],
+      "schema": "engine/decider-action.schema.json",
+      "doc": "202 started, 409 refused by the residency planner; conductor_write",
+      "replaces": "/v1/conductor/deciders/*",
+      "since": "1.5",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/engine/deciders/models/{name}/unload",
+      "aliases": [],
+      "group": 9,
+      "used_by": [
+        "dashboard/src/api/conductor.ts"
+      ],
+      "schema": "engine/decider-action.schema.json",
+      "doc": "200, 409 not_loaded; conductor_write",
+      "replaces": "/v1/conductor/deciders/*",
+      "since": "1.5",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/engine/narrator/status",
+      "aliases": [],
+      "group": 9,
+      "used_by": [],
+      "schema": "engine/narrator-status.schema.json",
+      "doc": "the narrator (P1, N2); the dashboard's rule",
+      "consumer": "the conductor's Narrator settings and a tool's check; no TandemApp file calls it over HTTP (the extension in process: host.engine)",
+      "replaces": "/v1/conductor/narrator/*",
+      "since": "1.5",
+      "live": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/engine/narrator/try",
+      "aliases": [],
+      "group": 9,
+      "used_by": [],
+      "schema": "engine/narrator-action.schema.json",
+      "doc": "the lines a list of events gives (at most 64; budget_ms 1 to 10,000, max_tokens 1 to 64); conductor_write",
+      "consumer": "a tool's check; the extension in process (host.engine)",
+      "replaces": "/v1/conductor/narrator/*",
+      "since": "1.5",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/engine/narrator/load",
+      "aliases": [],
+      "group": 9,
+      "used_by": [],
+      "schema": "engine/narrator-action.schema.json",
+      "doc": "202 started or queued, 409 role_off or the planner's refusal; the keeper keeps it loaded from then on; conductor_write",
+      "consumer": "ops/start.sh, once /health answers (the engine's own start); no TandemApp file",
+      "replaces": "/v1/conductor/narrator/*",
+      "since": "1.5",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/engine/narrator/unload",
+      "aliases": [],
+      "group": 9,
+      "used_by": [],
+      "schema": "engine/narrator-action.schema.json",
+      "doc": "200, 409 not_loaded; the keeper leaves it; conductor_write",
+      "consumer": "a tool; the extension in process (host.engine)",
+      "replaces": "/v1/conductor/narrator/*",
+      "since": "1.5",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/engine/shadow/status",
+      "aliases": [],
+      "group": 9,
+      "used_by": [],
+      "schema": "engine/shadow-status.schema.json",
+      "doc": "the shadow reader (SR1); the dashboard's rule",
+      "consumer": "a tool's check; the extension in process (host.engine)",
+      "replaces": "/v1/conductor/shadow/*",
+      "since": "1.5",
+      "live": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/engine/shadow/ask",
+      "aliases": [],
+      "group": 9,
+      "used_by": [],
+      "schema": "engine/shadow-ask.schema.json",
+      "doc": "a typed decision over a session's full context; 409 with the reason; conductor_write",
+      "consumer": "a tool's check; the extension in process (host.engine)",
+      "replaces": "/v1/conductor/shadow/*",
+      "since": "1.5",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/engine/settings",
+      "aliases": [],
+      "group": 9,
+      "used_by": [],
+      "schema": "engine/settings.schema.json",
+      "doc": "the settings a running engine changes without a restart (the hot keys: QSE_ALLOW_FROM), each with its live and its configured value; the dashboard's rule",
+      "consumer": "TandemApp's engine settings scope (planned); tandem remote settings for the rest",
+      "since": "1.9",
+      "live": true
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/engine/settings",
+      "aliases": [],
+      "group": 9,
+      "used_by": [],
+      "schema": "engine/settings-patch.schema.json",
+      "doc": "hot keys only: a new overlay version, current at once, applied live, journaled; plan answers without writing; trusted-local, the HTTP token or the admin token",
+      "consumer": "TandemApp's engine settings scope (planned)",
+      "since": "1.9",
+      "live": false
+    },
+    {
+      "method": "GET",
+      "path": "/v1/engine/pair",
+      "aliases": [],
+      "group": 9,
+      "used_by": [],
+      "doc": "the pairing window's state, no code (contracts/engine-pair-v1 status); without the token while a window is open",
+      "consumer": "TandemApp's onboarding (planned, SRV-827)",
+      "since": "1.9",
+      "live": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/engine/pair/1",
+      "aliases": [],
+      "group": 9,
+      "used_by": [],
+      "doc": "pairing step 1 (contracts/engine-pair-v1): the engine's SPAKE2 message, its confirmation and its SSH host key; without the token while a window is open, rate-limited",
+      "consumer": "TandemApp's onboarding (planned, SRV-827)",
+      "since": "1.9",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/engine/pair/2",
+      "aliases": [],
+      "group": 9,
+      "used_by": [],
+      "doc": "pairing step 2 (contracts/engine-pair-v1): TandemApp's confirmation; its key installed with tandem remote forced, its HTTP token issued, the answer sealed",
+      "consumer": "TandemApp's onboarding (planned, SRV-827)",
+      "since": "1.9",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/engine/pair/abandon",
+      "aliases": [],
+      "group": 9,
+      "used_by": [],
+      "doc": "a pairing run TandemApp gave up (contracts/engine-pair-v1)",
+      "consumer": "TandemApp's onboarding (planned, SRV-827)",
+      "since": "1.9",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/engine/pair/open",
+      "aliases": [],
+      "group": 9,
+      "used_by": [],
+      "doc": "tandem pair: a new window and its code (contracts/engine-pair-v1); trusted-local with the window key only",
+      "consumer": "TandemApp's onboarding (planned, SRV-827)",
+      "since": "1.9",
+      "live": false
+    },
+    {
+      "method": "POST",
+      "path": "/v1/engine/pair/close",
+      "aliases": [],
+      "group": 9,
+      "used_by": [],
+      "doc": "tandem pair --close (contracts/engine-pair-v1); trusted-local with the window key only",
+      "consumer": "TandemApp's onboarding (planned, SRV-827)",
+      "since": "1.9",
+      "live": false
+    }
+  ],
+  "app_routes_via_engine": [
+    {
+      "path": "/v1/conductor/*",
+      "contract": "../conductor-v1/",
+      "doc": "TandemApp's conductor, run in the engine's process",
+      "after_eng413": "extension",
+      "why": "served only by an engine extension that registers it (engine-ext-v1); a headless engine answers 404"
+    },
+    {
+      "path": "/v1/dashboard/session",
+      "contract": "dashboard/session.schema.json",
+      "doc": "the dashboard's sign-in",
+      "after_eng413": "leaves",
+      "why": "the page's cookie sign-in leaves with the page (2026-11-13); the engine keeps the bearer token and the loopback rule. Still served in 1.8: it goes with the cookie rule of server/api/auth.py, in a later minor (planned)"
+    },
+    {
+      "path": "/v1/library*",
+      "contract": "../conductor-v1/",
+      "doc": "the package library (library.schema.json)",
+      "after_eng413": "extension",
+      "why": "served only by an engine extension that registers it (engine-ext-v1); a headless engine answers 404"
+    },
+    {
+      "path": "/v1/laya*",
+      "contract": "../conductor-v1/",
+      "doc": "Laya (laya-ask.schema.json)",
+      "after_eng413": "extension",
+      "why": "served only by an engine extension that registers it (engine-ext-v1); a headless engine answers 404"
+    },
+    {
+      "path": "/v1/memory",
+      "contract": null,
+      "doc": "the model's own memory, under its session's address",
+      "after_eng413": "extension",
+      "why": "served only by an engine extension that registers it (engine-ext-v1); a headless engine answers 404"
+    },
+    {
+      "path": "/v1/memory/*",
+      "contract": null,
+      "doc": "the model's own memory, under its session's address",
+      "after_eng413": "extension",
+      "why": "served only by an engine extension that registers it (engine-ext-v1); a headless engine answers 404"
+    },
+    {
+      "path": "/s/{token}/*",
+      "contract": null,
+      "doc": "a session address: /v1/library, /v1/laya and /v1/memory under the session's token (tandemapp/session_tokens.py)",
+      "after_eng413": "extension",
+      "why": "served only by an engine extension that registers it (engine-ext-v1); a headless engine answers 404"
+    }
+  ],
+  "app_families": [
+    {
+      "path": "/v1/fleet/*",
+      "contract": "../fleet-v1",
+      "doc": "the controller's fleet API; never the engine"
+    },
+    {
+      "path": "/v1/config",
+      "contract": null,
+      "doc": "the proxy's backends and rules (--backends); TandemApp's controller's since engine API 1.8, never the engine (it answers 404)"
+    },
+    {
+      "path": "/v1/config/*",
+      "contract": null,
+      "doc": "the proxy's backends and rules (--backends); TandemApp's controller's since engine API 1.8, never the engine (it answers 404)"
+    },
+    {
+      "path": "/v1/settings",
+      "contract": null,
+      "doc": "TandemApp's settings interface (settings-v1, its controller's; never the engine: it answers 404)"
+    },
+    {
+      "path": "/v1/settings/*",
+      "contract": null,
+      "doc": "TandemApp's settings interface (settings-v1, its controller's; never the engine: it answers 404)"
+    },
+    {
+      "path": "/v1/collect/*",
+      "contract": null,
+      "doc": "the host collector (--backends); TandemApp's controller's since engine API 1.8, never the engine (it answers 404)"
+    },
+    {
+      "path": "/v1/chat-app",
+      "contract": null,
+      "doc": "chatd, the Chat tab's service, through the engine port (tandemapp/chat_forward.py); TandemApp's controller's since engine API 1.8, never the engine (it answers 404)"
+    },
+    {
+      "path": "/v1/chat-app/*",
+      "contract": null,
+      "doc": "chatd, the Chat tab's service, through the engine port (tandemapp/chat_forward.py); TandemApp's controller's since engine API 1.8, never the engine (it answers 404)"
+    },
+    {
+      "path": "/dashboard/*",
+      "contract": null,
+      "doc": "the dashboard's built files (the not-built page without them); TandemApp's controller's since engine API 1.8, never the engine (it answers 404)"
+    }
+  ],
+  "shared_prefixes": {
+    "/v1/dashboard": [
+      "routes",
+      "app_routes_via_engine"
+    ]
+  },
+  "answers": [
+    {
+      "kind": "answer",
+      "what": "404 no_ui",
+      "since": "1.4",
+      "paths": [
+        "/dashboard",
+        "/dashboard/*"
+      ],
+      "when": "every engine since 1.8 (ENG-413 WP14), with or without an extension and in setup mode: the engine serves no page, TandemApp's controller does. 1.4 to 1.7: a headless engine (ENG-413 WP3a); an extension that served the page answered it",
+      "shape": "error.type and error.code no_ui, the message names TandemApp"
+    },
+    {
+      "kind": "answer",
+      "what": "404 not_on_engine",
+      "since": "1.4",
+      "paths": [
+        "/v1/conductor/*",
+        "/v1/library",
+        "/v1/library/*",
+        "/v1/memory",
+        "/v1/memory/*",
+        "/v1/laya",
+        "/v1/laya/*",
+        "/s/{token}/v1/library*",
+        "/s/{token}/v1/memory*",
+        "/s/{token}/v1/laya*",
+        "/v1/config",
+        "/v1/config/*",
+        "/v1/collect/*"
+      ],
+      "when": "nothing in the engine's process serves the path: no extension route for it (the conductor's, its library and memory); /v1/laya* without the engine's decision models; /v1/config* and /v1/collect/* on every engine since 1.8 (before it: with --backends off). A session address answers as the path under it",
+      "shape": "error.type and error.code not_on_engine, the message names TandemApp"
+    },
+    {
+      "kind": "answer",
+      "what": "404 not_on_engine",
+      "since": "1.8",
+      "paths": [
+        "/v1/chat-app",
+        "/v1/chat-app/*"
+      ],
+      "when": "every engine since 1.8 (ENG-413 WP14): the Chat tab's forward left the engine with the page; TandemApp's controller serves it. A body the request carries is not read",
+      "shape": "error.type and error.code not_on_engine, the message names TandemApp"
+    }
+  ],
+  "planned": [
+    {
+      "kind": "answer",
+      "what": "404 not_on_engine",
+      "paths": [
+        "/v1/dashboard/session"
+      ],
+      "shape": "error.type not_on_engine, the message names TandemApp",
+      "lands_with": "a later minor, with the cookie rule of server/api/auth.py (ENG-413 WP14 moved the Chat tab forward out of this entry; the decision of 2026-11-13)"
+    }
+  ]
+}

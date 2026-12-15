@@ -650,7 +650,7 @@ def test_additive_1_9():
     from tools import contract_check
     from server import engine_routes
     from server.remote import overlay
-    old, doc = _json("compat", "1.8", "routes.json"), _routes()
+    old, doc = _json("compat", "1.8", "routes.json"), _json("compat", "1.9", "routes.json")
     assert (old["version"], doc["version"]) == ("1.8", "1.9")
     new = [r for r in doc["routes"] if r.get("since") == "1.9"]
     assert [r for r in doc["routes"] if r.get("since") != "1.9"] == old["routes"]
@@ -679,7 +679,7 @@ def test_additive_1_9():
     assert not errs, errs
     health = contract_check.load("health", CONTRACT)
     for name in ("health.example.json", "health.stage-tail.example.json", "health.stage-front.example.json"):
-        a, b = _json(name), _json("compat", "1.8", name)
+        a, b = _json("compat", "1.9", name), _json("compat", "1.8", name)
         assert not contract_check.validate(b, health, root=CONTRACT), name    # a 1.8 engine's answer
         strip = lambda d: {k: v for k, v in d.items() if k not in ("engine_api", "extensions")}  # noqa: E731
         assert strip(a) == strip(b), name
@@ -700,6 +700,15 @@ def test_additive_1_9():
     assert "gate.check(" in ast.get_source_segment(src, pr)
     return f"{len(old['routes'])} 1.8 routes kept, {len(new)} new in group 9, 1.8 examples valid, hot " \
            f"{', '.join(overlay.HOT)}"
+
+
+def test_additive_1_10():
+    old, doc = _json("compat", "1.9", "routes.json"), _routes()
+    assert doc["version"] == "1.10" and old["version"] == "1.9"
+    assert doc["routes"][:-1] == old["routes"]
+    assert doc["routes"][-1]["path"] == "/v1/capabilities"
+    assert _json("health.example.json")["engine_api"] == doc["version"]
+    assert all(v == doc[k] for k, v in old.items() if k not in ("routes", "version"))
 
 
 if __name__ == "__main__":
