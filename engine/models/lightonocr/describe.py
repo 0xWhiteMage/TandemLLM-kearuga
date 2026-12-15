@@ -23,9 +23,8 @@ import os
 from dataclasses import dataclass
 
 import torch
-import torch.nn.functional as F
 
-from engine.methods.formats.bf16 import Plain
+from engine.methods.formats.bf16_rows import row_invariant_bf16
 from engine.methods.manifest import Manifest
 from engine.methods.ops.attn_gqa import AttnGQA
 from engine.methods.ops.embed import Embed
@@ -51,45 +50,6 @@ BLOCK_ROWS = 32
 CHUNK_ROWS = 2048
 #: Model identifier in `models/` and `ops/prices/`.
 MODEL_ID = "lightonocr-3-1b"
-
-
-def _is_sm12x(dev: torch.device) -> bool:
-    if dev.type != "cuda":
-        return False
-    try:
-        from tools.k_sm121_mma import is_sm12x_cuda
-
-        return bool(is_sm12x_cuda(dev))
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def _host_bf16_rows(x: torch.Tensor, w: torch.Tensor, out: torch.Tensor | None = None,
-                    f32: bool = False) -> torch.Tensor:
-    """Row-wise CPU linear (`M=1 == M=K` bitwise): cast to fp32 per row, round back unless `f32`."""
-    wf = w.float()
-    M, N_ = int(x.shape[0]), int(w.shape[0])
-    if M == 0:
-        y = torch.empty((0, N_), dtype=torch.float32 if f32 else x.dtype, device=x.device)
-    else:
-        y = torch.cat([F.linear(x[i:i + 1].float(), wf) for i in range(M)], dim=0)
-        if not f32:
-            y = y.to(x.dtype)
-    return y if out is None else out.copy_(y)
-
-
-def _cuda_bf16_rows(x: torch.Tensor, w: torch.Tensor, out: torch.Tensor | None = None,
-                    f32: bool = False) -> torch.Tensor:
-    """Row-invariant CUDA BF16 linear (`M <= 64`): SM121a MMA when `K % 64 == 0`, else Triton row kernel."""
-    if x.is_cuda and x.dtype == torch.bfloat16 and w.dtype == torch.bfloat16:
-        if _is_sm12x(x.device) and (int(w.shape[1]) % 64 == 0) and int(x.shape[0]) <= 64:
-            from tools.k_sm121_mma import bf16_linear_mma_rows_cuda
-
-            return bf16_linear_mma_rows_cuda(x, w, out=out, f32=f32)
-        from tools.k_nvfp4_moe import bf16_linear_rows_cuda
-
-        return bf16_linear_rows_cuda(x, w, out=out, f32=f32)
-    return _host_bf16_rows(x, w, out=out, f32=f32)
 
 
 @dataclass
@@ -141,14 +101,10 @@ class Parts:
         self.cfg = cfg
         self.loaded = loaded
         self.device = torch.device(device)
-        self.cuda = self.device.type == "cuda"
         self.dtype = dtype
         self.max_len = int(max_len)
         self.kv_fp8 = (_S.get("LIGHTONOCR_KV_FP8", "0").strip() == "1") if kv_fp8 is None else bool(kv_fp8)
-        row_fn = _cuda_bf16_rows if self.cuda else _host_bf16_rows
-        self.formats = [
-            Plain(rows=row_fn, rows_max=BLOCK_ROWS, cast=(not self.cuda), chunk="linear" if self.cuda else "rows")
-        ]
+        self.formats = [row_invariant_bf16(self.device, BLOCK_ROWS)]
         table_len = int(max_len) + BLOCK_ROWS + 8
         self.cos, self.sin = KR.rope_tables(
             max(table_len, 1), cfg.head_dim, cfg.rope_theta, self.device, dtype=dtype
@@ -275,6 +231,7 @@ MODULES = (
     "engine/models/lfm2_moe/kernels.py",
     "engine/methods/formats/base.py",
     "engine/methods/formats/bf16.py",
+    "engine/methods/formats/bf16_rows.py",
     "engine/methods/mm_layout.py",
     "engine/methods/ops/attn_gqa.py",
     "engine/methods/ops/base.py",

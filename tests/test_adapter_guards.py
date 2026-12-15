@@ -324,8 +324,9 @@ GOLDEN_FP4 = {
     # PaddleOCR-VL-1.8 (PaddlePaddle/PaddleOCR-VL-1.8): 0.9B VLM declarative description over shared ops/passes/serving
     # (18L ERNIE-4.5-0.3B 16Q/2KV GQA D=128 no QK-norm, dense SwiGLU H=1024/I=3072, 3D contiguous NeoX M-RoPE [16,24,24],
     # 27L SigLIP/NaViT FP32 ViT + mlp_AR 2x2 projector, SM121a BF16 MMA rows + k_rope_prep GQA, JointServing 8 lanes).
-    "paddleocr_vl": "9949cb0dbeb74d5c72c0c22fa7019e555c47cf6735fa77281f00c955dca85d50",
-    "lightonocr": "9b4015760d94e07cd6394e4eb8028848a2e3bbb3497e5d9b458b22c2c71f4c11",
+    # ENG-671 includes the shared BF16 row implementation in both manifests.
+    "paddleocr_vl": "8cd249b0acddc004c4072feccdd8c9a75384ebe797d0355877ce729b74de476a",
+    "lightonocr": "adbe0a26e651639983a998210373eece170c6bc0286916b1d9c28948ca821bc3",
 }
 #: adapters the refactor may move once (the coordinator's OK, 2026-10-22): Flint's knobs leave the shared
 #: table and its kernels take the generic launch option

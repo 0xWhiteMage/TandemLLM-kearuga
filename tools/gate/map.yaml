@@ -119,6 +119,10 @@ rules:
       - 'ops/gate.sh'
 
 kernels:
+  - paths: ['engine/methods/formats/bf16*.py', 'engine/models/{lightonocr,paddleocr_vl}/**',
+            'tools/k_nvfp4_moe.py', 'tools/k_sm121_mma.py']
+    tests:
+      - tests/gpu/test_bf16_rows_gpu.py
   - paths: ['tools/gpu/**']
     tests:
       - tests/gpu/test_gpu_profile_gpu.py
