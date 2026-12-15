@@ -36,6 +36,7 @@ TandemEngine is an inference engine, and we measure its speed on raw `/v1/comple
 | [measurement.md](measurement.md) | the benchmark row, the teacher-forced bench, noise, the release gate |
 | [benchmark-report.md](benchmark-report.md) | the benchmark report of a running server, on your GPU: how to run it, how long it takes, what each section measures |
 | [quality-gate.md](quality-gate.md) | the report a pull request carries: the command, what a diff needs, the suites, the verdicts, the check |
+| [portable-execution.md](portable-execution.md) | check a model description on a device and compare two builds |
 | [adding-a-model.md](adding-a-model.md) | the adapter path a new model takes, the seams, and the tests it must pass |
 | [shadow-reader.md](shadow-reader.md) | the small model that follows each session and answers questions about it |
 | [ocr-gateway.md](ocr-gateway.md) | the standalone OCR REST gateway (`/v1/ocr`, `/v1/ocr/compose`), on-demand loading, 60-minute idle unloading, peer cache reclaim, live config and usage metrics |

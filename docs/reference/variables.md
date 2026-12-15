@@ -621,7 +621,7 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `QSE_DISK_ADOPT_FROM` | `ops/serve.env, server/diskcache.py` |
 | `QSE_DISK_CACHE` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/engines.sh` and 22 more |
 | `QSE_ENGINE_ALLOC_CONF` | `engine/cache.py, ops/profiles/_flashnext.env, ops/profiles/_hy4.env` and 8 more |
-| `QSE_ENGINE_FLAGS` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/engines.sh` and 20 more |
+| `QSE_ENGINE_FLAGS` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/engines.sh` and 21 more |
 | `QSE_ENGINE_PORT` | `ops/engine_status.py` |
 | `QSE_EXL3_BPW` | `ops/profiles/_exl3.env, ops/profiles/exl3-2.5.env, ops/profiles/exl3-3.0.env` and 4 more |
 | `QSE_EXT` | `ops/serve.env, server/__init__.py, server/app.py` and 6 more |
@@ -742,7 +742,7 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `QSE_RUNNER_LANE_PROBE` | `server/round_runner.py` |
 | `QSE_RUNNER_MTP_PACK` | `ops/profiles/inkling2-mini-derisked-nvfp4.env, ops/profiles/inkling2-mini-nvfp4.env, server/round_runner.py` |
 | `QSE_RUNNER_PIPE` | `engine/models/flashnext/engine.py, engine/models/hy4_flash/dfly.py, engine/models/hy4_flash/serving.py` and 11 more |
-| `QSE_RUNNER_PRICED_CUT` | `ops/profiles/_hy4.env, server/round_runner.py` |
+| `QSE_RUNNER_PRICED_CUT` | `ops/profiles/_hy4.env, ops/profiles/hy4-3.56.env, server/round_runner.py` |
 | `QSE_RUNNER_PRICED_EXPLORE` | `ops/profiles/_hy4.env, server/round_runner.py` |
 | `QSE_RUNNER_ROWCAP` | `server/app.py` |
 | `QSE_RUNNER_ROWCOPY` | `engine/rowcopy.py, ops/profiles/inkling2-mini-derisked-nvfp4.env, ops/profiles/inkling2-mini-nvfp4.env` and 1 more |
@@ -797,6 +797,9 @@ The wait for memory ([Waiting for memory](../server.md)) reads these, with their
 | Variable | Read in |
 |-|-|
 | `TANDEM_ADMIN_TOKEN` | read in `server/api/auth.py, server/setup/cli.py` |
+| `TANDEM_CLAIM_DB` | read in `server/resource_claims.py` |
+| `TANDEM_CLAIM_MODE` | read in `server/resource_claims.py` |
+| `TANDEM_CLAIM_POOL` | read in `server/resource_claims.py` |
 | `TANDEM_DIR` | read in `install.sh, server/setup/cli.py` |
 | `TANDEM_HEALTH_TIMEOUT` | read in `install.sh` |
 | `TANDEM_HOST` | read in `install.sh` |
