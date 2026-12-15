@@ -251,7 +251,8 @@ GOLDEN_FP4 = {
     # hy4_gemv_exact TN=2, hy4_idx_tk_hw_gemv, hy4_router_topk, hy4_grp_key_fused, hy4_idx_topk_select,
     # hy4_ckv_norm_rot_store, hy4_add_rms_norm, hy4_zmat_pv_xh, hy4_vdense_xh, hy4_heads_qa_bf16, division-free
     # hc_fast, DFly2 split-K Flash-MLA & packed 3.5-bit kv_b_proj; 0-bit parity on target)
-    "hy_v4_flash": "a1fad912786f397b53acdc9eb4b6bfa35498dbe7e2e1ea80f5df264840dc5679",
+    # 47d7446a changed draft pointer lifetimes and pending prefill reads. Invalidate older entries.
+    "hy_v4_flash": "5428837d2614cc9ca5702429bbc9001f34f6048567b1a32c801d6e526080cacf",
     # LingSante (ENG-599): a new family, its first golden (its description, the ops and passes that run it, the shared
     # loader, LFM2.5's reader and Hy4-flash's kernels; engine/models/lingsante/describe.py MODULES); ENG-605 round 4 P1:
     # a prompt chunk's experts in one grouped call (describe.py, ops/mlp_moe.py's handed chunk for a clamp pair,
