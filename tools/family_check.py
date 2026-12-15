@@ -210,6 +210,8 @@ def check(rec: dict) -> list[str]:
                 bad.append(f"{name}: the live batch limit {r.get('batch_limit_live')} is under the concurrency {n}")
             if r.get("decoding_at_once") is None or int(r["decoding_at_once"]) < n:
                 bad.append(f"{name}: {r.get('decoding_at_once')} requests decoded at once, the workload has {n}")
+            if r.get("queued", 0) != 0:
+                bad.append(f"{name}: a queued run cannot establish throughput")
             if not r.get("knobs"):
                 bad.append(f"{name}: no limit knob recorded")
             single = one.get(r.get("workload"))
@@ -272,7 +274,16 @@ def main(argv: list[str] | None = None) -> int:
     m = sub.add_parser("compare")
     m.add_argument("before")
     m.add_argument("after")
+    from tools import portability
+    portability.commands(sub)
     a = ap.parse_args(argv)
+    if a.cmd in portability.HELP:
+        try:
+            result = portability.run(a, compare, SPEED_DROP, AUTHOR_BOUND)
+            print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+            ap.error(str(exc))
+        return 0
     if a.cmd == "record":
         rec = _head(a.pin, a.family, a.source)
         if a.pin in ("p4", "p5", "speed"):
