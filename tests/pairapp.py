@@ -6,9 +6,9 @@ suite (tools/engine_tests.py). Each imports this module first. TandemApp comes f
 TANDEMAPP_SRC names (its tandemapp/ package at the top), at the commit whose PIN names this engine's
 contract (tools/pair_suite.sh checks that before it runs the list):
 
-    APP   that checkout's folder; it is put at the end of sys.path and of PYTHONPATH, so the
-          engine's own modules always come first (both trees have a tools/) and a child process
-          the test starts imports TandemApp's packages too
+    APP   the selected checkout. Put the engine first because both trees have tools/.
+          Resolve TandemApp from this checkout before any installed wheel, including
+          in child processes started by the test.
 
 Without it a pair test run as the main file prints `skipped: <why>` and exits 0, which
 tests/script_suite.py lists as skipped, never as passed. A pair file that an engine test imports
@@ -48,8 +48,9 @@ if not FOUND and _main_imports_me():
 if not FOUND:
     APP = os.path.join(os.sep, "no-tandemapp-checkout")      # a helper import: nothing is there
 
-if FOUND and APP not in sys.path:
-    sys.path.append(APP)
-_pp = os.environ.get("PYTHONPATH", "")
-if FOUND and APP not in _pp.split(os.pathsep):
-    os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (_pp, APP) if p)
+if FOUND:
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    paths = [root, APP]
+    sys.path[:] = paths + [p for p in sys.path if p not in paths]
+    inherited = os.environ.get("PYTHONPATH", "").split(os.pathsep)
+    os.environ["PYTHONPATH"] = os.pathsep.join(paths + [p for p in inherited if p and p not in paths])

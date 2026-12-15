@@ -36,6 +36,24 @@ def _dash_pairs() -> list[tuple[str, str]]:
     return [(os.path.join(DASH, n), os.path.join("contracts", "dashboard-v1", n)) for n in names]
 
 
+def test_checkout_precedes_an_installed_app():
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as old:
+        package = Path(old) / "tandemapp"
+        package.mkdir()
+        (package / "__init__.py").write_text("raise AssertionError('loaded installed app')")
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join([HERE, old, ROOT]))
+        check = ("from importlib.util import find_spec; import os; "
+                 "assert os.path.samefile(os.path.dirname(find_spec('tandemapp').origin), "
+                 "os.path.join(os.environ['TANDEMAPP_SRC'], 'tandemapp'))")
+        code = ("import pairapp, subprocess, sys; " + check + "; "
+                "subprocess.run([sys.executable, '-c', " + repr(check) + "], check=True)")
+        subprocess.run([sys.executable, "-c", code], env=env, cwd=HERE, check=True)
+
+
 def test_byte_copies():
     pairs = FILES + _dash_pairs()
     diff = []
