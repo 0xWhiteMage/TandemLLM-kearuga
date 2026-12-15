@@ -117,6 +117,61 @@ def test_cancelled_loader_returns_its_claim(tmp_path):
     asyncio.run(run())
 
 
+def test_disconnect_releases_one_worker_lease_before_idle_eviction(tmp_path):
+    import json
+    from server import ocr_gateway as gateway
+    from test_ocr_gateway import _build_test_pool
+
+    async def run(stage):
+        clock = [1000.0]
+        pool, _, _, _ = _build_test_pool(str(tmp_path), clock_state=clock)
+        pool.claims = Ledger(tmp_path / "disconnect", "ocr", "enforce")
+        app = gateway.build_app(pool)
+        blocked = asyncio.Event()
+        body = json.dumps(dict(model="fast", messages=[], stream=True)).encode()
+        scope = dict(type="http", asgi=dict(version="3.0", spec_version="2.4"),
+                     path="/v1/chat/completions", method="POST", headers=[],
+                     query_string=b"", http_version="1.1")
+        delivered = False
+
+        async def receive():
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return dict(type="http.request", body=body, more_body=False)
+            await asyncio.Event().wait()
+
+        async def send(message):
+            if message["type"] == stage and not message.get("more_body"):
+                blocked.set()
+                await asyncio.Event().wait()
+
+        try:
+            with patch.object(pool, "release", wraps=pool.release) as release:
+                job = asyncio.create_task(app(scope, receive, send))
+                await asyncio.wait_for(blocked.wait(), 8)
+                clock[0] += 3601
+                assert not await pool.reap_idle_once()
+                assert pool._workers["m-fast"].inflight == 1
+                job.cancel()
+                try:
+                    await job
+                except asyncio.CancelledError:
+                    pass
+                release.assert_awaited_once()
+                assert pool._workers["m-fast"].inflight == 0
+                assert pool.claims.report()["active"] == 0
+                assert pool.claims.report()["finished"] == 1
+                assert not await pool.reap_idle_once()
+                clock[0] += 3601
+                assert await pool.reap_idle_once() == ["m-fast"]
+        finally:
+            await pool.shutdown()
+
+    for stage in ("http.response.start", "http.response.body"):
+        asyncio.run(run(stage))
+
+
 def test_effective_deployment_and_stale_generation():
     state = dict(engine=object(), started=1, device="cpu", max_len=1024, pool=SimpleNamespace(
         slots=[SimpleNamespace(busy=True), SimpleNamespace(busy=False)]))
