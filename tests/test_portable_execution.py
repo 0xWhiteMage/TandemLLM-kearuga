@@ -28,6 +28,26 @@ def test_cpu_never_captures():
         host.trim()
 
 
+def test_server_warms_the_selected_device_within_the_lane_window():
+    from types import SimpleNamespace
+    from server import app
+
+    calls = []
+
+    def generate(prompt, size, stops):
+        calls.append((prompt.device.type, prompt.tolist(), size))
+        return iter(())
+
+    def tokenize(*args, **kwargs):
+        return SimpleNamespace(input_ids=[5, 6])
+
+    with patch.object(app, "WARM_PREFILL_TOKENS", 20), patch.object(app, "STATE", dict(device="cpu", max_len=7)):
+        app._warm_prefill(generate, tokenize)
+        app.STATE["max_len"] = 2
+        app._warm_prefill(generate, tokenize)
+    assert calls == [("cpu", [5, 6, 5, 6, 5], 2)]
+
+
 def test_explicit_accelerator_is_not_substituted():
     assert not bind("cuda:1", capture=False).can_capture
     try:

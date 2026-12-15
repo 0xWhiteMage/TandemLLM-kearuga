@@ -15887,6 +15887,9 @@ def _warm_prefill(gen, tok, res=None) -> None:
     the prefill kernels at their chunk-sized shapes and the tail, and one block. Never fails a
     start; `QWEN38_WARM_PREFILL_TOKENS=0` skips it."""
     n = int(WARM_PREFILL_TOKENS)
+    window = STATE.get("max_len")
+    if window is not None:
+        n = min(n, int(window) - 2)
     if n <= 0:
         return
     try:
@@ -15894,7 +15897,9 @@ def _warm_prefill(gen, tok, res=None) -> None:
         words = tok("warm up the kernels ", add_special_tokens=False).input_ids
         ids = (words * (n // max(1, len(words)) + 1))[:n]
         t0 = time.time()
-        list(gen(torch.tensor(ids, dtype=torch.long).cuda(), 2, set()))
+        from engine.methods.execution import bind
+        backend = bind(STATE.get("device"))
+        list(gen(backend.transfer(torch.tensor(ids, dtype=torch.long)), 2, set()))
         if res is not None:
             _release_resident_buffers(res)   # the warm-up's rows are nobody's conversation
         print(f"[server] warm-up prefill of {n} tokens in {time.time() - t0:.1f}s", flush=True)
@@ -16081,6 +16086,8 @@ def _build_side_slots(a, cfg, w, tok, hooks: dict | None = None) -> None:
                               spare=_par_spare, relieve=_par_relieve, unrelieve=_par_unrelieve,
                               committed=lambda o: (kvpool.POOL.owner_bytes(o)
                                                    if kvpool.POOL is not None else 0))
+    from engine.methods.execution import bind
+    backend = bind(STATE.get("device"))
     drafter0 = STATE["drafter"]
     slots = [slots_mod.Slot(0, int(a.max_len), values=None, lock=None)]
     a0, r0 = cache.cuda_stats("allocated_bytes.all.current", "reserved_bytes.all.current")
@@ -16123,8 +16130,8 @@ def _build_side_slots(a, cfg, w, tok, hooks: dict | None = None) -> None:
         try:
             warming = getattr(d2, "warming", None) if d2 is not None else None
             with torch.no_grad(), (warming() if warming is not None else contextlib.nullcontext()):
-                list(_generate_stream(tok("warm up the kernels", return_tensors="pt")
-                                      .input_ids[0].cuda(),
+                prompt = tok("warm up the kernels", return_tensors="pt").input_ids[0]
+                list(_generate_stream(backend.transfer(prompt),
                                       getattr(d2, "WARM_TOKENS", 4) if warming is not None else 4, set()))
                 _warm_prefill(_generate_stream, tok, res_i)    # FX17: the router's question shape
                 if make is not None:
@@ -16141,7 +16148,7 @@ def _build_side_slots(a, cfg, w, tok, hooks: dict | None = None) -> None:
         finally:
             slots_mod.bind(None)
             kvpool.OWNER = "slot0"
-        torch.cuda.synchronize()
+        backend.sync()
         mi1 = slots_mod.read_meminfo() or {}
         print(f"[parallel] slot {i}: window {L:,}, built in {time.time() - t0:.1f}s, "
               f"+{_gib(cache.cuda_stats('allocated_bytes.all.current')[0] - a1)} GiB allocated, MemAvailable "
@@ -16153,7 +16160,7 @@ def _build_side_slots(a, cfg, w, tok, hooks: dict | None = None) -> None:
         return
     a1, r1 = cache.cuda_stats("allocated_bytes.all.current", "reserved_bytes.all.current")
     _side_slots_policy(a1 - a0, r1 - r0)
-    settle = torch.cuda.synchronize if a.parallel_settle == "on" else None
+    settle = backend.sync if a.parallel_settle == "on" else None
     turn = slots_mod.Turn(a.turn_quantum_ms / 1e3, settle=settle)
     # SPD-159/155: the joint pass's row cap and cut are the model family's (`joint_policy`: what its
     # kernels keep row-invariant), unless the flags name them
