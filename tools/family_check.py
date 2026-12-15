@@ -44,12 +44,8 @@ for _p in (TESTS, ROOT):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-#: D46's row cases: chunks around the 128-row switches, a decode step, the block's limit and one past it
-P2_CHUNKS = (127, 128, 129)
-P2_BLOCKS = (1, 32, 33)
-#: P3: plain steps, the drafted rounds' widths
-P3_STEPS = 32
-P3_WIDTHS = (2, 3, 4, 5, 6, 8, 12, 16, 24, 32)
+from tools.portability import P2_BLOCKS, P2_CHUNKS, P3_STEPS, P3_WIDTHS  # noqa: E402
+
 #: the stop rule on a speed row: more than this far under the tree before's
 SPEED_DROP = 0.02
 #: the benchmarking rules' plausibility bound against the recipe author's figure for the same shape
@@ -210,7 +206,7 @@ def check(rec: dict) -> list[str]:
                 bad.append(f"{name}: the live batch limit {r.get('batch_limit_live')} is under the concurrency {n}")
             if r.get("decoding_at_once") is None or int(r["decoding_at_once"]) < n:
                 bad.append(f"{name}: {r.get('decoding_at_once')} requests decoded at once, the workload has {n}")
-            if r.get("queued", 0) != 0:
+            if type(r.get("queued")) is not int or r["queued"] != 0:
                 bad.append(f"{name}: a queued run cannot establish throughput")
             if not r.get("knobs"):
                 bad.append(f"{name}: no limit knob recorded")
@@ -264,11 +260,12 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("record")
-    r.add_argument("pin", choices=("p2", "p3", "p4", "p5", "p6", "speed"))
+    r.add_argument("pin", choices=("p1", "p2", "p3", "p4", "p5", "p6", "speed"))
     r.add_argument("--family", required=True)
     r.add_argument("--source", default="tiny")
-    r.add_argument("--from", dest="src", help="p4, p5, speed: the served run's JSON")
+    r.add_argument("--from", dest="src", help="p1: the family suite JSON. p4, p5, speed: the served run JSON")
     r.add_argument("--out", required=True)
+    r.add_argument("--selection", help="attach a deployment identity for the compatibility matrix")
     c = sub.add_parser("check")
     c.add_argument("file")
     m = sub.add_parser("compare")
@@ -281,20 +278,46 @@ def main(argv: list[str] | None = None) -> int:
         try:
             result = portability.run(a, compare, SPEED_DROP, AUTHOR_BOUND)
             print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
-        except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+        except (ValueError, KeyError, TypeError, OSError, ImportError, RuntimeError, OverflowError) as exc:
             ap.error(str(exc))
         return 0
     if a.cmd == "record":
         rec = _head(a.pin, a.family, a.source)
-        if a.pin in ("p4", "p5", "speed"):
+        package = a.family
+        if a.pin in ("p1", "p2", "p3", "p6"):
+            from families import base
+            if package not in base.FAMILIES:
+                from tools.family_inventory import inventory
+                packages = {r["name"]: r["package"] for r in inventory(portability.ROOT)["families"]}
+                package = packages.get(a.family, a.family)
+        if a.pin == "p1":
+            if not a.src:
+                ap.error("p1 requires --from the family suite record")
+            with open(a.src, encoding="utf-8") as file:
+                suite = json.load(file)
+            row = suite.get("families", {}).get(package, {})
+            if (not row.get("digests") or row.get("perturbed") or package in suite.get("failed", {})
+                    or not suite.get("host") or not suite.get("torch")):
+                ap.error("p1 requires a successful, unperturbed family run with host and torch versions")
+            rec.update(source="p1", host=suite["host"], torch=suite["torch"], commit=suite.get("commit"),
+                       cases={"digests": row["digests"], "joint": row.get("joint")})
+        elif a.pin in ("p4", "p5", "speed"):
             if not a.src:
                 raise SystemExit(f"{a.pin}: --from the served run's JSON")
             with open(a.src) as f:
                 rec["cases"] = json.load(f)
             rec["source"] = a.source if a.source != "tiny" else "served"
         else:
-            d = driver(a.family, a.source)
+            if package not in base.FAMILIES:
+                ap.error(f"no CPU fixture for {a.family}")
+            d = driver(package, a.source)
             rec["cases"] = {"p2": record_p2, "p3": record_p3, "p6": record_p6}[a.pin](d)
+        if a.selection:
+            with open(a.selection, encoding="utf-8") as file:
+                identity = json.load(file)
+            if identity.get("family") != a.family or any(not identity.get(k) for k in portability.IDENTITY):
+                ap.error("incomplete or mismatched deployment identity")
+            rec["selection"] = identity
         with open(a.out, "w") as f:
             json.dump(rec, f, indent=1, sort_keys=True)
         bad = check(rec)

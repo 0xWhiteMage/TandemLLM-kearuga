@@ -97,9 +97,9 @@ def test_the_served_records_rules():
     assert FC.check(_rec("p5", p5)) == ["p5 disk: the restored continuation is not the cold run's"]
     assert FC.check(_rec("p5", {"restores": {}})) == ["p5: no restore recorded"]
     row = {"workload": "prose", "concurrency": 8, "batch_limit_live": 8, "decoding_at_once": 8, "tok_s": 100.0,
-           "knobs": {"max_batch_size": 8}}
+           "queued": 0, "knobs": {"max_batch_size": 8}}
     one = {"workload": "prose", "concurrency": 1, "batch_limit_live": 8, "decoding_at_once": 1, "tok_s": 40.0,
-           "knobs": {"max_batch_size": 8}}
+           "queued": 0, "knobs": {"max_batch_size": 8}}
     assert FC.check(_rec("speed", {"rows": [one, row]})) == []
     cases = [({"batch_limit_live": 4}, "live batch limit"), ({"decoding_at_once": 4}, "decoded at once"),
              ({"knobs": {}}, "no limit knob"), ({"tok_s": 39.0}, "not above the 1-user rate"),

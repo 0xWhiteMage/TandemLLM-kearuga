@@ -10,11 +10,19 @@ from statistics import median
 
 from tools.family_inventory import inventory
 
+#: D46's row cases: chunks around the 128-row switches, a decode step, the block's limit and one past it
+P2_CHUNKS = (127, 128, 129)
+P2_BLOCKS = (1, 32, 33)
+#: P3: plain steps, the drafted rounds' widths
+P3_STEPS = 32
+P3_WIDTHS = (2, 3, 4, 5, 6, 8, 12, 16, 24, 32)
+
 ROOT = Path(__file__).resolve().parents[1]
 # A plan digest alone cannot identify the pack or the backend that executed it.
 IDENTITY = ("family", "pack", "entry", "plan", "fingerprint", "device", "backend", "dtype", "workload")
 CONTEXT = ("device", "driver", "runtime", "backend", "dtype", "family", "pack", "workload",
            "regime", "shape", "concurrency", "knobs")
+BUILD = ("entry", "plan", "fingerprint")
 LIMITS = ("batch_size", "max_seqs", "slots", "chunk_size", "cache_size", "prefix_cache")
 METRICS = ("tok_s", "prefill_tok_s", "per_request_tok_s", "ttft_ms", "itl_ms", "p95_ms", "peak_bytes",
            "cold_load_ms")
@@ -31,7 +39,7 @@ def _positive(value):
 def _index(rows, bound):
     index = {}
     for row in rows:
-        if not isinstance(row, dict) or not all(row.get(k) for k in CONTEXT) or not all(
+        if not isinstance(row, dict) or not all(row.get(k) for k in CONTEXT + BUILD) or not all(
                 _positive(row.get(k)) for k in METRICS):
             raise ValueError("incomplete timing or workload identity")
         n, knobs = row["concurrency"], row["knobs"]
@@ -70,11 +78,19 @@ def calibrate(pairs, drop, bound):
     if len(pairs) < 3:
         raise ValueError("calibration needs at least three matched runs")
     runs = []
+    ids = set()
     for pair in pairs:
+        sample = pair.get("pair_id")
+        if not isinstance(sample, str) or not sample or sample in ids:
+            raise ValueError("each pair needs a distinct pair_id")
+        ids.add(sample)
         before, after = (_index(pair[side], bound) for side in ("before", "after"))
         if before.keys() != after.keys() or (runs and before.keys() != runs[0][0].keys()):
             raise ValueError("mismatched workloads, device or limits")
         for key in before:
+            for i, index in enumerate((before, after)):
+                if runs and any(index[key][k] != runs[0][i][key][k] for k in BUILD):
+                    raise ValueError("different builds in one calibration arm")
             for field in ("batch_limit_live", "author_tok_s"):
                 if (before[key].get(field) != after[key].get(field) or
                         (runs and before[key].get(field) != runs[0][0][key].get(field))):
@@ -89,7 +105,9 @@ def calibrate(pairs, drop, bound):
         for m in ("tok_s", "prefill_tok_s", "per_request_tok_s"):
             if stats[1][m] < stats[0][m] * (1-drop):
                 raise ValueError(f"{base[key]['family']} {m} regression exceeds {drop:.0%}")
-        report.append(dict(id=key, context={k: base[key][k] for k in CONTEXT},
+        builds = [{k: arm[key][k] for k in BUILD} for arm in runs[0]]
+        report.append(dict(id=_digest([key, builds]), context={k: base[key][k] for k in CONTEXT},
+                           baseline=builds[0], candidate=builds[1], pair_ids=sorted(ids),
                            batch_limit_live=base[key]["batch_limit_live"],
                            author_tok_s=base[key].get("author_tok_s"),
                            before=stats[0], after=stats[1], runs=len(runs)))
@@ -121,12 +139,34 @@ def qualify(selection, proof, registration, compare):
                    and r.get("family") == selection["family"] for r in (left, right)):
             why.append("missing " + pin)
             continue
+        cases = right["cases"]
+        if not isinstance(cases, dict) or not isinstance(left["cases"], dict):
+            why.append("invalid " + pin)
+            continue
+        if pin == "p1" and not cases.get("digests"):
+            why.append("missing family digests")
+        if pin in ("p2", "p3", "p6") and right.get("source") == "tiny" and proof.get("reference") is not True:
+            why.append(pin + " only covers a CPU fixture")
+        if pin == "p2" and not ({f"chunk.{n}" for n in P2_CHUNKS} |
+                                {f"block.{n}" for n in P2_BLOCKS}) <= cases.keys():
+            why.append("missing launch shapes")
+        if pin == "p2" and any(not isinstance(c, dict) or c.get("skipped") or not c.get("digest")
+                               for c in cases.values()):
+            why.append("incomplete launch evidence")
+        if pin == "p3":
+            required = {"prompt", "tree", "lanes.0", "lanes.1", "lane1.prompt"}
+            required.update(f"step.{i}" for i in range(P3_STEPS))
+            required.update(f"round.{i}" for i in P3_WIDTHS)
+            if not all(cases.get(k) for k in required):
+                why.append("incomplete prompt, decode, tree or lane evidence")
+        if pin == "p6" and (not cases.get("layout") or set(cases["layout"]) != set(cases.get("order", []))):
+            why.append("missing or inconsistent state layout")
         if pin == "p4" and not right["cases"].get("texts"):
             why.append("missing served text")
         if pin == "p4" and any(not isinstance(v.get("plain"), str) or not v["plain"]
                                for v in right["cases"].get("texts", {}).values()):
             why.append("empty served text")
-        if pin == "p5" and any(r.get("cold") is None for r in right["cases"].get("restores", {}).values()):
+        if pin == "p5" and any(not r.get("cold") for r in right["cases"].get("restores", {}).values()):
             why.append("missing cold restore evidence")
         if right.get("selection") != selection:
             why.append("stale " + pin)
@@ -139,16 +179,35 @@ def qualify(selection, proof, registration, compare):
                 reasons=why, evidence=_digest(proof))
 
 
+def fingerprint(family):
+    """Use the same transitive source digest as the engine, with no request-specific extras."""
+    from engine.models import REGISTRY
+    from engine.methods import manifest
+    return manifest.fingerprint(str(ROOT), REGISTRY[family].manifest_of(), {})
+
+
 def matrix(doc, compare, drop, bound):
     families = {r["name"]: r for r in inventory(ROOT)["families"]}
     rows = []
     gains = calibrate(doc["calibration"], drop, bound) if doc.get("calibration") else []
+    observed = {}
     for case in doc["deployments"]:
         sel = case["selection"]
         row = qualify(sel, case.get("evidence"), families.get(sel["family"]), compare)
+        if row["level"] in ("Supported", "Reference"):
+            family = sel["family"]
+            if family not in observed:
+                try:
+                    observed[family] = fingerprint(family)
+                except (ImportError, KeyError, OSError, RuntimeError):
+                    observed[family] = None
+            if observed[family] != sel["fingerprint"]:
+                row.update(level="Unknown", migrated=False)
+                row["reasons"].append("source fingerprint changed or unavailable")
         if row["level"] == "Supported":
             for g in gains:
                 if (all(sel[k] == g["context"][k] for k in ("device", "backend", "family", "pack", "dtype", "workload"))
+                        and all(sel[k] == g["candidate"][k] for k in BUILD)
                         and g["id"] == case.get("calibration_id") and g["after"]["tok_s"] > g["before"]["tok_s"]):
                     row.update(level="Optimized", calibration_id=g["id"])
         rows.append(row)
@@ -157,6 +216,8 @@ def matrix(doc, compare, drop, bound):
 
 def commands(sub):
     sub.add_parser("inspect", help=HELP["inspect"])
+    stamp = sub.add_parser("identity", help=HELP["identity"])
+    stamp.add_argument("family")
     for name in ("scaffold", "explain", "validate", "matrix", "calibrate"):
         parser = sub.add_parser(name, help=HELP[name])
         parser.add_argument("file", type=Path)
@@ -166,7 +227,8 @@ def commands(sub):
             parser.add_argument("--recurrent", action="store_true")
 
 
-HELP = {"inspect": "show registered serving paths and model dependency sites",
+HELP = {"identity": "resolve the registered serve entry and current source fingerprint",
+        "inspect": "show registered serving paths and model dependency sites",
         "scaffold": "generate bounded synthetic shapes from a config",
         "explain": "show bound steps, layouts and plan digests for a fixture",
         "validate": "run dense and recurrent conformance on the requested device",
@@ -178,6 +240,12 @@ def run(args, compare, drop, bound):
     from tools import device_check
     if args.cmd == "inspect":
         return inventory(ROOT)
+    if args.cmd == "identity":
+        registrations = {r["name"]: r for r in inventory(ROOT)["families"]}
+        if args.family not in registrations:
+            raise ValueError(f"unknown family {args.family}")
+        return dict(family=args.family, entry=registrations[args.family]["entry"],
+                    fingerprint=fingerprint(args.family))
     data = json.loads(args.file.read_text(encoding="utf-8"))
     if args.cmd == "scaffold":
         return device_check.scaffold(data)
@@ -188,5 +256,9 @@ def run(args, compare, drop, bound):
     if args.cmd == "validate":
         return device_check.conformance(data, args.device)
     rt = device_check.runtime(data, device_check.select(args.device), args.recurrent)
-    return {"runtime": rt.backend.topology(), "tensors": data["tensors"],
+    scratch = [dict(name=name, shape=shape, dtype=str(dtype))
+               for name, shape, dtype in rt.model.scratch(rt.max_len)]
+    return {"runtime": rt.backend.topology(), "tensors": data["tensors"], "scratch": scratch,
+            "layout": "contiguous", "dtype": str(rt.model.dtype),
+            "reason": "Eager reference selected for the conformance fixture.",
             "plans": {k: dict(rt.plan(k).describe(), digest=rt.plan(k).digest()) for k in ("row", "block", "chunk")}}
