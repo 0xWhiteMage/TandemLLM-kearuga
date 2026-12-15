@@ -279,6 +279,8 @@ class Task:
 
 
 class Runner:
+    _timing = None  # Standalone scheduling probes have no device.
+
     def __init__(self, pool, app):
         from engine.methods.execution import bind
         self.pool, self.app = pool, app
@@ -891,7 +893,7 @@ class Runner:
         return t1
 
     def _mark(self, label) -> None:
-        ev = self._timing.event()
+        ev = self._timing.event() if self._timing is not None else None
         if ev is not None:
             self._ev.append((label, ev))
 
