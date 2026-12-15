@@ -346,7 +346,6 @@ class Hy4FlashEngine(Hy4FlashRef):
         self._zmat_avail = bool(self.kernels and dtype == torch.bfloat16 and NV.available(self.device))
         self._moe_wide_ok = bool(self._zmat_avail and NV.moe_wide_ok())
         self._tgroups = self._init_target_groups() if (self.kernels and dtype == torch.bfloat16 and self.opt_tgroups) else {}
-        self._epin: dict = {}
         self.prompt_hidden = None
         self.layer_yield = None
         self.stats = {"rows": 0, "blocks": 0, "prefill_rows": 0, "engram_rows": 0}
@@ -2581,20 +2580,32 @@ class Hy4FlashEngine(Hy4FlashRef):
         out = {}
         for li in self._elayers:
             ids = self.hashes[li].ids(grams)
-            out[li] = (tuple(ids.shape), self._reader.submit(self._engram_read, li, ids))
+            out[li] = self._submit_engram(li, ids)
         return out
 
-    def _engram_read(self, li: int, ids: torch.Tensor) -> torch.Tensor:
+    def _submit_engram(self, li, ids):
+        # A fixed ring aliases unread jobs when several slots interleave at
+        # layer boundaries. Each future owns its staging memory. Allocate on
+        # the submitting thread (GPU turn), never on the file reader. Torch's
+        # pinned allocator tracks outstanding asynchronous copies on reuse.
+        staging = None
+        table = self.tables[li]
+        if (self.device.type == "cuda" and self.prefill_fast and self.fused
+                and hasattr(table, "gather_packed") and hasattr(table, "head_of")):
+            staging = (torch.empty((ids.numel(), table.words), dtype=torch.int16, pin_memory=True),
+                       torch.empty(ids.numel(), dtype=torch.int32, pin_memory=True))
+        return tuple(ids.shape), self._reader.submit(self._engram_read, li, ids, staging)
+
+    def _engram_read(self, li: int, ids: torch.Tensor, staging=None):
         """The reader thread's job: whole-chunk dedup + single 4 KiB block coalescing dispatched in decode-friendly
-        8192-block slices with reusable ping-pong pinned buffers (eliminates per-chunk cudaHostAlloc stalls)."""
+        8192-block slices. The caller owns both pinned buffers until the copy completes."""
         import numpy as np
         t, flat = self.tables[li], ids.reshape(-1).cpu()
         if self.prefill_fast and self.fused and hasattr(t, "gather_packed") and hasattr(t, "head_of"):
             arr = flat.numpy()
             if arr.size > TABLE_PIECE and hasattr(t, "gather_packed_chunked"):
-                uniq_np, inv_np = np.unique(arr, return_inverse=True)
-                got = t.gather_packed_chunked(torch.from_numpy(uniq_np), slice_blocks=8192)
-                pk_np = got.numpy()[inv_np]
+                # BatchRows already coalesces duplicates and restores their original order.
+                pk_np = t.gather_packed_chunked(flat, slice_blocks=8192).numpy()
             elif arr.size > TABLE_PIECE:
                 uniq_np, inv_np = np.unique(arr, return_inverse=True)
                 uniq_t = torch.from_numpy(uniq_np)
@@ -2602,21 +2613,9 @@ class Hy4FlashEngine(Hy4FlashRef):
                 pk_np = got.numpy()[inv_np]
             else:
                 pk_np = t.gather_packed(flat).numpy()
-            n_rows, w_dim = pk_np.shape
             hd_np = np.clip(np.searchsorted(t.offsets.numpy(), arr, side="right") - 1, 0, t.offsets.numel() - 1).astype(np.int32)
-            if self.device.type == "cuda":
-                slot = self._epin.setdefault(li, {"idx": 0, "bufs": [None, None, None, None]})
-                bi = slot["idx"] & 3
-                slot["idx"] += 1
-                cur = slot["bufs"][bi]
-                if cur is None or cur[0].shape[0] < n_rows or cur[0].shape[1] != w_dim:
-                    pk_p = torch.empty((n_rows, w_dim), dtype=torch.int16, pin_memory=True)
-                    hd_p = torch.empty((n_rows,), dtype=torch.int32, pin_memory=True)
-                    slot["bufs"][bi] = (pk_p, hd_p)
-                else:
-                    pk_p, hd_p = cur
-                pk_v = pk_p[:n_rows]
-                hd_v = hd_p[:n_rows]
+            if staging is not None:
+                pk_v, hd_v = staging
                 pk_v.numpy()[:] = pk_np
                 hd_v.numpy()[:] = hd_np
                 return ("packed", pk_v, hd_v)

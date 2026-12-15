@@ -82,7 +82,7 @@ def _joint(fn, jobs: list) -> list:
         for li in fn._elayers:
             for k, b in enumerate(begun):
                 ids = fn.hashes[li].ids(b[5])
-                reads[k][li] = (tuple(ids.shape), fn._reader.submit(fn._engram_read, li, ids))
+                reads[k][li] = fn._submit_engram(li, ids)
     cs = [fn._v2_begin(t, st, reads=r) for t, (_, st), r in zip(toks, jobs, reads)]
     X.slab_cache_on()
     from engine.models.hy4_flash import native as NV

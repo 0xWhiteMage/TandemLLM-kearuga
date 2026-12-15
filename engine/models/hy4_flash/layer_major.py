@@ -129,7 +129,7 @@ def window(fn, toks: list, st, head: bool = True, snap=None) -> tuple:
         for li in fn._elayers:
             for ci, b in enumerate(begun):
                 ids = fn.hashes[li].ids(b[6])
-                reads[ci][li] = (tuple(ids.shape), fn._reader.submit(fn._engram_read, li, ids))
+                reads[ci][li] = fn._submit_engram(li, ids)
 
     cs = []
     for ci, (t, T, cL0, slots, live, full, _) in enumerate(begun):

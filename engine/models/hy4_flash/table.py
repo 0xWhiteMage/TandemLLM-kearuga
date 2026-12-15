@@ -147,8 +147,11 @@ class BatchRows(DirectRows):
         rel = start - b0
         ub, inv = np.unique(b0, return_inverse=True)
         nu = int(ub.size)
-        need2 = np.zeros(nu, dtype=np.bool_)
-        np.logical_or.at(need2, inv, (rel + self.row_bytes) > BLOCK)
+        # Compute the required end offset once per block in C, instead of
+        # slicing and reducing a separate NumPy array for every AIO submission.
+        required = np.zeros(nu, dtype=np.int64)
+        np.maximum.at(required, inv, rel + self.row_bytes)
+        need2 = required > BLOCK
         # Group row indices by unique block index via argsort so each completed block populates all its rows in O(k)
         order = np.argsort(inv, kind="mergesort")
         counts = np.bincount(inv, minlength=nu)
@@ -185,9 +188,7 @@ class BatchRows(DirectRows):
                 c.data, c.opcode, c.fildes = s, 0, self.fd
                 c.buf, c.offset, c.nbytes = self._addr + s * span, off, nb
                 slot_u[s] = u
-                # Minimum bytes required to cover the farthest row in block u
-                s0, s1 = int(starts[u]), int(ends[u])
-                slot_want[s] = int(rel[order[s0:s1]].max()) + rb
+                slot_want[s] = int(required[u])
                 sub_ptrs[batch] = ctypes.pointer(c)
                 batch += 1
             if batch:

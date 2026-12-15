@@ -103,6 +103,7 @@ class MTPTreeDrafter:
         if self.freeze:
             cut.frozen = True
         self.ngram, self.look_depth = ngram, look_depth
+        self.extend_local_copy = False
         self.pending = None                 # (streams, next tokens) of the round's own feed
         self.held = None                    # (tokens, streams) of the last rows synced
         self.queue: list = []               # (streams, next tokens) not fed yet
@@ -408,6 +409,14 @@ class MTPTreeDrafter:
             ci = self.head.cut_inputs(keyed is not None, self.lanes, self.cls) if hasattr(self.head, "cut_inputs") else None
             if keyed is not None:
                 self.keyed_rounds += 1
+            # Only extend a unique long local match if the full draft spine
+            # independently agrees. The target still verifies every token.
+            if (self.extend_local_copy and keyed is None and look and len(tok) >= 5
+                    and self.lanes <= 1 and len(look[0]) > len(tok)
+                    and self.ngram.last_source == "local" and self.ngram.last_support == 1
+                    and getattr(self, "_match_order", 0) >= 8
+                    and all(pair[0] == look[0][i] for i, pair in enumerate(tok))):
+                look = (look[0], max(look[1], 0.90))
             toks, parents = self._cut(ci, int(context[-1]), tok, prob, look)
             # SPD-225: the rows' calibrated path probabilities as the tree's scores (a joint round's cut ranks
             # every lane's nodes by them; without them every draft scored 0 and the cut went by lane order)
@@ -605,6 +614,7 @@ class MTPTreeDrafter:
         if self.ngram is None:
             return None
         order, cands = self.ngram.candidates(context, self.look_depth)
+        self._match_order = order
         if not cands:
             return None
         self.stats["looked"] += 1

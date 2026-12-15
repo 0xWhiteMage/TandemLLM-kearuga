@@ -435,6 +435,35 @@ def test_drafted_is_plain_after_the_v2_prompt_pass():
             e.prefill_v2 = False
 
 
+def test_packed_graphs_reuse_lane_permutations():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    fn = SimpleNamespace(pack_graph=True, device=torch.device("cuda"))
+    heads = sorted([SimpleNamespace(fn=fn, keyed=None, graphs=True) for _ in range(3)], key=id)
+    graph = Mock()
+    fn._pack_graphs = {"graphs": {(tuple(map(id, heads)), False): graph}, "stats": {"replays": 0}}
+    reverse = heads[::-1]
+    assert DFlyHead._pack_graph(reverse)
+    graph.replay.assert_called_once()
+    assert reverse == heads[::-1]
+
+
+def test_lane_tables_belong_to_capture_generation():
+    from types import SimpleNamespace
+    fn = SimpleNamespace(device="cpu")
+    st = SimpleNamespace(lat={0: torch.zeros(8, 2)}, pick_layers=[0],
+                         pick_q=torch.zeros(1, 4), pick_ok=torch.zeros(1, 4))
+    single, packed = {}, {}
+    args = (fn, [(None, st)], 0, 0)
+    old = DFlyHead._lane_ptrs(*args, single)
+    for i in range(515):
+        packed[i] = None
+    other = DFlyHead._lane_ptrs(*args, packed)
+    assert other is not old and len(packed) == 516
+    packed.clear()
+    assert DFlyHead._lane_ptrs(*args, single) is old
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]

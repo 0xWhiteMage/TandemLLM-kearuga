@@ -832,6 +832,7 @@ def dfly_drafter(srv: Hy4FlashServing, path: str, corpus: str | None, log=print)
         log("[server] Hy4-flash drafter state frozen (HY4_DRAFT_FREEZE): the cut keeps the price file's prices")
     dr = MTPTreeDrafter(srv, head, cut, ng, freeze=freeze)
     dr.wants_rows = True
+    dr.extend_local_copy = True
     dr.mtp_look_backoff = 16
     return dr
 

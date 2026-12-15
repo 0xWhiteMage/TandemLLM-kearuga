@@ -503,6 +503,45 @@ def test_a_chunk_asks_for_its_table_rows_before_the_layers():
     return f"{len(reads)} reads of {len(real)} tables, all before layer 0; the logits unchanged"
 
 
+def test_pending_reads_outlive_four_other_chunks():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    # Exercise the staging path on CPU with the pinning allocator replaced.
+    table = SimpleNamespace(words=2, offsets=torch.tensor([0, 100]), head_of=True,
+                            gather_packed=lambda ids: torch.stack([ids, ids], dim=1).short())
+    h = SimpleNamespace(ids=lambda grams: grams)
+    eng = SimpleNamespace(_reader=_NowReader(), _elayers=[1], hashes={1: h},
+                          device=torch.device("cuda"), prefill_fast=True, fused=True, tables={1: table})
+    eng._engram_read = E.Hy4FlashEngine._engram_read.__get__(eng)
+    eng._submit_engram = E.Hy4FlashEngine._submit_engram.__get__(eng)
+    empty = torch.empty
+    with patch.object(torch, "empty", lambda *a, **kw: empty(*a, **dict(kw, pin_memory=False))):
+        pending = [E.Hy4FlashEngine._engram_reads(eng, torch.full((8,), n))[1][1] for n in range(8)]
+    for n, job in reversed(list(enumerate(pending))):
+        kind, pk, hd = job.result()
+        assert kind == "packed" and pk.eq(n).all() and hd.eq(0).all()
+    return "eight deferred reads, consumed in reverse"
+
+
+def test_sliding_blocks_include_split_rows():
+    import tempfile
+    import numpy as np
+    from engine.models.hy4_flash.table import BatchRows
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "rows.bin")
+        rows = np.random.default_rng(42).integers(0, 32767, (40000, 31), dtype=np.int16)
+        rows.tofile(path)
+        r = BatchRows(path, 0, 62, len(rows), 1 << 20)
+        try:
+            ids = np.arange(0, len(rows), 3)[::-1].copy()
+            if r._ctx is None:
+                return "native AIO unavailable on this host"
+            assert np.array_equal(r._read_sliding(ids), rows[ids])
+        finally:
+            r.close()
+    return "native AIO, including straddling rows and partial last block"
+
+
 def test_a_big_miss_list_goes_in_slices():
     """SPD-319: a cold reader with a kernel queue given 1,000 missed ids submits 4 slices of at most 256 and returns the
     rows the parent's read returns."""

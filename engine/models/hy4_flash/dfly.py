@@ -79,6 +79,7 @@ class DFlyHead:
                     "cpar": torch.zeros(8, dtype=torch.float32, device=dev),
                     "ev": torch.cuda.Event() if pin else None}
         self.keyed = None
+        self._single_ptrs = {}  # Both single-lane graphs use these allocations until the head retires.
         self.hc_vpk = None
         if d.attentive_correction:
             src_pos = d.attentive_source_layer if d.attentive_source_layer >= 0 else d.layers + d.attentive_source_layer
@@ -442,8 +443,11 @@ class DFlyHead:
         fn = heads[0].fn
         if not (getattr(fn, "pack_graph", False) and fn.device.type == "cuda" and all(h.graphs for h in heads)):
             return False
-        pg = fn.__dict__.setdefault("_pack_graphs", {"graphs": {}, "stream": None, "pool": None,
+        pg = fn.__dict__.setdefault("_pack_graphs", {"graphs": {}, "ptrs": {}, "stream": None, "pool": None,
                                                       "stats": {"captures": 0, "replays": 0, "flushes": 0}})
+        # A lane writes its own output buffers. Scheduling permutations of the same
+        # set therefore share a graph. Never reorder the caller's list.
+        heads = sorted(heads, key=id)
         key = (tuple(id(h) for h in heads), any(h.keyed is not None for h in heads))
         g = pg["graphs"].get(key)
         if g is None:
@@ -453,9 +457,13 @@ class DFlyHead:
             if pg["stream"] is None:
                 pg["stream"] = capture_lock.lease_stream()
             if len(pg["graphs"]) >= PACK_GRAPHS_MAX:
+                # Every replay reads raw device pointers. Retire the arrays only
+                # after the final replay and the graph objects that reference them.
+                torch.cuda.current_stream().synchronize()
                 for old in pg["graphs"].values():
                     old.reset()
                 pg["graphs"].clear()
+                pg["ptrs"].clear()
                 pg["pool"] = torch.cuda.graph_pool_handle()
                 pg["stats"]["flushes"] = pg["stats"].get("flushes", 0) + 1
                 capture_lock.graphs_reset()
@@ -466,11 +474,11 @@ class DFlyHead:
             s.wait_stream(torch.cuda.current_stream())
             with torch.cuda.stream(s):
                 for _ in range(2):
-                    DFlyHead._run_lanes(lanes)
+                    DFlyHead._run_lanes(lanes, pg["ptrs"])
             torch.cuda.current_stream().wait_stream(s)
             g = torch.cuda.CUDAGraph()
             with capture_lock.LOCK, torch.cuda.graph(g, pool=pg["pool"], stream=s):
-                DFlyHead._run_lanes(lanes)
+                DFlyHead._run_lanes(lanes, pg["ptrs"])
             torch.cuda.synchronize()
             pg["stats"]["captures"] += 1
             heads[0].captures += 1
@@ -537,14 +545,13 @@ class DFlyHead:
         return lat[pq.clamp(0, lat.shape[0] - 1)], st.pick_ok[pi] & (pq < Lt)
 
     @staticmethod
-    def _lane_ptrs(fn, lanes: list, i_layer: int, kv_layer: int):
+    def _lane_ptrs(fn, lanes: list, i_layer: int, kv_layer: int, cache):
         """Cached persistent GPU pointer arrays for indirect-gather Flash-MLA (CUDA-graph capture safe)."""
         key = (i_layer, kv_layer, tuple(
             (id(st), st.lat[kv_layer].data_ptr(), st.pick_q[st.pick_layers.index(i_layer)].data_ptr(),
              st.pick_ok[st.pick_layers.index(i_layer)].data_ptr(), int(st.lat[kv_layer].shape[0]),
              int(st.pick_q.shape[1]))
             for _, st in lanes))
-        cache = fn.__dict__.setdefault("_dfly_lane_ptrs", {})
         hit = cache.get(key)
         if hit is not None:
             return hit
@@ -563,8 +570,6 @@ class DFlyHead:
                torch.tensor(pok_p, dtype=torch.int64, device=dev),
                torch.tensor(caps, dtype=torch.int64, device=dev),
                n_ctx)
-        if len(cache) > 512:
-            cache.clear()
         cache[key] = res
         return res
 
@@ -611,7 +616,7 @@ class DFlyHead:
 
     @staticmethod
     @torch.no_grad()
-    def _run_lanes(lanes: list) -> None:
+    def _run_lanes(lanes: list, ptrs=None) -> None:
         """SPD-345: the round of every lane [(head, state)] in one pass on the row kernels: the norms on `K_.norm`,
         the rotary in place, the projections on `lin1` (`dense_rows` in 16-row slices), the experts grouped, the
         attention on `attend_lanes` (`mm` and the fused softmax), the head on `dense_rows`. Every one of those gives a
@@ -621,6 +626,8 @@ class DFlyHead:
         from engine.models.hy4_flash import kernels as K_
         from engine.models.hy4_flash import kernels_opt as K_OPT
         from engine.models.hy4_flash import native as NV
+        if ptrs is None:  # Eager execution has no graph to keep alive.
+            ptrs = {}
         h0 = lanes[0][0]
         fn, d, c = h0.fn, h0.d, h0.cfg
         opt_dfly = bool(getattr(fn, "opt_dfly", True)) and K_OPT.HAVE_TRITON
@@ -652,7 +659,7 @@ class DFlyHead:
             K_.rot(q, cos, sin, a.nope)
             own = h0._key_rows(x, s + "kv_a_proj_with_mqa.weight", s + "kv_a_layernorm.weight", cos, sin)
             if use_dfly_cuda and Q == 6 and a.heads == 32 and a.nope == 192 and a.rope == 64 and a.v == 256:
-                lat_p, pq_p, pok_p, caps, n_ctx = DFlyHead._lane_ptrs(fn, lanes, d.index_layers[i], d.kv_layers[i])
+                lat_p, pq_p, pok_p, caps, n_ctx = DFlyHead._lane_ptrs(fn, lanes, d.index_layers[i], d.kv_layers[i], ptrs)
                 if n_ctx % 32 == 0:
                     qa = NV.heads_qa_bf16(q[..., :a.nope], h0.wk[i])
                     vpk = h0.vpk.get(i)
@@ -699,7 +706,7 @@ class DFlyHead:
             cq, sq = cos.view(B, Q, -1), sin.view(B, Q, -1)
             hc_flash_ok = (use_dfly_cuda and a.heads == 32 and a.nope == 192 and a.rope == 64 and a.v == 256)
             if hc_flash_ok:
-                lat_p_hc, pq_p_hc, pok_p_hc, caps_hc, n_ctx_hc = DFlyHead._lane_ptrs(fn, lanes, h0.hc_idx_layer, h0.hc_kv_layer)
+                lat_p_hc, pq_p_hc, pok_p_hc, caps_hc, n_ctx_hc = DFlyHead._lane_ptrs(fn, lanes, h0.hc_idx_layer, h0.hc_kv_layer, ptrs)
                 hc_flash_ok = (n_ctx_hc % 32 == 0)
             if not hc_flash_ok:
                 hx = [h0._ctx(st, h0.hc_idx_layer, h0.hc_kv_layer, ctl[b, 1]) for b, (_, st) in enumerate(lanes)]
@@ -974,7 +981,7 @@ class DFlyHead:
         """The staged round on the device: per drafted position its two best tokens and their probabilities,
         along the best tokens' chain, into the head's buffers. What the draft graph captures."""
         if self._fused():
-            DFlyHead._run_lanes([(self, st)])
+            DFlyHead._run_lanes([(self, st)], self._single_ptrs)
             return
         fn, b = self.fn, self.buf
         h, cos, sin = self._hidden_and_rope(st)

@@ -385,9 +385,9 @@ def test_8_a_declared_read_rate_seeds_the_prior():
         def __init__(self):
             self.prefill_tok_s = dc.PREFILL_TOK_S
 
-    # Hy4-flash declares its measured 140 rows a second
+    # Hy4-flash uses the SPD-365 prior. Keep 140 as a slow-family fixture too.
     stub = types.SimpleNamespace(st=None, cfg=None, state=types.SimpleNamespace(sections=lambda: {}, views=lambda: []))
-    assert hy4.Hy4FlashServing.cost(stub).prefill_tok_s == hy4.PREFILL_TOK_S == 140.0
+    assert hy4.Hy4FlashServing.cost(stub).prefill_tok_s == hy4.PREFILL_TOK_S == 1100.0
     assert CostModel(section_bytes=0, view_bytes_per_token=0).prefill_tok_s is None
     setup()
     saved = (list(cache_peek.RATES._q), list(cache_peek.SOLO_RATES._q), RR.RUNNER)
@@ -397,7 +397,7 @@ def test_8_a_declared_read_rate_seeds_the_prior():
     question = ("q", "z" * 2328)                       # 16 template rows + 2,329: the 2,345-row package question
     try:
         etas = {}
-        for declared in (None, 140.0):
+        for declared in (None, 140.0, hy4.PREFILL_TOK_S):
             eng = types.SimpleNamespace(cost=lambda d=declared: CostModel(section_bytes=0, view_bytes_per_token=0,
                                                                           prefill_tok_s=d))
             for tiers in (("disk_cache", "spill"), ("spill",), ()):
@@ -415,7 +415,7 @@ def test_8_a_declared_read_rate_seeds_the_prior():
                 else:
                     assert abs(eta - 1e3 * 2345 / want) < 1e-6, (declared, tiers, eta)
                     etas[declared] = eta
-        assert etas[None] < 8000.0 < etas[140.0], etas
+        assert etas[hy4.PREFILL_TOK_S] < etas[None] < 8000.0 < etas[140.0], etas
         # a measured rate comes first, whatever was declared
         cache_peek.RATES.note(2048, 1000.0)
         assert app._peek_rate() == 2048.0
