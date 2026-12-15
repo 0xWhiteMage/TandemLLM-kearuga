@@ -326,8 +326,8 @@ GOLDEN_FP4 = {
     # (18L ERNIE-4.5-0.3B 16Q/2KV GQA D=128 no QK-norm, dense SwiGLU H=1024/I=3072, 3D contiguous NeoX M-RoPE [16,24,24],
     # 27L SigLIP/NaViT FP32 ViT + mlp_AR 2x2 projector, SM121a BF16 MMA rows + k_rope_prep GQA, JointServing 8 lanes).
     # ENG-671 includes the shared BF16 row implementation in both manifests.
-    "paddleocr_vl": "fbeaf4185f999e341807b3ed18a32f81947fe972492487ddbb8f5a255c94ef15",
-    "lightonocr": "3fbb2f63aa57f309b53e35e10e8d526aa0b5f5adde79427bcf150194e64a30d0",
+    "paddleocr_vl": "0f5e338700257657ab6cb612fca87d492ac37af4c683485c6d2c2fc8dbf44e2c",
+    "lightonocr": "76659757f3fdce3c697de8a44b46ee37afe3875bd88a3274e7d18f7d7a7ffaa2",
 }
 #: adapters the refactor may move once (the coordinator's OK, 2026-10-22): Flint's knobs leave the shared
 #: table and its kernels take the generic launch option

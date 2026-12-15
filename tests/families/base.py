@@ -43,6 +43,8 @@ FAMILIES = {
     "flint": "triton",
     "nemotron_h": "triton",
     "hy4_flash": "torch",
+    "lightonocr": "torch",
+    "paddleocr_vl": "torch",
     "qwen3_5_moe": "host",       # Ornith on a small pack with Flash-Next's host stand-ins and its attention's reference
     "qline": "host",             # the made-up family of the Qwen line, library ops only (R71a)
     "lingsante": "host",         # LingSante's description on its host kernel group (ENG-599)

@@ -66,6 +66,12 @@ def test_device_dispatch_and_block_limits():
                     assert torch.equal(prod(rows), F.linear(rows, w))
 
 
+def test_hip_uses_the_portable_projection():
+    with patch.object(torch.version, "hip", "test", create=True):
+        fmt = row_invariant_bf16(torch.device("cuda"), 32)
+    assert fmt.rows is row_invariant_bf16(torch.device("cpu"), 32).rows
+
+
 def test_invalid_row_limit():
     for limit in (0, 65):
         try:

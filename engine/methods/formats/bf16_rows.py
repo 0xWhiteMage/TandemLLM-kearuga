@@ -35,6 +35,7 @@ def row_invariant_bf16(device: torch.device, rows_max: int) -> Plain:
     """Bind the block limit once. CUDA prompt chunks retain the library projection."""
     if not 1 <= rows_max <= 64:
         raise ValueError(f"row-invariant BF16 supports 1 to 64 rows, got {rows_max}")
-    if device.type == "cuda":
+    # PyTorch also calls a HIP device "cuda". The native extension targets NVIDIA.
+    if device.type == "cuda" and not getattr(torch.version, "hip", None):
         return Plain(rows=_cuda_bf16_rows, rows_max=rows_max, chunk="linear")
     return Plain(rows=_host_bf16_rows, rows_max=rows_max, cast=True)
