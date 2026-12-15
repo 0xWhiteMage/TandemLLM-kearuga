@@ -210,9 +210,11 @@ class EngineLock:
 
     def release(self) -> None:
         t = self.turn
-        if t is not None and t.held_by(0):
-            t.release(0)
-        self._lk.release()
+        try:
+            if t is not None and t.held_by(0):
+                t.release(0)
+        finally:
+            self._lk.release()
 
     def locked(self) -> bool:
         return self._lk.locked()
@@ -10893,6 +10895,14 @@ class Handler(BaseHTTPRequestHandler):
             # SRV-671: a CUDA context that no longer answers is a failure, never "ok": 500 and
             # `failed`, which the watchdog restarts (a 503 is a drain it leaves alone)
             fault = gpu_health.check(STATE.get("device"))
+            pool = dict.get(STATE, "pool")
+            turn = getattr(pool, "turn", None)
+            runner = _round_runner.RUNNER
+            if fault is None and code == 200 and isinstance(turn, slots_mod.Turn):
+                if turn.stalled(running=INFLIGHT["running"],
+                                rounds=runner.stats["rounds"] if runner is not None else 0,
+                                decoding=any(s.phase == "runner" for s in pool.slots)):
+                    fault = gpu_health.mark("no GPU turn or decode progress for 300s", "scheduler")
             failed = ({"failed": fault["error"], "error": gpu_health.words(fault),
                        "gpu": dict(fault)} if fault is not None else {})
             if fault is not None:
@@ -13052,6 +13062,12 @@ class Handler(BaseHTTPRequestHandler):
                         _log_request(cid, n_prompt, len(ids), "error", t_req, stream=False,
                                      exc=exc, pen=pen_spec, rec=rec, temp=sampler.temperature)
                         raise
+                    finally:
+                        # The non-streaming repetition guard can break with a
+                        # live runner task. Reclaim its turn before saving KV,
+                        # just as the streaming path does for an early stop.
+                        _end_generation(source)
+                        source = None
                     last_choice = ci == n_choices - 1
                     if last_choice:
                         _finishing(rec, "saving_state")

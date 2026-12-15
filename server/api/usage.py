@@ -265,15 +265,22 @@ class RequestRecord:
         """Pass the token source through, stamping the first and the last token as they arrive.
 
         One integer add per token beside the two stamps: no lock, no allocation."""
-        for t in source:
-            now = time.perf_counter()
-            if self.t_first is None:
-                self.t_first = now
-                if self.on_first is not None:
-                    self.on_first()
-            self.t_last = now
-            self.n_live += 1
-            yield t
+        try:
+            for t in source:
+                now = time.perf_counter()
+                if self.t_first is None:
+                    self.t_first = now
+                    if self.on_first is not None:
+                        self.on_first()
+                self.t_last = now
+                self.n_live += 1
+                yield t
+        finally:
+            # Explicitly propagate early close through this timing wrapper.
+            # A reference held elsewhere can outlive the request's GPU turn.
+            close = getattr(source, "close", None)
+            if close is not None:
+                close()
 
     @property
     def replay(self) -> bool:

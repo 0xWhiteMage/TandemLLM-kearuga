@@ -49,14 +49,16 @@ The FP8 profile needs about 27.5 GiB of weights on the device instead of 16.4. T
 | `ops/make-secrets.sh` | creates `secrets.env` with the metrics token (mode 600), once; `--admin` adds the admin password (`QSE_ADMIN_TOKEN`), which turns the admin rule on; `--rotate` replaces what is there |
 | `ops/start.sh [--setup [--host ADDR]]` | starts the engine on the port from `serve.env` and waits for `/health`; refuses if an engine is alive or the port is held. `--setup`, or the marker `run/setup-pending`, starts setup mode instead ([setup.md](setup.md)) |
 | `ops/stop.sh [seconds]` | sends SIGTERM, waits for the drain (60 s by default), and kills only after that |
-| `ops/watchdog.sh` | one health check, for cron every minute; restarts after 3 failures in a row |
+| `ops/watchdog.sh` | checks engine health once per run. Schedule it once per minute with cron |
 | `ops/hold.sh <minutes> <command>` | runs a command with the board to itself, then restores the service |
 | `ops/gate.sh <label>` | the release gate ([measurement.md](measurement.md)) |
 | `ops/roles.sh load ROLE \| up \| down \| settle` | loads the roles beside the engine one at a time through the residency planner; `up` is what `start.sh` runs after `/health` |
 
 `ops/start.sh` is safe to run at any time. If the engine is healthy it says so and exits. It refuses, with a non-zero exit, while any engine is alive or while something else holds the port without answering `/health`.
 
-The watchdog restarts only what it is sure about. A healthy server is left alone, and so is a draining one, because killing a graceful stop halfway is worse than a slow stop. A loading engine is left alone for up to 900 s. Only a server that fails three checks in a row is restarted, so one slow check during a long verify does not bounce a working server. A server whose `/health` answers 500 with `status: failed` (SRV-671: its CUDA context failed, after a device-side assert every CUDA call of the process fails) is restarted after two checks, with no loading grace, and the status page's reason says why while it stops and loads again.
+A stalled scheduler can still answer HTTP requests. While a request waits for the GPU or a decode task is active, `/health` checks for progress. If checks show no GPU handoff, prefill step or decode round for 300 seconds, the endpoint returns HTTP 500 with `status: failed` and `gpu.where: scheduler`. An idle server never trips this check.
+
+By default, `ops/watchdog.sh` restarts the engine after two consecutive checks report `failed`. This also covers a failed CUDA context. If the server stops answering, the watchdog allows up to 900 seconds for startup and requires three consecutive failures. It leaves a draining server alone.
 
 The engine runs no chatd (engine API 1.7): `ops/start.sh`, `ops/watchdog.sh` and `bin/tandem` never start or stop it, and `bin/tandem chat` runs TandemApp's `tandem-node chat` ([TandemApp's chat.md](https://github.com/TandemLLM/TandemApp/blob/main/docs/chat.md#starting-and-stopping)).
 

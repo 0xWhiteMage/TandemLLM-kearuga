@@ -653,6 +653,44 @@ def test_a_joint_pass_never_gets_a_tree_deeper_than_its_kernels():
     wide = DraftTree([5, 6, 7, 8], [-1, 0, 0, 1], [1.0, .5, .4, .3])
     assert slots.depth_cut(wide, 16) is wide and slots.depth_cut(chain, None) is chain
 
+
+def test_stalled_turn_requires_continuous_lack_of_progress():
+    t = [0]
+    turn = slots.Turn(clock=lambda: t[0])
+    def check(r=1, d=True, n=2):
+        return turn.stalled(running=n, rounds=r, decoding=d)
+    turn.acquire(0)
+    assert not check()
+    t[0] = 299
+    assert not check()
+    t[0] = 300
+    assert check()
+    assert not check(2)
+    t[0] += 350
+    turn.pause(0)
+    assert not check(2)
+    t[0] += 350
+    assert not check(2, n=0)
+    assert not check(2, d=False)
+    assert not check(2)
+    turn.release(0)
+
+
+def test_failed_settle_releases_the_turn():
+    def fail():
+        raise ValueError("settle")
+    turn = slots.Turn(settle=fail)
+    turn.acquire(0)
+    turn._waiting.append(1)
+    try:
+        turn.release(0)
+    except ValueError as exc:
+        assert str(exc) == "settle"
+    else:
+        raise AssertionError("lost settle failure")
+    assert turn.owner is None and turn._grant == 1
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in sorted(globals().items()):

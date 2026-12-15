@@ -846,6 +846,7 @@ class Turn:
         self._waiting: list = []           # arrival order
         self._v: dict = {}                 # virtual time, seconds of GPU used
         self._mark = 0.0
+        self._progress_sample = None
         self.stats = {"acquires": 0, "handoffs": 0, "waits": 0}
 
     @property
@@ -915,16 +916,36 @@ class Turn:
                 return True
             return False
 
-    def release(self, who) -> None:
-        if self.settle is not None and self._waiting:
-            self.settle()
+    def stalled(self, *, running, rounds, decoding, threshold=300.0):
+        """Check scheduler progress, without asking for the GPU turn. A long prompt
+        yields between chunks (_mark moves). A long decode advances rounds. Require
+        contention or an outstanding round and two observations >= threshold apart.
+        """
         with self._cv:
-            if self._owner != who:
-                raise RuntimeError(f"turn released by {who!r}, held by {self._owner!r}")
-            self._charge(self.clock())
-            self._owner = None
-            self._grant = self._behind()
-            self._cv.notify_all()
+            if not running or not (self._waiting or decoding):
+                self._progress_sample = None
+                return False
+            now = self.clock()
+            key = (self._mark, self.stats["acquires"], self.stats["handoffs"], rounds)
+            if self._progress_sample is None or self._progress_sample[0] != key:
+                self._progress_sample = (key, now)
+                return False
+            return now - self._progress_sample[1] >= threshold
+
+    def release(self, who) -> None:
+        try:
+            if self.settle is not None and self._waiting:
+                self.settle()
+        finally:
+            # Even a failed CUDA synchronization must wake the waiters. Propagate
+            # the original failure so the health probe can retire the context.
+            with self._cv:
+                if self._owner != who:
+                    raise RuntimeError(f"turn released by {who!r}, held by {self._owner!r}")
+                self._charge(self.clock())
+                self._owner = None
+                self._grant = self._behind()
+                self._cv.notify_all()
 
     def pause(self, who) -> bool:
         """Offer the turn back before a unit of work; True if it was handed over (and is back)."""

@@ -266,6 +266,32 @@ def test_the_chat_tab_says_it_in_words():
     return f"Now line: {words}"
 
 
+def test_stalled_contention_reaches_watchdog():
+    from server import slots
+    dev, real = _inject()
+    httpd = _server()
+    old = app.STATE.get("pool")
+    running = app.INFLIGHT["running"]
+    try:
+        now = [0.]
+        slot = slots.Slot(0, 100)
+        slot.phase = "runner"
+        turn = slots.Turn(clock=lambda: now[0])
+        app.STATE["pool"] = slots.Pool([slot], turn=turn)
+        app.INFLIGHT["running"] = 1
+        port = httpd.server_address[1]
+        assert _call(port, "GET", "/health")[0] == 200
+        now[0] = 301.
+        st, _, data = _call(port, "GET", "/health")
+        assert st == 500 and json.loads(data)["gpu"]["where"] == "scheduler", data
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        app.STATE["pool"] = old
+        app.INFLIGHT["running"] = running
+        _restore(real)
+
+
 if __name__ == "__main__":
     passed = 0
     for name, fn in sorted(globals().items()):

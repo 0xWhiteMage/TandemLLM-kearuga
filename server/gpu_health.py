@@ -90,7 +90,8 @@ def mark(error: str, where: str) -> dict:
         if FAULT is None:
             FAULT = {"error": first_line(error) or "CUDA error", "where": where,
                      "since": round(time.time(), 3)}
-            print(f"[gpu] the CUDA context failed ({FAULT['error']}, seen in {where}): the engine "
+            subject = "scheduler stalled" if where == "scheduler" else "the CUDA context failed"
+            print(f"[gpu] {subject} ({FAULT['error']}, seen in {where}): the engine "
                   f"needs a restart; /health answers 500", flush=True)
         return FAULT
 
@@ -131,6 +132,8 @@ def words(fault: dict | None = None) -> str:
     """What a client and the Chat tab say."""
     f = fault or FAULT or {}
     err = f.get("error") or "CUDA error"
+    if f.get("where") == "scheduler":
+        return f"The engine needs a restart ({err}). Try again after it restarts."
     return (f"The engine needs a restart: its GPU stopped working ({err}). No request can be "
             f"served until it restarts.")
 

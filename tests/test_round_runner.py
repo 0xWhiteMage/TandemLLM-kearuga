@@ -2020,6 +2020,24 @@ def test_parallel_batch_off_cuts_nothing_and_shares_no_pass():
     return f"{stats['rounds']} rounds, no pass of two lanes, no cut; each its alone text"
 
 
+def test_track_propagates_early_close_even_with_another_reference():
+    from server.api.usage import RequestRecord
+    from server import app
+    events = []
+    def source():
+        try:
+            yield 1
+            yield 2
+        finally:
+            events.append("released")
+    inner = source()
+    tracked = RequestRecord("test", "chat", False).track(inner)
+    assert next(tracked) == 1
+    app._end_generation(tracked)
+    assert events == ["released"]
+    assert list(inner) == []
+
+
 if __name__ == "__main__":
     passed = 0
     for name, fn in sorted(globals().items()):
