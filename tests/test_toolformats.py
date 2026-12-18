@@ -134,11 +134,12 @@ FORCED_BODIES = (
 )
 FORCED_PIN = {"pythonic": "2ab9f22930de2d8ea1480e14d0c2c69b6227b639ced102615f5b55ad5ffd246d",
               "argkey": "ec15c9eb244d3c285fa16f20c64f4c979f581ec2a244672b2c3a2bd19a592492",
+              "atem_xml": "cab00c18d8c4fe98b47a3b81204ce1d0c2b0f91025df70dfee3ad1a64fdbd069",
               "bracket_args": "a3ca39a2f5e5bdc91e437635a3a1ce312b7639e53ec5cd1f1d04e8a18db76b1f",
               "channel_json": "80417c22aca74f29bc1b267eba0b2702945400b728b14ceee23bd4b0b0ffeb90",
               "xml_attr": "b2a8cfaacaa2db2ffb05820716478cd136d31d835d7c81f39cc51ecc817fcae8",
               "xml": "52fcdc8c06cf05fde77f36a271af53d8296f6a82499cb7b5de0b4e10069cd8ea"}
-VOCAB_PIN = "ac46116fe15ee0ec411980e9d909546d96c96b090959ab46941b918c2c25eb5d"
+VOCAB_PIN = "2af7c0ed7a5227dc867cee8b1115d3bd29a7ca2b24d1ba157824a648a5c82ca3"
 
 
 class _TagTok:
@@ -216,7 +217,7 @@ def test_a_form_with_its_own_calls_joins_a_document():
     from server import compat
     from server.api.toolformats import argkey
     fmts = _formats()
-    assert {n for n, f in fmts.items() if f.joins_documents} == {"xml", "argkey", "bracket_args", "channel_json", "xml_attr"}, fmts
+    assert {n for n, f in fmts.items() if f.joins_documents} == {"xml", "argkey", "atem_xml", "bracket_args", "channel_json", "xml_attr"}, fmts
     body = {"messages": [], "tools": TOOLS, "response_format": {"type": "json_object"}}
     try:
         compat.answer_constraint(body, True, fmt="pythonic")

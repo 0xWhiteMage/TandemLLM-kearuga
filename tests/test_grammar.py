@@ -1245,7 +1245,7 @@ def test_the_think_opener_is_in_neither_branch():
     from server import compat
     assert REGISTRY["flint"].spec.reasoning.opens_itself and REGISTRY["flint"].spec.tool_format == "argkey"
     assert not any(a.spec.reasoning.opens_itself for n, a in REGISTRY.items()
-                   if n not in ("flint", "inkling2", "nemochonk")), \
+                   if n not in ("flint", "inkling2", "muse_glimmer", "nemochonk")), \
         "Hy4-flash and the XML families keep the joined constraint with thinking on"
     tok = FlintTok()
     think, call = tok.convert_tokens_to_ids("<think>"), tok.convert_tokens_to_ids("<tool_call>")

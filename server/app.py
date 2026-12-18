@@ -4696,7 +4696,8 @@ def _next_rows(turn, committed: list[int], n_p: int) -> tuple[int | None, str]:
     moved = off_full(head + answer, fmt) if off_mode else None
     content, reasoning = moved if moved is not None else split_full(
         head + answer, fmt, in_think=in_think,
-        self_open=_spec().reasoning.opens_itself or off_mode)
+        self_open=_spec().reasoning.opens_itself or off_mode,
+        multi=_spec().reasoning.multi_think)
     prev = [m for m in msgs if isinstance(m, dict) and m.get("role") == "assistant"]
     echo = not prev or any(m.get("reasoning") or m.get("reasoning_content") for m in prev)
     reply: dict = {"role": "assistant", "content": content or ""}
@@ -8744,6 +8745,8 @@ def build_prompt(body: dict, client: "thinking_mod.Client | None" = None, *, cou
         effort = eff.word(eff.default) if eff.default else STATE.get("reasoning_effort")
         if effort:
             kwargs.setdefault("reasoning_effort", effort)
+        if _spec().prompt.forward_response_format and isinstance(body.get("response_format"), dict):
+            kwargs["response_format"] = body["response_format"]
         # W17: a trailing partial answer is continued, not closed and answered again
         if continues_final(body, messages):
             kwargs.update(add_generation_prompt=False, continue_final_message=True)
@@ -12799,7 +12802,11 @@ class Handler(BaseHTTPRequestHandler):
                 sup.req.max_tokens = max_new
             # the counts SP1 closes the block at, for a drafted block to stop at as at the budget
             think_watch = (routed, *sp4_caps) if sup is not None else ()
-            think = ThinkBudget(tok, budget, phrase=_think_close(), arms=arms, watch=think_watch)
+            _tc_mode, _tc_name = compat.tool_choice(body)
+            think = (tok.make_think_budget(budget, phrase=_think_close(), arms=arms, watch=think_watch,
+                                           tool_name=_tc_name if _tc_mode == "function" else None)
+                     if hasattr(tok, "make_think_budget")
+                     else ThinkBudget(tok, budget, phrase=_think_close(), arms=arms, watch=think_watch))
             _watch_sync(sup, think)                    # 3.3: the supervisor's own close counts
             rec.live_refs = (think, None)              # read by the live sampler
             prompt_ids = prompt.tolist()
@@ -13030,8 +13037,12 @@ class Handler(BaseHTTPRequestHandler):
                         # are generated one after another, and never replayed from the cache.
                         pstop = (PatternStop(*STATE["pattern_stop"])
                                  if STATE.get("pattern_stop") else None)
-                        think = ThinkBudget(tok, budget, phrase=_think_close(), arms=arms,
-                                            watch=think_watch)
+                        think = (tok.make_think_budget(budget, phrase=_think_close(), arms=arms,
+                                                       watch=think_watch,
+                                                       tool_name=_tc_name if _tc_mode == "function" else None)
+                                 if hasattr(tok, "make_think_budget")
+                                 else ThinkBudget(tok, budget, phrase=_think_close(), arms=arms,
+                                                  watch=think_watch))
                         _watch_sync(sup, think)
                         rec.live_refs = (think, None)
                         lpr = lp_mod.Recorder(lp_top) if lp_top is not None else None
@@ -13047,7 +13058,8 @@ class Handler(BaseHTTPRequestHandler):
                                     if ns_tguard is not None else None))
                     ns_off_mode = bool(client.off) and not in_think
                     ns_split = (Reasoning(fmt, in_think=in_think, boundary=fmt_boundary,
-                                          self_open=_spec().reasoning.opens_itself or ns_off_mode)
+                                          self_open=_spec().reasoning.opens_itself or ns_off_mode,
+                                          multi=_spec().reasoning.multi_think)
                                 if ns_tguard is not None else None)
                     try:
                         for t in source:
@@ -13104,8 +13116,11 @@ class Handler(BaseHTTPRequestHandler):
                             rcache.put(rkey, ids, prompt_ids)
                     if shadow_key is not None and not ci:
                         shadow_svc.end_turn(shadow_key, ids)       # SR1
-                    text = (tok.make_detokenizer(skip_special_tokens=True, in_think=in_think).flush(ids)
-                            if hasattr(tok, "make_detokenizer") else tok.decode(ids, skip_special_tokens=True))
+                    det_ns = (tok.make_detokenizer(skip_special_tokens=True, in_think=in_think)
+                              if hasattr(tok, "make_detokenizer") else None)
+                    ch_segs = det_ns.flush_channels(ids) if (det_ns is not None and hasattr(det_ns, "flush_channels")) else None
+                    text = ("".join(seg for _, seg in ch_segs) if ch_segs is not None
+                            else (det_ns.flush(ids) if det_ns is not None else tok.decode(ids, skip_special_tokens=True)))
                     if (pstop is not None and pstop.hit) or ns_tloop is not None:
                         finish = "stop"
                     else:
@@ -13126,36 +13141,68 @@ class Handler(BaseHTTPRequestHandler):
                     if parse_calls:
                         # Only the answer can call a tool: a call the model writes inside
                         # its reasoning is a thought about calling, not a call.
-                        head, answer = _reasoning_head(text, in_think)
                         ended = bool(ids) and ids[-1] in eos
-                        answer = rewrite_native(answer, _tool_format(), eos=ended)  # SRV-425
-                        if sup is not None and sup.holds_calls and last_choice:
-                            # SP3: the held calls as the checks decided; what came before a
-                            # regeneration (`sup.cuts`, in tokens) lost its blocks
-                            cuts = [len(tok.make_detokenizer(skip_special_tokens=True, in_think=in_think).flush(ids[:k])
-                                        if hasattr(tok, "make_detokenizer")
-                                        else tok.decode(ids[:k], skip_special_tokens=True)) - len(head)
-                                    for k in sup.cuts]
-                            answer, calls = _sp3_calls(sup, answer, ended, tool_names or None,
-                                                       tool_types, [c for c in cuts if c >= 0],
-                                                       stopped=cut)
-                        else:
-                            answer, calls = parse_tool_calls(answer, names=tool_names or None,
-                                                             eos=ended, types=tool_types)
+                        if ch_segs is not None and not (sup is not None and sup.holds_calls and last_choice):
+                            # Channel-isolated detokenizer: parse tool blocks ONLY in explicit `"tool"`
+                            # segments so literal markup in `"plain"` or `"think"` channels stays verbatim.
+                            rebuilt: list[str] = []
+                            for kind, seg in ch_segs:
+                                if kind == "tool":
+                                    rew = rewrite_native(seg, _tool_format(), eos=ended)
+                                    rem, seg_calls = parse_tool_calls(rew, names=tool_names or None,
+                                                                      eos=ended, types=tool_types)
+                                    calls.extend(seg_calls)
+                                    if rem:
+                                        rebuilt.append(rem)
+                                else:
+                                    rebuilt.append(seg)
+                            text = "".join(rebuilt)
+                            if answer_side:
+                                text, cut = answer_stops(text, stops, in_think)
+                            else:
+                                text, cut = _apply_stops(text, stops)
                             if sup is not None and last_choice and not sup.checked and calls:
-                                # shadow: an answer cut short is still checked, and journaled
                                 sup.check_answer(calls, final=True)
-                        if calls and tool_schemas:
-                            calls, renamed = callrepair.repair_calls(calls, tool_schemas, tool_types)
-                            _call_repairs(cid, sup, renamed)
-                        if refuse_calls and calls:
-                            _refused(plan, cid, calls)
-                            calls = []
-                        if max_calls is not None and len(calls) > max_calls:
-                            calls, dropped = calls[:max_calls], len(calls) - max_calls
-                        text = head + answer
-                        if calls and finish == "stop":
-                            finish = "tool_calls"
+                            if calls and tool_schemas:
+                                calls, renamed = callrepair.repair_calls(calls, tool_schemas, tool_types)
+                                _call_repairs(cid, sup, renamed)
+                            if refuse_calls and calls:
+                                _refused(plan, cid, calls)
+                                calls = []
+                            if max_calls is not None and len(calls) > max_calls:
+                                calls, dropped = calls[:max_calls], len(calls) - max_calls
+                            if calls and finish == "stop":
+                                finish = "tool_calls"
+                        else:
+                            head, answer = _reasoning_head(text, in_think)
+                            answer = rewrite_native(answer, _tool_format(), eos=ended)  # SRV-425
+                            if sup is not None and sup.holds_calls and last_choice:
+                                # SP3: the held calls as the checks decided; what came before a
+                                # regeneration (`sup.cuts`, in tokens) lost its blocks
+                                cuts = [len(tok.make_detokenizer(skip_special_tokens=True, in_think=in_think).flush(ids[:k])
+                                            if hasattr(tok, "make_detokenizer")
+                                            else tok.decode(ids[:k], skip_special_tokens=True)) - len(head)
+                                        for k in sup.cuts]
+                                answer, calls = _sp3_calls(sup, answer, ended, tool_names or None,
+                                                           tool_types, [c for c in cuts if c >= 0],
+                                                           stopped=cut)
+                            else:
+                                answer, calls = parse_tool_calls(answer, names=tool_names or None,
+                                                                 eos=ended, types=tool_types)
+                                if sup is not None and last_choice and not sup.checked and calls:
+                                    # shadow: an answer cut short is still checked, and journaled
+                                    sup.check_answer(calls, final=True)
+                            if calls and tool_schemas:
+                                calls, renamed = callrepair.repair_calls(calls, tool_schemas, tool_types)
+                                _call_repairs(cid, sup, renamed)
+                            if refuse_calls and calls:
+                                _refused(plan, cid, calls)
+                                calls = []
+                            if max_calls is not None and len(calls) > max_calls:
+                                calls, dropped = calls[:max_calls], len(calls) - max_calls
+                            text = head + answer
+                            if calls and finish == "stop":
+                                finish = "tool_calls"
                     if (pstop is not None and pstop.hit) or ns_tloop is not None:
                         text += GUARD_MARKER
                     if sup is not None and sup.gave_up and last_choice:
@@ -13200,7 +13247,8 @@ class Handler(BaseHTTPRequestHandler):
                         moved = off_full(d["text"], fmt) if off_mode else None
                         content, reasoning = moved if moved is not None else split_full(
                             d["text"], fmt, in_think=in_think,
-                            self_open=_spec().reasoning.opens_itself or off_mode)
+                            self_open=_spec().reasoning.opens_itself or off_mode,
+                            multi=_spec().reasoning.multi_think)
                         if plan is not None and plan.active:
                             content, n_stray = drop_stray_close(content, fmt, in_think)  # SRV-187
                             if n_stray and plan.row is not None:
@@ -13266,7 +13314,9 @@ class Handler(BaseHTTPRequestHandler):
                    else Detokenizer(lambda seq: tok.decode(seq, skip_special_tokens=True)))
             off_mode = bool(client.off) and not in_think
             split = Reasoning(fmt, in_think=in_think, boundary=fmt_boundary,
-                              self_open=_spec().reasoning.opens_itself or off_mode)
+                              self_open=_spec().reasoning.opens_itself or off_mode,
+                              multi=_spec().reasoning.multi_think)
+            has_ch = hasattr(det, "push_channels")
             # #93: thinking off, the model's own lone `</think>` before its answer is not sent
             offc = [OffClose() if off_mode else None]
             # a tail that could still become a stop string waits until it does or cannot;
@@ -13364,19 +13414,19 @@ class Handler(BaseHTTPRequestHandler):
                 for field, piece in pairs:
                     if not piece:
                         continue
-                    if offc[0] is not None and field == "content" and not split.in_think:
+                    if offc[0] is not None and field in ("content", "plain") and not split.in_think:
                         piece = offc[0].push(piece)      # #93: the lone tag of a thinking-off answer
                         if not piece:
                             continue
-                    if stray[0] is not None and field == "content" and not split.in_think:
+                    if stray[0] is not None and field in ("content", "plain") and not split.in_think:
                         piece = stray[0].push(piece)     # SRV-187: no bare `</think>` line
                         if not piece:
                             continue
-                    if mf[0] is not None and field == "content" and not split.in_think:
+                    if mf[0] is not None and field in ("content", "plain") and not split.in_think:
                         piece = mf[0].feed(piece)        # a memory block stays on the server
                         if not piece:
                             continue
-                    if held and field == "content" and not split.in_think:
+                    if held and field in ("content", "plain") and not split.in_think:
                         say_held()                       # right after the block closed
                     if opener and field != "reasoning":
                         piece = opener.pop() + piece
@@ -13600,13 +13650,35 @@ class Handler(BaseHTTPRequestHandler):
                     if t in eos:
                         finish = "stop"
                         break
-                    piece = det.push(ids)
-                    if not piece:
-                        continue                   # a byte-level token that is not a character yet
-                    if astop is not None:
-                        send(astop.push(split.push(piece)))
+                    if has_ch:
+                        ch_items = det.push_channels(ids)
+                        if not ch_items:
+                            continue
+                        for ckind, cpiece in ch_items:
+                            if ckind == "plain":
+                                if astop is not None:
+                                    parts = [(("plain" if f == "content" else f), s)
+                                             for f, s in astop.push([("content", cpiece)])]
+                                    send(parts)
+                                else:
+                                    sp = stopper.push(cpiece)
+                                    if sp:
+                                        send([("plain", sp)])
+                            else:
+                                if astop is not None:
+                                    send(astop.push(split.push(cpiece)))
+                                else:
+                                    send(split.push(stopper.push(cpiece)))
+                            if stopper.hit:
+                                break
                     else:
-                        send(split.push(stopper.push(piece)))
+                        piece = det.push(ids)
+                        if not piece:
+                            continue                   # a byte-level token that is not a character yet
+                        if astop is not None:
+                            send(astop.push(split.push(piece)))
+                        else:
+                            send(split.push(stopper.push(piece)))
                     if stopper.hit:
                         finish, cut = "stop", True
                         break
@@ -13638,7 +13710,26 @@ class Handler(BaseHTTPRequestHandler):
                 if bar is not None and bar.live:
                     bar_close()                          # no token at all
                 if not cut:
-                    if astop is not None:
+                    if has_ch:
+                        for ckind, cpiece in det.flush_channels(ids):
+                            if ckind == "plain":
+                                if astop is not None:
+                                    send([(("plain" if f == "content" else f), s)
+                                          for f, s in astop.push([("content", cpiece)])])
+                                else:
+                                    sp = stopper.push(cpiece)
+                                    if sp:
+                                        send([("plain", sp)])
+                            else:
+                                if astop is not None:
+                                    send(astop.push(split.push(cpiece)))
+                                else:
+                                    send(split.push(stopper.push(cpiece)))
+                        if astop is not None:
+                            send(astop.push(split.finish()) + astop.finish())
+                        else:
+                            send(split.push(stopper.finish()) + split.finish())
+                    elif astop is not None:
                         send(astop.push(split.push(det.flush(ids))) + astop.finish())
                     else:
                         send(split.push(stopper.push(det.flush(ids)) + stopper.finish()))

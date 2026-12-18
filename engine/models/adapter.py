@@ -141,6 +141,8 @@ class ReasoningSpec:
     close: str | None = None
     # SRV-899: how its template takes an effort level, and its own server default
     effort: EffortSpec = field(default_factory=EffortSpec)
+    # Optional multi-block reasoning: subsequent `<think>...</think>` blocks in the same turn are split too.
+    multi_think: bool = False
 
 
 @dataclass(frozen=True)
@@ -151,6 +153,8 @@ class PromptSpec:
     # of them is joined into one, and one after the conversation began is refused (400). False: the template
     # renders system and developer messages where they stand, with their own role
     system_first: bool = True
+    # Forward validated top-level `response_format` dicts to `apply_chat_template(..., response_format=...)`.
+    forward_response_format: bool = False
 
 
 @dataclass(frozen=True)

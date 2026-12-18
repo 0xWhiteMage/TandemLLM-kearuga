@@ -350,6 +350,13 @@ GOLDEN_FP4 = {
     # SequentialMTPHead (KV-only prime, isolated packed graph set, coupled pick, NVFP4 draft head), Split-V
     # dense_keyed_draws, 30L Pixtral vision (native interleaved complex 2D RoPE + PatchMerger), and bracket_args tools.
     "nemochonk": "f6eae0aaaa6c1efa6c858282ebc5ed6594a4ee2389a7c450b36e449474198c5e",
+    # Muse Glimmer 1.5 (meta-models/Muse-Glimmer-1.5-30B-NVFP4 + BF16 + EXL3-SC mul1): declarative description over
+    # shared ops/passes/serving with sandwich-norm MuseResidual (weightless pow embed/qk norms, centered rsqrt 1e-5/1e-8
+    # per-layer norms, uncentered pow final norm), 52L 3:1 SWA-2048/Global-NoPE gated GQA (32Q/2KV D=128, qk_scale 3.87),
+    # ModelOpt NVFP4 static_w4a4 MLP + strict W4A16 attention/embed/true-FP32 softcapped lm_head, EXL3 mul1 support,
+    # declarative MuseTapOp + 5L DFlash-2 assistant with grouped dynamic causal conv & rank-256 CandidateSelector,
+    # 24L ViT-G/14 vision (use_ij_pos_encoding=True), ATEM XML tool format, and recipient-channel automaton.
+    "muse_glimmer": "97ad82022611db0da2689a92e4add9e3a8b0c04ee75b894311af48d082b473d7",
 }
 #: adapters the refactor may move once (the coordinator's OK, 2026-10-22): Flint's knobs leave the shared
 #: table and its kernels take the generic launch option
@@ -519,7 +526,7 @@ def test_one_package_moves_only_its_dependents():
 
 #: what a shared module may not name in code: models, families, tool formats, model-only switches
 WORDS = re.compile(r"flint|lfm|liquid|nemotron|flashnext|flash_next|ornith|qwen3_5|qwen4_exp|qwen"
-                   r"|argkey|pythonic|self_think", re.I)
+                   r"|argkey|pythonic|self_think|muse_glimmer|museglimmer|atem_xml", re.I)
 #: the product's own namespace, which is not a model: QWEN38_* settings, ~/.qwen38-spark-engine
 NAMESPACE = re.compile(r"qwen38", re.I)
 #: the engine's shared modules (ENG-413 WP14: TandemApp's code is TandemApp's to lint)
@@ -703,7 +710,7 @@ def test_family_knobs_live_in_their_package():
 #: SRV-905, SRV-907: the conversation cache's capabilities (engine/models/adapter.py `Capabilities`) and the
 #: family packages that set them. The shared caching code (engine/cache.py, server/app.py) takes their branches
 #: only for these; every other family's caching is pinned byte for byte (tests/test_resident_pinned.py)
-CACHE_CAPS = {"chat_first": {"hy4_flash"}, "head_mark": {"hy4_flash"}, "grid_only": {"lingsante", "nemochonk"}}
+CACHE_CAPS = {"chat_first": {"hy4_flash"}, "head_mark": {"hy4_flash"}, "grid_only": {"lingsante", "muse_glimmer", "nemochonk"}}
 
 
 def test_the_cache_capabilities_are_their_families():

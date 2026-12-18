@@ -132,11 +132,14 @@ class Reasoning:
     still grow into one is held back until it either becomes the tag or cannot.
     """
 
-    def __init__(self, fmt: str = "tags", *, in_think: bool = True, boundary: str = "", self_open: bool = False):
+    def __init__(self, fmt: str = "tags", *, in_think: bool = True, boundary: str = "",
+                 self_open: bool = False, multi: bool = False):
         if fmt not in FORMATS:
             raise ValueError(f"reasoning_format must be one of {FORMATS}, not {fmt!r}")
         self.fmt = fmt
         self.in_think = bool(in_think)
+        self.multi = bool(multi)
+        self._open_pending = ""
         # a model that opens its own reasoning block (Flint: its template opens none and the model writes
         # `<think>` when it decides to reason): the answer's first characters are held until they are the
         # tag (the block opens here, the tag dropped where the format drops it) or cannot be (content)
@@ -188,6 +191,8 @@ class Reasoning:
         if not self.splits and self.in_think:
             return self._tagged(piece)
         if not self.splits or not self.in_think:
+            if self.multi:
+                return self._scan_open(piece)
             if self._strip_lead:
                 piece = piece.lstrip("\n")
                 if not piece:
@@ -208,7 +213,7 @@ class Reasoning:
                     out.append(("reasoning", head))
                 out.append(("tagged", head + CLOSE_THINK))
                 if tail:
-                    out.append(("content", tail))
+                    out.extend(self.push(tail) if self.multi else [("content", tail)])
                 return out
             if head:
                 out.extend(self._reasoning(head))
@@ -218,7 +223,7 @@ class Reasoning:
             tail = tail.lstrip("\n")
             if tail:
                 self._strip_lead = False
-                out.append(("content", tail))
+                out.extend(self.push(tail) if self.multi else [("content", tail)])
             return out
         hold = _tag_prefix_len(buf)
         if hold:
@@ -226,6 +231,34 @@ class Reasoning:
         if buf:
             out.extend(self._reasoning(buf))
         return out
+
+    def _scan_open(self, piece: str) -> list[tuple[str, str]]:
+        """Multi-block mode outside thinking: scan content for subsequent `<think>` blocks."""
+        buf = self._open_pending + piece
+        self._open_pending = ""
+        if self._strip_lead:
+            buf = buf.lstrip("\n")
+            if not buf:
+                return []
+            self._strip_lead = False
+        idx = buf.find(OPEN_THINK)
+        if idx >= 0:
+            out: list[tuple[str, str]] = []
+            if idx > 0:
+                out.append(("content", buf[:idx]))
+            self.in_think = True
+            rest = buf[idx + len(OPEN_THINK):]
+            if self.fmt in ("tags", "both"):
+                out.append(("tagged", OPEN_THINK))
+            else:
+                rest = rest.lstrip("\n")
+            if rest:
+                out.extend(self.push(rest))
+            return out
+        hold = _open_prefix_len(buf)
+        if hold:
+            buf, self._open_pending = buf[:len(buf) - hold], buf[len(buf) - hold:]
+        return [("content", buf)] if buf else []
 
     def _tagged(self, piece: str) -> list[tuple[str, str]]:
         """`tags` inside the block: everything goes out now, the block's part labelled `tagged`."""
@@ -238,7 +271,7 @@ class Reasoning:
         self.in_think, self._tail = False, ""
         out = [("tagged", piece[:cut])] if cut > 0 else []
         if piece[cut:]:
-            out.append(("content", piece[cut:]))
+            out.extend(self.push(piece[cut:]) if self.multi else [("content", piece[cut:])])
         return out
 
     def _reasoning(self, text: str) -> list[tuple[str, str]]:
@@ -260,13 +293,17 @@ class Reasoning:
 
     def finish(self) -> list[tuple[str, str]]:
         """Whatever is still held back when the generation ends: it never became a tag."""
+        out: list[tuple[str, str]] = []
         if self._lead:
             rest, self._lead = self._lead, None
-            return [("content", rest)]
-        if not self.pending:
-            return []
-        rest, self.pending = self.pending, ""
-        return self._reasoning(rest) if self.in_think else [("content", rest)]
+            out.append(("content", rest))
+        if self._open_pending:
+            rest, self._open_pending = self._open_pending, ""
+            out.append(("content", rest))
+        if self.pending:
+            rest, self.pending = self.pending, ""
+            out.extend(self._reasoning(rest) if self.in_think else [("content", rest)])
+        return out
 
 
 class StopStrings:
@@ -402,8 +439,17 @@ def _tag_prefix_len(text: str) -> int:
     return 0
 
 
+def _open_prefix_len(text: str) -> int:
+    """How many trailing characters of `text` could still grow into `<think>`."""
+    n = min(len(text), len(OPEN_THINK) - 1)
+    for k in range(n, 0, -1):
+        if OPEN_THINK.startswith(text[-k:]):
+            return k
+    return 0
+
+
 def split_full(text: str, fmt: str = "tags", *, in_think: bool = True,
-               self_open: bool = False) -> tuple[str, str | None]:
+               self_open: bool = False, multi: bool = False) -> tuple[str, str | None]:
     """The whole generation as `(content, reasoning_content)`, for a non-streamed answer.
 
     The same three formats as `Reasoning`, and the same reason the opening tag is put back: the
@@ -412,6 +458,19 @@ def split_full(text: str, fmt: str = "tags", *, in_think: bool = True,
     """
     if fmt not in FORMATS:
         raise ValueError(f"reasoning_format must be one of {FORMATS}, not {fmt!r}")
+    if multi:
+        r = Reasoning(fmt, in_think=in_think, self_open=self_open, multi=True)
+        parts = r.push(text) + r.finish()
+        c_parts: list[str] = []
+        r_parts: list[str] = []
+        if in_think and fmt in ("tags", "both"):
+            c_parts.append(OPEN_THINK + "\n")
+        for fld, seg in parts:
+            if fld == "reasoning":
+                r_parts.append(seg)
+            else:
+                c_parts.append(seg)
+        return "".join(c_parts), ("".join(r_parts) if r_parts else None)
     if not in_think and self_open and text.lstrip().startswith(OPEN_THINK):
         if fmt == "tags":
             return text, None

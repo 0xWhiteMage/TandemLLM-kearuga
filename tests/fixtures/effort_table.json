@@ -94325,6 +94325,3610 @@
     "[think] <cid> client budget 0 (thinking.type), in force none, answer reserve 2048 of 32768 -> cap 30716"
    ]
   },
+  "muse_glimmer|enable_thinking=false|default=-|limit=2048": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|enable_thinking=false|default=-|limit=32768": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|enable_thinking=false|default=low|limit=2048": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|enable_thinking=false|default=low|limit=32768": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|enable_thinking=false|default=medium|limit=2048": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|enable_thinking=false|default=medium|limit=32768": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|enable_thinking=false|default=off|limit=2048": {
+   "budget": 0,
+   "calls": 1,
+   "calls_sha": "d16bf2829460416a",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|enable_thinking=false|default=off|limit=32768": {
+   "budget": 0,
+   "calls": 1,
+   "calls_sha": "d16bf2829460416a",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|enable_thinking=false|default=xhigh|limit=2048": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|enable_thinking=false|default=xhigh|limit=32768": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=dict|default=-|limit=2048": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=dict|default=-|limit=32768": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=dict|default=low|limit=2048": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=dict|default=low|limit=32768": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=dict|default=medium|limit=2048": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=dict|default=medium|limit=32768": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=dict|default=off|limit=2048": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=dict|default=off|limit=32768": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=dict|default=xhigh|limit=2048": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=dict|default=xhigh|limit=32768": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=high|default=-|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (chat_template_kwargs.reasoning_effort), in force 16384, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=high|default=-|limit=32768": {
+   "budget": 16384,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (chat_template_kwargs.reasoning_effort), in force 16384, answer reserve 2048 of 32768 -> cap 16384"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=high|default=low|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (chat_template_kwargs.reasoning_effort), in force 16384, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=high|default=low|limit=32768": {
+   "budget": 16384,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (chat_template_kwargs.reasoning_effort), in force 16384, answer reserve 2048 of 32768 -> cap 16384"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=high|default=medium|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (chat_template_kwargs.reasoning_effort), in force 16384, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=high|default=medium|limit=32768": {
+   "budget": 16384,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (chat_template_kwargs.reasoning_effort), in force 16384, answer reserve 2048 of 32768 -> cap 16384"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=high|default=off|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (chat_template_kwargs.reasoning_effort), in force 16384, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=high|default=off|limit=32768": {
+   "budget": 16384,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (chat_template_kwargs.reasoning_effort), in force 16384, answer reserve 2048 of 32768 -> cap 16384"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=high|default=xhigh|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (chat_template_kwargs.reasoning_effort), in force 16384, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=high|default=xhigh|limit=32768": {
+   "budget": 16384,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (chat_template_kwargs.reasoning_effort), in force 16384, answer reserve 2048 of 32768 -> cap 16384"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=list|default=-|limit=2048": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=list|default=-|limit=32768": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=list|default=low|limit=2048": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=list|default=low|limit=32768": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=list|default=medium|limit=2048": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=list|default=medium|limit=32768": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=list|default=off|limit=2048": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=list|default=off|limit=32768": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=list|default=xhigh|limit=2048": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=list|default=xhigh|limit=32768": {
+   "budget": null,
+   "calls": 0,
+   "calls_sha": "4f53cda18c2baa0c",
+   "kwargs": {},
+   "max_new": null,
+   "monitor": null,
+   "prompt_len": 0,
+   "prompt_sha": "4f53cda18c2baa0c",
+   "status": "400",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=low|default=-|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=low|default=-|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=low|default=low|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=low|default=low|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=low|default=medium|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=low|default=medium|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=low|default=off|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=low|default=off|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=low|default=xhigh|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=low|default=xhigh|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=max|default=-|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=max|default=-|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=max|default=low|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=max|default=low|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=max|default=medium|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=max|default=medium|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=max|default=off|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=max|default=off|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=max|default=xhigh|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=max|default=xhigh|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=medium|default=-|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (chat_template_kwargs.reasoning_effort), in force 8192, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=medium|default=-|limit=32768": {
+   "budget": 8192,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (chat_template_kwargs.reasoning_effort), in force 8192, answer reserve 2048 of 32768 -> cap 8192"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=medium|default=low|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (chat_template_kwargs.reasoning_effort), in force 8192, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=medium|default=low|limit=32768": {
+   "budget": 8192,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (chat_template_kwargs.reasoning_effort), in force 8192, answer reserve 2048 of 32768 -> cap 8192"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=medium|default=medium|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (chat_template_kwargs.reasoning_effort), in force 8192, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=medium|default=medium|limit=32768": {
+   "budget": 8192,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (chat_template_kwargs.reasoning_effort), in force 8192, answer reserve 2048 of 32768 -> cap 8192"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=medium|default=off|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (chat_template_kwargs.reasoning_effort), in force 8192, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=medium|default=off|limit=32768": {
+   "budget": 8192,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (chat_template_kwargs.reasoning_effort), in force 8192, answer reserve 2048 of 32768 -> cap 8192"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=medium|default=xhigh|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (chat_template_kwargs.reasoning_effort), in force 8192, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=medium|default=xhigh|limit=32768": {
+   "budget": 8192,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (chat_template_kwargs.reasoning_effort), in force 8192, answer reserve 2048 of 32768 -> cap 8192"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=minimal|default=-|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=minimal|default=-|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=minimal|default=low|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=minimal|default=low|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=minimal|default=medium|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=minimal|default=medium|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=minimal|default=off|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=minimal|default=off|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=minimal|default=xhigh|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=minimal|default=xhigh|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (chat_template_kwargs.reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=none|default=-|limit=2048": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=none|default=-|limit=32768": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=none|default=low|limit=2048": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=none|default=low|limit=32768": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=none|default=medium|limit=2048": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=none|default=medium|limit=32768": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=none|default=off|limit=2048": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=none|default=off|limit=32768": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=none|default=xhigh|limit=2048": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=none|default=xhigh|limit=32768": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|kwargs.reasoning_effort=xhigh|default=-|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=xhigh|default=-|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=xhigh|default=low|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=xhigh|default=low|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=xhigh|default=medium|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=xhigh|default=medium|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=xhigh|default=off|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=xhigh|default=off|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=xhigh|default=xhigh|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|kwargs.reasoning_effort=xhigh|default=xhigh|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (chat_template_kwargs.reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|max_reasoning_tokens=512|default=-|limit=2048": {
+   "budget": 512,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 512 (max_reasoning_tokens), in force 512, answer reserve 512 of 2048 -> cap 512"
+   ]
+  },
+  "muse_glimmer|max_reasoning_tokens=512|default=-|limit=32768": {
+   "budget": 512,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 512 (max_reasoning_tokens), in force 512, answer reserve 2048 of 32768 -> cap 512"
+   ]
+  },
+  "muse_glimmer|max_reasoning_tokens=512|default=low|limit=2048": {
+   "budget": 512,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 512 (max_reasoning_tokens), in force 512, answer reserve 512 of 2048 -> cap 512"
+   ]
+  },
+  "muse_glimmer|max_reasoning_tokens=512|default=low|limit=32768": {
+   "budget": 512,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 512 (max_reasoning_tokens), in force 512, answer reserve 2048 of 32768 -> cap 512"
+   ]
+  },
+  "muse_glimmer|max_reasoning_tokens=512|default=medium|limit=2048": {
+   "budget": 512,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 512 (max_reasoning_tokens), in force 512, answer reserve 512 of 2048 -> cap 512"
+   ]
+  },
+  "muse_glimmer|max_reasoning_tokens=512|default=medium|limit=32768": {
+   "budget": 512,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 512 (max_reasoning_tokens), in force 512, answer reserve 2048 of 32768 -> cap 512"
+   ]
+  },
+  "muse_glimmer|max_reasoning_tokens=512|default=off|limit=2048": {
+   "budget": 512,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 512 (max_reasoning_tokens), in force 512, answer reserve 512 of 2048 -> cap 512"
+   ]
+  },
+  "muse_glimmer|max_reasoning_tokens=512|default=off|limit=32768": {
+   "budget": 512,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 512 (max_reasoning_tokens), in force 512, answer reserve 2048 of 32768 -> cap 512"
+   ]
+  },
+  "muse_glimmer|max_reasoning_tokens=512|default=xhigh|limit=2048": {
+   "budget": 512,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 512 (max_reasoning_tokens), in force 512, answer reserve 512 of 2048 -> cap 512"
+   ]
+  },
+  "muse_glimmer|max_reasoning_tokens=512|default=xhigh|limit=32768": {
+   "budget": 512,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 512 (max_reasoning_tokens), in force 512, answer reserve 2048 of 32768 -> cap 512"
+   ]
+  },
+  "muse_glimmer|nothing|default=-|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> server default xhigh: cap 0",
+    "[think] <cid> answer reserve 512 of 2048, in force none -> cap 1492"
+   ]
+  },
+  "muse_glimmer|nothing|default=-|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> server default xhigh: cap 0",
+    "[think] <cid> answer reserve 2048 of 32768, in force none -> cap 30676"
+   ]
+  },
+  "muse_glimmer|nothing|default=low|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> server default xhigh: cap 0",
+    "[think] <cid> answer reserve 512 of 2048, in force none -> cap 1492"
+   ]
+  },
+  "muse_glimmer|nothing|default=low|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> server default xhigh: cap 0",
+    "[think] <cid> answer reserve 2048 of 32768, in force none -> cap 30676"
+   ]
+  },
+  "muse_glimmer|nothing|default=medium|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> server default xhigh: cap 0",
+    "[think] <cid> answer reserve 512 of 2048, in force none -> cap 1492"
+   ]
+  },
+  "muse_glimmer|nothing|default=medium|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> server default xhigh: cap 0",
+    "[think] <cid> answer reserve 2048 of 32768, in force none -> cap 30676"
+   ]
+  },
+  "muse_glimmer|nothing|default=off|limit=2048": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|nothing|default=off|limit=32768": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|nothing|default=xhigh|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> server default xhigh: cap 0",
+    "[think] <cid> answer reserve 512 of 2048, in force none -> cap 1492"
+   ]
+  },
+  "muse_glimmer|nothing|default=xhigh|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> server default xhigh: cap 0",
+    "[think] <cid> answer reserve 2048 of 32768, in force none -> cap 30676"
+   ]
+  },
+  "muse_glimmer|reasoning.enabled|default=-|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning.enabled), in force 8192, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning.enabled|default=-|limit=32768": {
+   "budget": 8192,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning.enabled), in force 8192, answer reserve 2048 of 32768 -> cap 8192"
+   ]
+  },
+  "muse_glimmer|reasoning.enabled|default=low|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning.enabled), in force 8192, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning.enabled|default=low|limit=32768": {
+   "budget": 8192,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning.enabled), in force 8192, answer reserve 2048 of 32768 -> cap 8192"
+   ]
+  },
+  "muse_glimmer|reasoning.enabled|default=medium|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning.enabled), in force 8192, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning.enabled|default=medium|limit=32768": {
+   "budget": 8192,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning.enabled), in force 8192, answer reserve 2048 of 32768 -> cap 8192"
+   ]
+  },
+  "muse_glimmer|reasoning.enabled|default=off|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning.enabled), in force 8192, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning.enabled|default=off|limit=32768": {
+   "budget": 8192,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning.enabled), in force 8192, answer reserve 2048 of 32768 -> cap 8192"
+   ]
+  },
+  "muse_glimmer|reasoning.enabled|default=xhigh|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning.enabled), in force 8192, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning.enabled|default=xhigh|limit=32768": {
+   "budget": 8192,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning.enabled), in force 8192, answer reserve 2048 of 32768 -> cap 8192"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=high|default=-|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (reasoning_effort), in force 16384, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=high|default=-|limit=32768": {
+   "budget": 16384,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (reasoning_effort), in force 16384, answer reserve 2048 of 32768 -> cap 16384"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=high|default=low|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (reasoning_effort), in force 16384, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=high|default=low|limit=32768": {
+   "budget": 16384,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (reasoning_effort), in force 16384, answer reserve 2048 of 32768 -> cap 16384"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=high|default=medium|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (reasoning_effort), in force 16384, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=high|default=medium|limit=32768": {
+   "budget": 16384,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (reasoning_effort), in force 16384, answer reserve 2048 of 32768 -> cap 16384"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=high|default=off|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (reasoning_effort), in force 16384, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=high|default=off|limit=32768": {
+   "budget": 16384,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (reasoning_effort), in force 16384, answer reserve 2048 of 32768 -> cap 16384"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=high|default=xhigh|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (reasoning_effort), in force 16384, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=high|default=xhigh|limit=32768": {
+   "budget": 16384,
+   "calls": 3,
+   "calls_sha": "529b7421bfdb6bbc",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "high"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 16384 (reasoning_effort), in force 16384, answer reserve 2048 of 32768 -> cap 16384"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=low|default=-|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=low|default=-|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=low|default=low|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=low|default=low|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=low|default=medium|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=low|default=medium|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=low|default=off|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=low|default=off|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=low|default=xhigh|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=low|default=xhigh|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=max|default=-|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=max|default=-|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=max|default=low|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=max|default=low|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=max|default=medium|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=max|default=medium|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=max|default=off|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=max|default=off|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=max|default=xhigh|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=max|default=xhigh|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=medium|default=-|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning_effort), in force 8192, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=medium|default=-|limit=32768": {
+   "budget": 8192,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning_effort), in force 8192, answer reserve 2048 of 32768 -> cap 8192"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=medium|default=low|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning_effort), in force 8192, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=medium|default=low|limit=32768": {
+   "budget": 8192,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning_effort), in force 8192, answer reserve 2048 of 32768 -> cap 8192"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=medium|default=medium|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning_effort), in force 8192, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=medium|default=medium|limit=32768": {
+   "budget": 8192,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning_effort), in force 8192, answer reserve 2048 of 32768 -> cap 8192"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=medium|default=off|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning_effort), in force 8192, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=medium|default=off|limit=32768": {
+   "budget": 8192,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning_effort), in force 8192, answer reserve 2048 of 32768 -> cap 8192"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=medium|default=xhigh|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning_effort), in force 8192, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=medium|default=xhigh|limit=32768": {
+   "budget": 8192,
+   "calls": 3,
+   "calls_sha": "321a65dc55fdb543",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "medium"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 8192 (reasoning_effort), in force 8192, answer reserve 2048 of 32768 -> cap 8192"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=minimal|default=-|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=minimal|default=-|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=minimal|default=low|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=minimal|default=low|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=minimal|default=medium|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=minimal|default=medium|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=minimal|default=off|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=minimal|default=off|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=minimal|default=xhigh|limit=2048": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 512 of 2048 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=minimal|default=xhigh|limit=32768": {
+   "budget": 1024,
+   "calls": 3,
+   "calls_sha": "56c89baf49ef7381",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "low"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 1024 (reasoning_effort), in force 1024, answer reserve 2048 of 32768 -> cap 1024"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=none|default=-|limit=2048": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|reasoning_effort=none|default=-|limit=32768": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|reasoning_effort=none|default=low|limit=2048": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|reasoning_effort=none|default=low|limit=32768": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|reasoning_effort=none|default=medium|limit=2048": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|reasoning_effort=none|default=medium|limit=32768": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|reasoning_effort=none|default=off|limit=2048": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|reasoning_effort=none|default=off|limit=32768": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|reasoning_effort=none|default=xhigh|limit=2048": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|reasoning_effort=none|default=xhigh|limit=32768": {
+   "budget": 0,
+   "calls": 3,
+   "calls_sha": "9ae93466f78012c3",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": false,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 86,
+   "prompt_sha": "b250d429eafbb2f5",
+   "status": "200",
+   "think": []
+  },
+  "muse_glimmer|reasoning_effort=xhigh|default=-|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=xhigh|default=-|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=xhigh|default=low|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=xhigh|default=low|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=xhigh|default=medium|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=xhigh|default=medium|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=xhigh|default=off|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=xhigh|default=off|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=xhigh|default=xhigh|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|reasoning_effort=xhigh|default=xhigh|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (reasoning_effort), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|thinking.type=enabled|default=-|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (thinking.type), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|thinking.type=enabled|default=-|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (thinking.type), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|thinking.type=enabled|default=low|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (thinking.type), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|thinking.type=enabled|default=low|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (thinking.type), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|thinking.type=enabled|default=medium|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (thinking.type), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|thinking.type=enabled|default=medium|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (thinking.type), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|thinking.type=enabled|default=off|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (thinking.type), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|thinking.type=enabled|default=off|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (thinking.type), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
+  "muse_glimmer|thinking.type=enabled|default=xhigh|limit=2048": {
+   "budget": 1492,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 2048,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (thinking.type), in force none, answer reserve 512 of 2048 -> cap 1492"
+   ]
+  },
+  "muse_glimmer|thinking.type=enabled|default=xhigh|limit=32768": {
+   "budget": 30676,
+   "calls": 3,
+   "calls_sha": "3ea35f420fc38aad",
+   "kwargs": {
+    "add_generation_prompt": true,
+    "enable_thinking": true,
+    "reasoning_effort": "xhigh"
+   },
+   "max_new": 32768,
+   "monitor": false,
+   "prompt_len": 80,
+   "prompt_sha": "8ee064a5a06333f4",
+   "status": "200",
+   "think": [
+    "[think] <cid> client budget 0 (thinking.type), in force none, answer reserve 2048 of 32768 -> cap 30676"
+   ]
+  },
   "nemochonk|enable_thinking=false|default=-|limit=2048": {
    "budget": 0,
    "calls": 3,
