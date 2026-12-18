@@ -204,6 +204,17 @@ class MuseNVFP4Weight:
     product: str = "w4a16"       # "w4a16" | "static_w4a4" | "dynamic_w4a4"
     out_fp32: bool = False
     _fi_cache: object = field(default=None, repr=False)
+    _s2_float: float | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if self._s2_float is None and self.w_s2.numel() == 1:
+            self._s2_float = float(self.w_s2.detach().cpu().item())
+
+    @property
+    def s2_float(self) -> float:
+        if self._s2_float is None:
+            self._s2_float = float(self.w_s2.detach().cpu().item())
+        return self._s2_float
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -594,6 +605,17 @@ def load_muse_glimmer_weights(
         for sf in opened_files:
             del sf
 
+    # Pre-build FlashInfer swizzled NVFP4 scale tables once at load (never during CUDA graph capture).
+    if dev.type == "cuda":
+        from tools import k_muse_glimmer as KMG
+        for v in W.values():
+            if isinstance(v, MuseNVFP4Weight):
+                KMG.warmup_nvfp4_weight(v)
+            elif isinstance(v, list):
+                for p in v:
+                    if isinstance(p, MuseNVFP4Weight):
+                        KMG.warmup_nvfp4_weight(p)
+
     kind = "exl3" if exl3_dir else ("nvfp4-" + mode if isinstance(W["lm_head"], MuseNVFP4Weight) else "bf16")
     dt_s = time.perf_counter() - t0
     return LoadedMuseGlimmer(
@@ -633,6 +655,8 @@ def load_muse_assistant_weights(
     fc_nv = _pop_nvfp4_weight(raw, "fc", product="w4a16")
     W["fc"] = fc_nv if fc_nv is not None else raw.pop("fc.weight").contiguous()
     W["hidden_norm.weight"] = raw.pop("hidden_norm.weight").contiguous()
+    if "norm.weight" in raw:
+        W["norm.weight"] = raw.pop("norm.weight").contiguous()
 
     # Candidate selector (always BF16)
     W["candidate_selector.hidden_projection.weight"] = raw.pop("candidate_selector.hidden_projection.weight").contiguous()

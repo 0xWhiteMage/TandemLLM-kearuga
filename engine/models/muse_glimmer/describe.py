@@ -44,6 +44,7 @@ from engine.models.muse_glimmer.names import (
 from engine.models.muse_glimmer.spec import SERVE_SPEC
 from engine.models.muse_glimmer.tokenizer import load_tokenizer
 from engine.settings import SETTINGS as _S
+from tools import k_muse_glimmer as KMG
 
 BLOCK_ROWS = 32
 CHUNK_ROWS = 4096
@@ -78,6 +79,7 @@ MODULES = (
     "engine/models/muse_glimmer/tokenizer.py",
     "engine/models/muse_glimmer/vision.py",
     "engine/vision.py",
+    "tools/k_muse_glimmer.py",
 )
 
 CAPS = Capabilities(
@@ -148,15 +150,51 @@ class MuseNVFP4Format(Format):
         return isinstance(w, MuseNVFP4Weight)
 
     def bind(self, w: MuseNVFP4Weight, regime: str, device=None, rows: int | None = None) -> Product:
-        def run(x2: torch.Tensor, out: torch.Tensor | None = None, f32: bool = False):
-            y = w.matmul_ref(x2, mode=w.product, f32=bool(f32 or w.out_fp32))
-            return y if out is None else out.copy_(y)
+        dev = torch.device(device) if device is not None else w.device
+        fast_static = bool(
+            dev.type == "cuda"
+            and w.product == "static_w4a4"
+            and w.input_scale is not None
+            and w.w_s2.numel() == 1
+            and w.N % 128 == 0
+            and w.K % 128 == 0
+            and KMG._have_flashinfer_fp4()
+        )
+        fast_w4a16 = bool(
+            dev.type == "cuda"
+            and w.product == "w4a16"
+            and w.w_s2.numel() == 1
+            and w.K % 128 == 0
+            and KMG.HAVE_TRITON
+        )
+        if fast_static:
+            KMG.warmup_nvfp4_weight(w)
+
+            def run(x2: torch.Tensor, out: torch.Tensor | None = None, f32: bool = False):
+                y = KMG.nvfp4_static_w4a4(x2, w, out=None if f32 else out)
+                if f32:
+                    y = y.to(torch.float32)
+                    return y if out is None else out.copy_(y)
+                return y
+
+            launch_tag = "muse_nvfp4.fi_cutlass_w4a4"
+        elif fast_w4a16:
+            def run(x2: torch.Tensor, out: torch.Tensor | None = None, f32: bool = False):
+                return KMG.nvfp4_w4a16(x2, w, out=out, f32=bool(f32 or w.out_fp32))
+
+            launch_tag = "muse_nvfp4.sm121_w4a16"
+        else:
+            def run(x2: torch.Tensor, out: torch.Tensor | None = None, f32: bool = False):
+                y = w.matmul_ref(x2, mode=w.product, f32=bool(f32 or w.out_fp32))
+                return y if out is None else out.copy_(y)
+
+            launch_tag = f"muse_nvfp4.{w.product}_ref"
 
         props = Props(True, "R", regime == "chunk")
         return Product(
             run,
             props,
-            launches=(f"muse_nvfp4.{w.product}",),
+            launches=(launch_tag,),
             scalars={
                 "format": self.name,
                 "product": w.product,
@@ -210,7 +248,7 @@ class MuseResidual(Residual):
         eps = self.pre_eps
 
         def run(ctx, h):
-            return rms_norm_centered_rsqrt(h, norm, eps), None, h
+            return KMG.rms_centered_rsqrt(h, norm, eps), None, h
 
         return Step(self.name, f"{self.name}.open/{regime}", run, _R,
                     launches=("rms_centered_rsqrt",),
@@ -222,8 +260,7 @@ class MuseResidual(Residual):
         peps = self.post_eps
 
         def run(ctx, h, y, carry):
-            post = rms_norm_centered_rsqrt(y, post_norm, peps)
-            return (h + post).to(h.dtype)
+            return KMG.postnorm_res_add(h, y, post_norm, peps)
 
         return Step(self.name, f"{self.name}.close/{regime}", run, _R,
                     launches=("rms_postnorm_add",),
@@ -235,7 +272,7 @@ class MuseResidual(Residual):
         eps = self.pre_eps
 
         def run(ctx, h):
-            return rms_norm_uncentered_pow(h, norm, eps)
+            return KMG.rms_uncentered_pow(h, norm, eps)
 
         return Step(self.name, f"{self.name}.end/{regime}", run, _R,
                     launches=("rms_uncentered_pow",),
@@ -266,10 +303,9 @@ class MuseEmbedOp(Op):
         def run(ctx, tok=None):
             ids = lane_tokens(ctx) if tok is None else tok
             if isinstance(w, MuseNVFP4Weight):
-                raw = w.lookup_rows(ids, out_dtype=dt)
-            else:
-                raw = w.index_select(0, ids).to(dt)
-            return rms_norm_pow_weightless(raw, eps)
+                return KMG.nvfp4_embed_lookup(w, ids, eps=eps, out_dtype=dt)
+            raw = w.index_select(0, ids).to(dt)
+            return KMG.rms_pow_weightless(raw, eps)
 
         return [Step(
             self.name, f"{self.name}/{regime}", run, _R,
@@ -307,7 +343,7 @@ class MuseTapOp(Op):
                 if sink is None:
                     continue
                 if ctx.write:
-                    sink.record_chunk(tidx, int(p.state.length), h[p.sl])
+                    sink.record_rows_write(tidx, p.d["slot"], h[p.sl])
                 else:
                     sink.record_scratch(tidx, h[p.sl])
             return h
@@ -382,6 +418,21 @@ class MuseAttnOp(Op):
         self.wpos = f"wpos.{self.layer}"
         self.bk = f"bk.{self.layer}"
         self.bv = f"bv.{self.layer}"
+        self.cls_key = "attn"
+        self._max_len = 32768
+        self._rope_cos: torch.Tensor | None = None
+        self._rope_sin: torch.Tensor | None = None
+
+    def ctx_class(self, rows: int, cap: int) -> int:
+        return KMG.class_of(rows, cap)
+
+    def _get_rope(self, device: torch.device, min_len: int) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+        if self.rope_theta <= 0.0:
+            return None, None
+        need = max(self._max_len, int(min_len))
+        if self._rope_cos is None or self._rope_cos.device != device or self._rope_cos.shape[0] < need:
+            self._rope_cos, self._rope_sin = KMG.rope_tables_f32(need, self.D, self.rope_theta, device)
+        return self._rope_cos, self._rope_sin
 
     def weights(self) -> dict:
         out = {f"qkv_gate.{k}": v for k, v in self.qkv_gate.weights().items()}
@@ -458,6 +509,49 @@ class MuseAttnOp(Op):
     def _attend_rows_lane(self, p, qkvg_lane: torch.Tensor, *, write: bool) -> torch.Tensor:
         d, st = p.d, p.state
         M = int(qkvg_lane.shape[0])
+        if qkvg_lane.is_cuda and KMG.HAVE_TRITON and qkvg_lane.dtype == torch.bfloat16:
+            qd = self.hq * self.D
+            gate = qkvg_lane[:, -qd:]
+            pos = d["pos"]
+            slot = d["slot"]
+            cos, sin = self._get_rope(qkvg_lane.device, st.cap + 64)
+            bufs = p.rb.setdefault("attn", {})
+            if self.window is not None:
+                W = self.window
+                sc = p.rb["scratch"]
+                bk, bv = sc[self.bk], sc[self.bv]
+                q = KMG.attn_prep_cuda(
+                    qkvg_lane, pos, slot, bk, bv,
+                    hq=self.hq, hk=self.hk, d=self.D,
+                    qk_eps=self.qk_eps, qk_scale=self.qk_scale,
+                    cos=cos, sin=sin, use_slot=False,
+                )
+                gated = KMG.attn_rows_cuda(
+                    q, gate, st[self.k], st[self.v], bk, bv,
+                    d["ctl"], d["anc"], KMG.SWA_NS, window=W, bufs=bufs,
+                )
+                if write:
+                    slot_l = slot.to(torch.long)
+                    dst = slot_l % W
+                    st[self.k].index_copy_(1, dst, bk[:, :M, :])
+                    st[self.v].index_copy_(1, dst, bv[:, :M, :])
+                    st[self.wpos].index_copy_(0, dst, slot_l + 1)
+                return gated
+            kc, vc = st[self.k], st[self.v]
+            q = KMG.attn_prep_cuda(
+                qkvg_lane, pos, slot, kc, vc,
+                hq=self.hq, hk=self.hk, d=self.D,
+                qk_eps=self.qk_eps, qk_scale=self.qk_scale,
+                cos=cos, sin=sin, use_slot=True,
+            )
+            ns = p.cls.get(self.cls_key) if getattr(p, "cls", None) else None
+            if ns is None:
+                ns = KMG.class_of(st.length + M, st.cap)
+            return KMG.attn_rows_cuda(
+                q, gate, kc, vc, None, None,
+                d["ctl"], d["anc"], int(ns), window=None, bufs=bufs,
+            )
+
         pos = d["pos"].to(torch.long)
         q, k, v, gate = self._split_prep(qkvg_lane, pos)
         scale = self.D ** -0.5
@@ -555,6 +649,39 @@ class MuseAttnOp(Op):
         T = int(qkvg_lane.shape[0])
         start = getattr(p, "start", None)
         L = int(st.length if start is None else start)
+        if qkvg_lane.is_cuda and KMG.HAVE_TRITON and qkvg_lane.dtype == torch.bfloat16:
+            qd = self.hq * self.D
+            gate = qkvg_lane[:, -qd:]
+            pos = d["pos"]
+            slot = d["slot"]
+            cos, sin = self._get_rope(qkvg_lane.device, max(st.cap + 64, L + T + 64))
+            if self.window is not None:
+                W = self.window
+                k_new = torch.empty((self.hk, T, self.D), dtype=self.dtype, device=qkvg_lane.device)
+                v_new = torch.empty_like(k_new)
+                q = KMG.attn_prep_cuda(
+                    qkvg_lane, pos, slot, k_new, v_new,
+                    hq=self.hq, hk=self.hk, d=self.D,
+                    qk_eps=self.qk_eps, qk_scale=self.qk_scale,
+                    cos=cos, sin=sin, use_slot=False,
+                )
+                gated = KMG.attn_swa_chunk_cuda(q, gate, st[self.k], st[self.v], k_new, v_new, L, window=W)
+                keep = min(T, W)
+                tail_slot = slot[T - keep:].to(torch.long)
+                tail_ring = tail_slot % W
+                st[self.k].index_copy_(1, tail_ring, k_new[:, T - keep:, :])
+                st[self.v].index_copy_(1, tail_ring, v_new[:, T - keep:, :])
+                st[self.wpos].index_copy_(0, tail_ring, tail_slot + 1)
+                return gated
+            kc, vc = st[self.k], st[self.v]
+            q = KMG.attn_prep_cuda(
+                qkvg_lane, pos, slot, kc, vc,
+                hq=self.hq, hk=self.hk, d=self.D,
+                qk_eps=self.qk_eps, qk_scale=self.qk_scale,
+                cos=cos, sin=sin, use_slot=True,
+            )
+            return KMG.attn_global_chunk_cuda(q, gate, kc, vc, L, T)
+
         pos = d["pos"].to(torch.long)
         slot = d["slot"].to(torch.long)
         q, k, v, gate = self._split_prep(qkvg_lane, pos)
@@ -688,15 +815,32 @@ class MuseMLPOp(Op):
         check_regime(regime)
         gu_s = self.gate_up.bind(regime, device, rows)[0]
         dn_s = self.down_proj.bind(regime, device, rows)[0]
+        dev = torch.device(device) if device is not None else None
+        down_w = self.down_proj.w if getattr(self.down_proj, "parts", None) is None else None
+        use_fused_silu_fp4 = bool(
+            dev is not None
+            and dev.type == "cuda"
+            and isinstance(down_w, MuseNVFP4Weight)
+            and down_w.product == "static_w4a4"
+            and down_w.input_scale is not None
+            and down_w.w_s2.numel() == 1
+            and down_w.N % 128 == 0
+            and KMG._have_flashinfer_silu_fp4()
+        )
+        if use_fused_silu_fp4:
+            KMG.warmup_nvfp4_weight(down_w)
 
-        def run(ctx, n):
-            gu = gu_s(ctx, n)
-            g, u = gu.chunk(2, dim=-1)
-            act = (F.silu(g.to(torch.float32)) * u.to(torch.float32)).to(gu.dtype)
-            return dn_s(ctx, act)
+            def run(ctx, n):
+                gu = gu_s(ctx, n)
+                return KMG.nvfp4_swiglu_down(gu, down_w)
+        else:
+            def run(ctx, n):
+                gu = gu_s(ctx, n)
+                act = KMG.swiglu_bf16(gu)
+                return dn_s(ctx, act)
 
         return [composite(self.name, f"{self.name}/{regime}", run, (gu_s, dn_s),
-                          scalars={"layer": self.layer})]
+                          scalars={"layer": self.layer, "fused_silu_fp4": use_fused_silu_fp4})]
 
 
 class MuseHeadOp(Op):
@@ -733,17 +877,32 @@ class MuseHeadOp(Op):
     def bind(self, regime: str, device=None, rows: int | None = None) -> list[Step]:
         check_regime(regime)
         p = self.product(regime, device, rows)
+        dev = torch.device(device) if device is not None else (self.w.device if hasattr(self.w, "device") else None)
+        fused_nvfp4 = bool(
+            dev is not None
+            and dev.type == "cuda"
+            and isinstance(self.w, MuseNVFP4Weight)
+            and self.w.w_s2.numel() == 1
+            and self.w.N == self.vocab_size
+            and self.w.K % 128 == 0
+            and KMG.HAVE_TRITON
+        )
+        if fused_nvfp4:
+            w, mult, softcap = self.w, self.mult, self.softcap
 
-        def run(ctx, n, out=None):
-            # Pass out=None so padded EXL3 heads (`w.N = 202112`) cut cleanly to `vocab_size = 202048`
-            # BEFORE multiplying by `output_multiplier` and applying `softcap`.
-            lg = self._transform(p(n, None, True))
-            return lg if out is None else out.copy_(lg)
+            def run(ctx, n, out=None):
+                return KMG.nvfp4_w4a16(n, w, out=out, f32=True, mult=mult, softcap=softcap)
+        else:
+            def run(ctx, n, out=None):
+                # Pass out=None so padded EXL3 heads (`w.N = 202112`) cut cleanly to `vocab_size = 202048`
+                # BEFORE multiplying by `output_multiplier` and applying `softcap`.
+                lg = self._transform(p(n, None, True))
+                return lg if out is None else out.copy_(lg)
 
         return [Step(self.name, f"{self.name}/{regime}", run, p.props,
                      launches=p.launches + ("logit_softcap",),
                      scalars={"product": p.scalars, "mult": self.mult, "softcap": self.softcap,
-                              "vocab_size": self.vocab_size})]
+                              "vocab_size": self.vocab_size, "fused_nvfp4": fused_nvfp4})]
 
     def outputs(self, regime: str, device=None, rows: int | None = None) -> Step:
         step = self.bind(regime, device, rows)[0]
@@ -837,6 +996,9 @@ def describe(
             window=cfg.sliding_window if is_swa else None,
             dtype=dt,
         )
+        attn._max_len = max(32768, int(max_len) + 128)
+        if dev.type == "cuda" and theta > 0.0:
+            attn._get_rope(dev, attn._max_len)
         mlp = MuseMLPOp(
             li,
             _lin(W[ml + "gate_up"], fmts, label=f"L{li}.gate_up"),
@@ -906,11 +1068,11 @@ def _graphs_enabled() -> bool:
 
 
 def _profile_of(path: str) -> str:
-    base = os.path.basename(os.path.normpath(path))
     exl3 = (_S.get("MUSE_EXL3") or "").strip()
-    if exl3:
-        return f"muse-glimmer-1.5-30b-{os.path.basename(os.path.normpath(exl3))}"
-    return f"muse-glimmer-1.5-30b-{base}"
+    raw = os.path.basename(os.path.normpath(exl3 if exl3 else path)).lower()
+    if raw.startswith("muse-glimmer-1.5-30b-"):
+        return raw
+    return f"muse-glimmer-1.5-30b-{raw}"
 
 
 def _head_hook(srv):

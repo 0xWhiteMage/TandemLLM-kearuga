@@ -318,10 +318,11 @@ def _pop_vision_linear(raw: dict, base: str):
             product="w4a16",
         )
         return w, bias
-    if f"{base}.weight_scale" in raw and raw[f"{base}.weight"].dtype == torch.float8_e4m3fn:
+    scale_key = f"{base}.weight_scale_inv" if f"{base}.weight_scale_inv" in raw else f"{base}.weight_scale"
+    if scale_key in raw and raw[f"{base}.weight"].dtype == torch.float8_e4m3fn:
         w = MuseMXFP8Weight(
             w_fp8=raw.pop(f"{base}.weight").contiguous(),
-            w_scale=raw.pop(f"{base}.weight_scale").view(torch.uint8).contiguous(),
+            w_scale=raw.pop(scale_key).view(torch.uint8).contiguous(),
             bias=bias,
         )
         return w, bias
@@ -388,6 +389,8 @@ class MuseGlimmerVisionTower:
         self.adapter_fc1_w, self.adapter_fc1_b = _pop_vision_linear(raw, "model.vision_adapter.fc1")
         self.adapter_fc2_w, self.adapter_fc2_b = _pop_vision_linear(raw, "model.vision_adapter.fc2")
         self.proj_w, self.proj_b = _pop_vision_linear(raw, "model.vision_projection")
+        if raw:
+            raise ValueError(f"Unconsumed vision tensors: {sorted(raw)[:10]}")
 
         spatial_dim = cfg.head_dim // 2
         self.inv_freq = 1.0 / (

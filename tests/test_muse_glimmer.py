@@ -223,7 +223,10 @@ def test_muse_checkpoint_config():
     assert cfg.vision is not None and cfg.vision.use_ij_pos_encoding is True
     assert cfg.vision.num_hidden_layers == 50 and cfg.vision.hidden_size == 1536
 
-    acfg = load_muse_assistant_config(os.path.join(REAL_TOK_DIR, "assistant"))
+    asst_dir = os.path.join(REAL_TOK_DIR, "assistant")
+    if not os.path.isfile(os.path.join(asst_dir, "config.json")):
+        asst_dir = REAL_TOK_DIR.rstrip("/") + "-assistant"
+    acfg = load_muse_assistant_config(asst_dir)
     assert acfg.num_hidden_layers == 5
     assert acfg.rms_norm_eps == 1e-5
     assert acfg.conv_kernel_size == 2 and acfg.conv_group_size == 16
@@ -342,11 +345,10 @@ def test_muse_runtime_swa_global_and_taps():
         lg_dec = torch.cat(dec_lgs, dim=0)
         assert torch.allclose(lg_chunk, lg_dec, atol=2e-2, rtol=1e-2), (use_nvfp4, (lg_chunk - lg_dec).abs().max())
         assert st_chunk.tap_sink.valid_to == len(prompt) and st_dec.tap_sink.valid_to == len(prompt)
-        assert torch.allclose(
-            st_chunk.tap_sink.gather_range(0, len(prompt)).float(),
-            st_dec.tap_sink.gather_range(0, len(prompt)).float(),
-            atol=2e-2,
-        )
+        taps_chunk = st_chunk.tap_sink.gather_range(0, len(prompt)).float()
+        taps_dec = st_dec.tap_sink.gather_range(0, len(prompt)).float()
+        assert taps_chunk.abs().max() > 1e-2 and taps_dec.abs().max() > 1e-2, "TapSink recorded zeros!"
+        assert torch.allclose(taps_chunk, taps_dec, atol=2e-2)
 
         # B. Speculative verify isolation: verify WITHOUT commit MUST NOT alter SWA ring!
         k0_before = st_dec["k.0"].clone()
@@ -438,6 +440,7 @@ def test_muse_dflash2_conv_head_and_selector():
     AW: dict = {
         "fc": _make_nvfp4(torch.randn(H, 5 * H, generator=g) * 0.05, product="w4a16"),
         "hidden_norm.weight": torch.ones(H, dtype=torch.bfloat16),
+        "norm.weight": torch.ones(H, dtype=torch.bfloat16),
         "candidate_selector.hidden_projection.weight": torch.randn(acfg.selector_rank, H, generator=g, dtype=torch.bfloat16) * 0.05,
         "candidate_selector.predecessor_codebook": torch.randn(V, acfg.selector_rank, generator=g, dtype=torch.bfloat16) * 0.05,
         "candidate_selector.successor_codebook": torch.randn(V, acfg.selector_rank, generator=g, dtype=torch.bfloat16) * 0.05,
