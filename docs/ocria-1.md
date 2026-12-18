@@ -12,7 +12,7 @@ TandemEngine serves `llamaindex/OCRia-1` (`Qwen3_5ForConditionalGeneration`, 4B 
 ## Serving Profile
 
 ```bash
-ops/use-profile.sh ocria-1-bf16
+bash ops/use-profile.sh ocria-1-bf16
 ```
 
 ## Verification & Benchmarks (DGX Spark GB10)

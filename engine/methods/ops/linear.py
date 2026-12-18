@@ -39,10 +39,13 @@ class Linear(Op):
         check_regime(regime)
         prods = self.products(regime, device, rows)
         one = len(prods) == 1
-        # Direct column-slice writes for multi-part EXL3 projections (avoids O(M*N) torch.cat copy on prefill).
+        # Direct column-slice writes for multi-part EXL3 slab_rot prefill projections (avoids O(M*N) torch.cat copy).
         slice_spec = None
-        if not one and all(
-            p.scalars.get("format") == "exl3" and p.scalars.get("cut") is None and "N" in p.scalars
+        if not one and regime == "chunk" and all(
+            p.scalars.get("format") == "exl3"
+            and p.scalars.get("chunk") == "slab_rot"
+            and p.scalars.get("cut") is None
+            and "N" in p.scalars
             for p in prods
         ):
             fp32_flags = {bool(p.scalars.get("out_fp32")) for p in prods}
@@ -62,14 +65,17 @@ class Linear(Op):
                 x2 = x2.contiguous()
             if one:
                 y = prods[0](x2, out, self.f32)
-            elif slice_spec is not None:
+            elif slice_spec is not None and x2.is_cuda:
                 total_n, offs, is_f32 = slice_spec
                 if out is not None:
                     y = out.view(-1, total_n)
                 else:
                     y = torch.empty((x2.shape[0], total_n), dtype=torch.float32 if is_f32 else x2.dtype, device=x2.device)
                 for p, (a, b) in zip(prods, offs):
-                    p(x2, y[:, a:b], self.f32)
+                    dst = y[:, a:b]
+                    r = p(x2, dst, self.f32)
+                    if r is not dst:
+                        dst.copy_(r)
             else:
                 y = torch.cat([p(x2, None, self.f32) for p in prods], -1)
                 if out is not None:

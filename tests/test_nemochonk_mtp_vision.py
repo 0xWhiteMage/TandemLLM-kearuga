@@ -173,9 +173,13 @@ def test_image_rows_broadcasts_3stream_wide_residual_across_chunk_split():
 # 2. Shared SequentialMTPHead & Coupled min_p Sampling
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize("dev", ["cpu", "cuda"] if torch.cuda.is_available() else ["cpu"])
-def test_coupled_pick_minp_matches_target_sampler_on_global_ids(dev):
+def test_coupled_pick_minp_matches_target_sampler_on_global_ids(dev=None):
     """Verify `pick_top2_or_coupled` with `min_p=0.005` over a reduced-vocab `hids` draws the
     EXACT same Gumbel-keyed token as `engine/sample.py::Sampler` on both CPU and CUDA Philox."""
+    if dev is None:
+        for d in (["cpu", "cuda"] if torch.cuda.is_available() else ["cpu"]):
+            test_coupled_pick_minp_matches_target_sampler_on_global_ids(d)
+        return
     V_full = 262144 if dev == "cuda" else 2048
     V_sub = 256
     g = torch.Generator().manual_seed(99)
@@ -344,6 +348,8 @@ def test_sequential_mtp_head_prime_launch_read_and_views():
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required for multi-row Triton coupled pick")
 def test_pick_top2_or_coupled_batched_cuda_matches_single_row():
     """Verify multi-lane batched Triton `_coupled_pick_minp_kernel` matches lone row-by-row picks 0-bit."""
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required for multi-row Triton coupled pick")
     g = torch.Generator().manual_seed(2026)
     V = 262144
     Vh = 4096
@@ -454,6 +460,8 @@ def test_bracket_args_balanced_json_handles_embedded_markers_and_trailing_text()
 def test_sequential_mtp_packed_cuda_graph_lifetime_and_permutations():
     """Regression test: packed MTP CUDA graphs keep `out_tok_d`/`out_prob_d` alive, isolate their GraphSet,
     canonicalize head order, and remain corruption-free under allocator churn + `gc.collect()`."""
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required for packed MTP CUDA graph lifetime test")
     import gc
     from engine.methods import draft_meet
 
@@ -604,5 +612,10 @@ def test_standalone_pack_auto_detection_and_profile(tmp_path, monkeypatch):
     _, _, exp2, _ = resolve_pack_paths(str(tmp_path))
     assert exp2 == ""
     assert _profile_of(str(tmp_path)) == "nemochonk-exl3-h2-mxfp4"
+
+
+if __name__ == "__main__":
+    from scriptmode import run
+    run(globals())
 
 

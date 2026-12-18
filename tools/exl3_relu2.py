@@ -71,7 +71,7 @@ def _module():
         tag = nb.tag(_CPP, src)
         _MOD = nb.load(f"exl3_relu2_{tag}", cpp_sources=[_CPP], cuda_sources=[src],
                        functions=["nh_relu2_up", "nh_relu2_down", "nh_relu2_groups", "nh_relu2_groups_fast",
-                                  "nh_relu2_up_group", "nh_relu2_down_group"],
+                                  "nh_relu2_up_group", "nh_relu2_down_group", "nh_pair_act_rot"],
                        extra_cuda_cflags=["-O3", "-lineinfo", *_gpu.arch_flags("exl3_relu2")],
                        verbose=False)
     return _MOD
@@ -308,13 +308,71 @@ class Relu2Bank:
         return yd
 
     def moe_relu2_chunk(self, x: torch.Tensor, ids: torch.Tensor, *, rows: int | None = None) -> torch.Tensor:
-        """Prefill chunk dispatch: strictly 0-bit cut-invariant `fn_prefill_kernels.moe_relu2_grouped(..., rows=64)`
-        on CUDA (so windowed prefill batches all chunks in one pass), with optional `CHUNK_CUT > 0` GEMV override."""
+        """Prefill chunk dispatch: strictly 0-bit cut-invariant `moe_relu2_grouped(..., rows=64)` on CUDA
+        (so windowed prefill batches all chunks in one pass), with optional `CHUNK_CUT > 0` GEMV override."""
         T, S = ids.shape
         if T * S == 0:
             return torch.empty(0, self.X, dtype=torch.float32, device=x.device)
         if not x.is_cuda or (CHUNK_CUT > 0 and T <= CHUNK_CUT):
             return self.moe_relu2(x, ids)
-        from tools import fn_prefill_kernels as PK
         r = int(rows) if rows is not None else 64
-        return PK.moe_relu2_grouped(x, ids, self, rows=r)
+        return moe_relu2_grouped(x, ids, self, rows=r)
+
+
+def moe_relu2_grouped(x: torch.Tensor, ids: torch.Tensor, bank: Relu2Bank, rows: int | None = None) -> torch.Tensor:
+    """Tensor-Core grouped EXL3 prefill for non-gated `Relu2Bank` (`relu2` / `clamped_relu2`):
+    x [M, X] bf16, ids int32 [M, S] -> yd [M S, X] fp32 in original pair order (invalid ids zeroed)."""
+    M, S = ids.shape
+    P = M * S
+    if P == 0:
+        return torch.empty(0, bank.X, dtype=torch.float32, device=x.device)
+    if not x.is_cuda or not _gpu.profile(x.device).inline("fn_prefill_kernels"):
+        return bank.moe_relu2(x, ids)
+    from tools import fn_prefill_kernels as PK
+    if rows is None:
+        rows = PK.GROUP_ROWS
+    if x.stride(1) != 1 or x.stride(0) % 4:
+        x = x.contiguous()
+    flat = ids.reshape(-1).to(torch.int32).contiguous()
+    valid_mask = (flat >= 0) & (flat < bank.E)
+    valid_pairs = torch.nonzero(valid_mask, as_tuple=False).reshape(-1)
+    n_valid = int(valid_pairs.numel())
+    if n_valid == 0:
+        return torch.zeros(P, bank.X, dtype=torch.float32, device=x.device)
+    all_valid = (n_valid == P)
+    valid_ids = flat if all_valid else flat.index_select(0, valid_pairs)
+
+    pk_mod = PK._module()
+    r2_mod = _module()
+    tr2, kb2, su2, sv2, _ = bank._pointers()
+    tr3, kb3, su3, sv3, kbmax = bank._prefill_pointers()
+    g = PK.group_plan(valid_ids, bank.E, rows)
+    R, prow = g["R"], g["prow"]
+    orig_pairs = g["order"] if all_valid else valid_pairs.index_select(0, g["order"])
+    row = torch.div(orig_pairs, S, rounding_mode="floor").to(torch.int32)
+
+    xh = torch.empty(1, R, bank.X, dtype=torch.float16, device=x.device)
+    pk_mod.pre_pair_rot(x, row, g["eid"], prow, tr3, kb3, su3, sv3, 0, xh)
+
+    clamped = bank.activation == "clamped_relu2" and bank.clamp_scale is not None
+    y_up = torch.empty(R, bank.I, dtype=torch.float32 if clamped else torch.bfloat16, device=x.device)
+    pk_mod.pre_group_gemm(xh, g["cnt"], g["pstart"], g["iend"], tr3, kb3, su3, sv3, 0, bank.I, y_up, None,
+                          g["items"], rows // 16, kbmax)
+    del xh
+
+    xd = torch.empty(1, R, bank.I, dtype=torch.float16, device=x.device)
+    act_kind = 2 if clamped else 1
+    cs = float(bank.clamp_scale) if clamped else 0.0
+    r2_mod.nh_pair_act_rot(y_up, g["eid"], prow, tr2, kb2, su2, sv2, xd, act_kind, cs)
+    del y_up
+
+    dst = torch.empty(R, dtype=torch.int32, device=x.device)
+    dst.index_copy_(0, prow.long(), orig_pairs.to(torch.int32))
+    yd = torch.empty(P, bank.X, dtype=torch.float32, device=x.device) if all_valid else torch.zeros(
+        P, bank.X, dtype=torch.float32, device=x.device
+    )
+    pk_mod.pre_group_gemm(xd, g["cnt"], g["pstart"], g["iend"], tr3, kb3, su3, sv3, 2, bank.X, yd, dst,
+                          g["items"], rows // 16, kbmax)
+    if not bank.out_f32:
+        yd = yd.to(torch.bfloat16).float()
+    return yd

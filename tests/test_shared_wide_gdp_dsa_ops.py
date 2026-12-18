@@ -99,7 +99,11 @@ def test_clamped_relu2_formula():
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_mxfp4_moe_rows_and_chunk_parity(device):
+def test_mxfp4_moe_rows_and_chunk_parity(device=None):
+    if device is None:
+        for d in DEVICES:
+            test_mxfp4_moe_rows_and_chunk_parity(d)
+        return
     _seed(3)
     E, H, I, H_out = 8, 128, 256, 128
     w1_f = torch.randn(E, I, H) * 0.1
@@ -139,7 +143,11 @@ def test_mxfp4_moe_rows_and_chunk_parity(device):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_wide_residual_kernels_and_row_invariance(device):
+def test_wide_residual_kernels_and_row_invariance(device=None):
+    if device is None:
+        for d in DEVICES:
+            test_wide_residual_kernels_and_row_invariance(d)
+        return
     _seed(4)
     M, S, H = 12, 3, 256
     R_cpu = torch.randn(M, S, H, dtype=torch.bfloat16)
@@ -174,7 +182,11 @@ def test_wide_residual_kernels_and_row_invariance(device):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_gate_then_grouped_rmsnorm_parity(device):
+def test_gate_then_grouped_rmsnorm_parity(device=None):
+    if device is None:
+        for d in DEVICES:
+            test_gate_then_grouped_rmsnorm_parity(d)
+        return
     _seed(5)
     M, H, Dv = 8, 6, 64
     D = H * Dv
@@ -190,7 +202,11 @@ def test_gate_then_grouped_rmsnorm_parity(device):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_gdp_pre_rows_tree_and_chunk_wy_parity(device):
+def test_gdp_pre_rows_tree_and_chunk_wy_parity(device=None):
+    if device is None:
+        for d in DEVICES:
+            test_gdp_pre_rows_tree_and_chunk_wy_parity(d)
+        return
     _seed(6)
     H, Dk, Dv, K_h = 4, 32, 32, 3
     q_dim, k_dim, v_dim = H * Dk, H * K_h * Dk, H * K_h * Dv
@@ -240,7 +256,11 @@ def test_gdp_pre_rows_tree_and_chunk_wy_parity(device):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_dsa_and_sparse_mqa_parity_and_tree_isolation(device):
+def test_dsa_and_sparse_mqa_parity_and_tree_isolation(device=None):
+    if device is None:
+        for d in DEVICES:
+            test_dsa_and_sparse_mqa_parity_and_tree_isolation(d)
+        return
     _seed(7)
     CAP, H_idx, D_idx, TOPK = 128, 4, 128, 16
     H_q, D_kv = 16, 256
@@ -490,7 +510,11 @@ def _copy_state(rt: Runtime, src):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_runtime_end_to_end_tree_commit_and_joint_verify(device):
+def test_runtime_end_to_end_tree_commit_and_joint_verify(device=None):
+    if device is None:
+        for d in DEVICES:
+            test_runtime_end_to_end_tree_commit_and_joint_verify(d)
+        return
     model = _build_tiny_hybrid_model(device)
     rt = Runtime(model, device=device, max_len=64)
     assert rt.plan("block").seam == "once"
@@ -571,6 +595,8 @@ def test_runtime_end_to_end_tree_commit_and_joint_verify(device):
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 def test_mxfp4_moe_prefill_smem_large_t_and_skew():
     """Exercise grouped SMEM prefill path (`T > 64`), partial tiles, skewed routing, and masked `-1` IDs."""
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required")
     _seed(91)
     E, H, I, S = 32, 768, 512, 4
     w1_f = torch.randn(E, I, H) * 0.12
@@ -608,8 +634,14 @@ def test_mxfp4_moe_prefill_smem_large_t_and_skew():
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 @pytest.mark.parametrize("K_h", [1, 2, 3, 4])
-def test_gdp_wy_cuda_production_shape_vs_seq_oracle(K_h):
+def test_gdp_wy_cuda_production_shape_vs_seq_oracle(K_h=None):
     """Verify compensated Tensor-Core WY CUDA prefill vs sequential FP32 oracle at production `Dk=128, Dv=64`."""
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    if K_h is None:
+        for kh in (1, 2, 3, 4):
+            test_gdp_wy_cuda_production_shape_vs_seq_oracle(kh)
+        return
     from tools.k_gdp import _load_gdp_ext
 
     _seed(100 + K_h)
@@ -644,6 +676,8 @@ def test_gdp_wy_cuda_production_shape_vs_seq_oracle(K_h):
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 def test_gdp_commit_indexed_raw_bits_and_cuda_graph_replay():
     """Verify `gdp_commit_indexed` matches `gdp_rows` raw FP32/BF16 bits across n=1..8, moved paths, and CUDA Graph replay."""
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required")
     from tools.k_gdp import gdp_commit_indexed, gdp_rows
 
     _seed(303)
@@ -697,6 +731,8 @@ def test_gdp_commit_indexed_raw_bits_and_cuda_graph_replay():
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 def test_mxfp4_moe_direct_vs_grouped_raw_bit_parity():
     """Verify `mxfp4_moe_rows` direct small-M (M=1..4) matches grouped path raw bits including repeated experts & -1."""
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required")
     from engine.methods.formats.mxfp4 import MXFP4MoEBank
     from tools.k_mxfp4_moe import mxfp4_moe_rows
 
@@ -734,11 +770,17 @@ def test_mxfp4_moe_direct_vs_grouped_raw_bit_parity():
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 @pytest.mark.parametrize("tw,act,cs,out_f32", [(48, "clamped_relu2", 16.0, True), (56, "clamped_relu2", 16.0, True), (48, "relu2", None, False)])
-def test_exl3_relu2_bank_slabs_invariance_gr_and_prefill(tw, act, cs, out_f32):
+def test_exl3_relu2_bank_slabs_invariance_gr_and_prefill(tw=None, act=None, cs=None, out_f32=None):
     """Verify `Relu2Bank.from_slabs` (`3.0b` & `3.5b`): CPU parity, 0-bit row invariance across M & GR=2/4/8,
     invalid `-1` ID zeroing, `bind_expert_bank` / `Experts` wiring, and `moe_relu2_grouped` prefill parity."""
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    if tw is None:
+        for args in [(48, "clamped_relu2", 16.0, True), (56, "clamped_relu2", 16.0, True), (48, "relu2", None, False)]:
+            test_exl3_relu2_bank_slabs_invariance_gr_and_prefill(*args)
+        return
     from tools.exl3_relu2 import Relu2Bank
-    from tools.fn_prefill_kernels import moe_relu2_grouped
+    from tools.exl3_relu2 import moe_relu2_grouped
 
     _seed(505 + tw + int(out_f32))
     E, X_dim, I_dim, S = 16, 256, 512, 4
@@ -804,6 +846,8 @@ def test_exl3_relu2_bank_slabs_invariance_gr_and_prefill(tw, act, cs, out_f32):
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 def test_mxfp4_moe_short_prefill_extended_rows():
     """Verify `mxfp4_moe_chunk` for T=96..192 with E=256 uses row-invariant grouped path cleanly (including -1)."""
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required")
     from engine.methods.formats.mxfp4 import MXFP4MoEBank
     from tools.k_mxfp4_moe import mxfp4_moe_chunk, mxfp4_moe_rows
 
@@ -828,6 +872,8 @@ def test_mxfp4_moe_short_prefill_extended_rows():
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 def test_ptr8_multi_lane_dsa_and_sparse_mqa_raw_bit_parity():
     """Verify Ptr8 multi-lane DSA write/bypass + FP8/BF16 KV write + SparseMQA fwd are 0-bit identical to per-lane."""
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required")
     from tools.k_dsa import dsa_bypass_rows_multi, dsa_select_rows, dsa_write_k_cache, dsa_write_k_cache_multi
     from tools.k_sparse_mqa import (
         sparse_mqa_fwd,
@@ -899,9 +945,15 @@ def test_ptr8_multi_lane_dsa_and_sparse_mqa_raw_bit_parity():
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 @pytest.mark.parametrize("E,M,S,gr", [(128, 8, 8, 4), (300, 16, 16, 4), (512, 24, 16, 4), (512, 12, 16, 8)])
-def test_exl3_relu2_groups_fast_parity_and_cuda_graph(E, M, S, gr):
+def test_exl3_relu2_groups_fast_parity_and_cuda_graph(E=None, M=None, S=None, gr=None):
     """Verify 1-CTA parallel counting-sort `nh_relu2_groups_fast` matches `nh_relu2_groups` + lone `M=1` bits,
     handles invalid IDs and `P > 256`, and replays cleanly inside a CUDA graph with mutated `ids`."""
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    if E is None:
+        for args in [(128, 8, 8, 4), (300, 16, 16, 4), (512, 24, 16, 4), (512, 12, 16, 8)]:
+            test_exl3_relu2_groups_fast_parity_and_cuda_graph(*args)
+        return
     from tools import exl3_relu2 as ER
     from tools import fn_kernels as FK
 
@@ -977,5 +1029,10 @@ def test_exl3_relu2_groups_fast_parity_and_cuda_graph(E, M, S, gr):
     cg.replay()
     ref2 = bank.moe_relu2(x2, ids2, gr=gr)
     assert torch.equal(out_buf.view(torch.int32), ref2.view(torch.int32))
+
+
+if __name__ == "__main__":
+    from scriptmode import run
+    run(globals())
 
 

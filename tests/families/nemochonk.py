@@ -4,7 +4,7 @@ from families.base import one_ulp
 from families.runtime import RuntimeDriver
 
 NEEDS = "torch"
-PERTURB = "embed"
+PERTURB = "head"
 
 
 def build(perturb: bool = False) -> RuntimeDriver:
@@ -61,9 +61,9 @@ def build(perturb: bool = False) -> RuntimeDriver:
         return (torch.randn(*shape, generator=g) * 0.04).bfloat16()
 
     embed = w(cfg.vocab_size, cfg.hidden_size)
-    if perturb:
-        one_ulp(embed)
     head = w(cfg.vocab_size, cfg.hidden_size)
+    if perturb:
+        one_ulp(head)
     norm = torch.ones(cfg.hidden_size, dtype=torch.bfloat16)
     readout_logit = torch.zeros(cfg.wide_residual_streams, dtype=torch.float32)
 

@@ -5,6 +5,7 @@ install.sh
 ops/hold.sh
 ops/hy4-gate.sh
 ops/make-secrets.sh
+ops/ocr-gateway.sh
 ops/roles.sh
 ops/start.sh
 ops/stop.sh

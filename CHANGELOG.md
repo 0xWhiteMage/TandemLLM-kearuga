@@ -2,6 +2,17 @@
 
 Releases of TandemEngine, TandemLLM's inference engine (TandemLLM up to 0.15.4; TandemApp's releases are in its own repository). Speed numbers are the benchmark row `serve-single-i256-o256-v1` (one request at a time, 256 prompt tokens, 256 generated, thinking off, greedy), mean tok/s with the lookup store off unless noted. [docs/measurement.md](docs/measurement.md) explains the row. Every release produces the same text as the one before it, except where an entry says otherwise.
 
+## 0.23.1, 2026-12-18
+
+### Installer dependency lock and `v0.23.0` regression fixes
+
+- Pinned `mistral-common==1.13.1` and its 15 transitive dependencies in `install.sh`'s `LOCK` (`74` packages total, verified with `uv` and `pip`) and added `import mistral_common` to the post-install check, fixing `ModuleNotFoundError: No module named 'mistral_common'` on fresh installs and `--update` upgrades serving NemoChonk-Nano-95B-A7B. Added an explicit `ModuleNotFoundError` hint in `engine/models/nemochonk/tokenizer.py` when running against an older venv.
+- Restricted `Linear` direct column-slice writes (`engine/methods/ops/linear.py`) to CUDA `chunk` calls using `slab_rot` with copy-back whenever a kernel allocates its own buffer, fixing NaN/uninitialized outputs on multi-part EXL3 `block` and CPU paths (LFM2.5 and Ornith).
+- Preserved `MTPTreeDrafter.held` in `state_snapshot()` / `state_restore()` (`engine/methods/mtp_drafter.py`) without mutating `self.held` or priming extra rows during snapshotting, restoring exact Flash-Next snapshot semantics while keeping multi-turn NemoChonk restore alignment intact.
+- Moved `moe_relu2_grouped` and `nh_pair_act_rot` out of `tools/fn_prefill_kernels.py` into `tools/exl3_relu2.py` (`tools/csrc/exl3_relu2/`), restoring `tools/fn_prefill_kernels.py` byte-for-byte to `v0.22.0` so existing Flash-Next, LFM2.5, and Ornith disk caches keep their fingerprints intact.
+- Guarded `ThinkBudget` `can_think` (`server/app.py`) against constrained requests (`gram is not None`) and tokenizers without a single-token `<think>` ID, fixing forced tool calls on self-opening reasoning models.
+- Guarded `server/capabilities.py` `topology(None)` and `server/setup_api.py` when `app` is absent in unit tests; replaced literal `device.type == "cuda"` checks in `engine/models/nemochonk/describe.py` with `head.use_graphs` and `rt.backend.can_capture`; updated `tests/test_capture_lock.py` for `Execution.capture`; synced `engine/models/lingsante/describe.py` `MODULES` and `tests/fixtures/profile_limits.json`; added `tests/test_family_nemochonk.py` and `scriptmode` entries for the NemoChonk CPU/CUDA test modules; updated `ops/executables.txt` and OCR profile docs.
+
 ## 0.23.0, 2026-12-18
 
 ### NemoChonk-Nano-95B-A7B and EXL3 quant tiers

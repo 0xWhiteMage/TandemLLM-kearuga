@@ -142,6 +142,16 @@
    "MEM_PEAK_GIB": "27",
    "QSE_ENGINE_ALLOC_CONF": "<unset>"
   },
+  "lightonocr-3-1b-bf16": {
+   "MEM_CEILING_GIB": "32",
+   "MEM_PEAK_GIB": "40",
+   "QSE_ENGINE_ALLOC_CONF": "expandable_segments:True"
+  },
+  "lightonocr-3-4b-bf16": {
+   "MEM_CEILING_GIB": "48",
+   "MEM_PEAK_GIB": "56",
+   "QSE_ENGINE_ALLOC_CONF": "expandable_segments:True"
+  },
   "loop4hc-v30-qwen4-35b-a3b-nvfp4": {
    "MEM_CEILING_GIB": "84",
    "MEM_PEAK_GIB": "94",
@@ -165,6 +175,21 @@
   "minicpm5-15b-a2.5b-nvfp4": {
    "MEM_CEILING_GIB": "64",
    "MEM_PEAK_GIB": "72",
+   "QSE_ENGINE_ALLOC_CONF": "expandable_segments:True"
+  },
+  "nemochonk-exl3-3.0": {
+   "MEM_CEILING_GIB": "70",
+   "MEM_PEAK_GIB": "76",
+   "QSE_ENGINE_ALLOC_CONF": "expandable_segments:True"
+  },
+  "nemochonk-exl3-h2-mxfp4": {
+   "MEM_CEILING_GIB": "82",
+   "MEM_PEAK_GIB": "88",
+   "QSE_ENGINE_ALLOC_CONF": "expandable_segments:True"
+  },
+  "nemochonk-exl3-hybrid-3.14": {
+   "MEM_CEILING_GIB": "72",
+   "MEM_PEAK_GIB": "78",
    "QSE_ENGINE_ALLOC_CONF": "expandable_segments:True"
   },
   "nemotron-bolt-exl3-2.0": {
@@ -232,10 +257,20 @@
    "MEM_PEAK_GIB": "77",
    "QSE_ENGINE_ALLOC_CONF": "<unset>"
   },
+  "ocria-1-bf16": {
+   "MEM_CEILING_GIB": "48",
+   "MEM_PEAK_GIB": "56",
+   "QSE_ENGINE_ALLOC_CONF": "expandable_segments:True"
+  },
   "ornith-1.5-122b-exl3-4.0": {
    "MEM_CEILING_GIB": "86",
    "MEM_PEAK_GIB": "90",
    "QSE_ENGINE_ALLOC_CONF": "<unset>"
+  },
+  "paddleocr-vl-1.8-bf16": {
+   "MEM_CEILING_GIB": "32",
+   "MEM_PEAK_GIB": "40",
+   "QSE_ENGINE_ALLOC_CONF": "expandable_segments:True"
   },
   "qwen4-35b-a3b-nvfp4": {
    "MEM_CEILING_GIB": "84",

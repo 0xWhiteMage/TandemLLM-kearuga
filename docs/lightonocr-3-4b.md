@@ -13,7 +13,7 @@ TandemEngine serves `lightonai/LightOnOCR-3-4B` (`Qwen3_5ForConditionalGeneratio
 ## Serving Profile
 
 ```bash
-ops/use-profile.sh lightonocr-3-4b-bf16
+bash ops/use-profile.sh lightonocr-3-4b-bf16
 ```
 
 For manual loopback testing:

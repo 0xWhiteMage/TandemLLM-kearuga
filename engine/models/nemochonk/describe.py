@@ -375,7 +375,7 @@ def _head_hook(srv):
         use_graphs=_graphs_enabled(),
         fn=srv.fn,
     )
-    if head.use_graphs and head.device.type == "cuda":
+    if head.use_graphs:
         head.capture_all()
     return "mtp", head
 
@@ -461,7 +461,7 @@ def serve(a, ctx) -> dict:
             return e2, d2
 
         eng.side_slot = _side_slot_lane_plain
-    if rt is not None and rt.device.type == "cuda" and _graphs_enabled():
+    if rt is not None and rt.backend.can_capture and _graphs_enabled():
         from engine.methods.passes.graphs import GraphCache
         from engine.models.graph_set import GraphSet
 

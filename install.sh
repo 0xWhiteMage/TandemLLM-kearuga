@@ -57,7 +57,11 @@ set -euo pipefail
 # Pinned versions
 # ---------------------------------------------------------------------------------------------
 
-# The engine release. v0.23.0 adds Mistral's NemoChonk-Nano-95B-A7B (40-layer hybrid GDP-3 + DSA sparse
+# The engine release. v0.23.1 pins mistral-common==1.13.1 (and its transitive dependencies) in the
+# installer venv lock for NemoChonk's Tekken v15 tokenizer and Pixtral vision preprocessor, restricts
+# multi-part EXL3 direct column-slice writes to CUDA slab_rot prefill, preserves drafter held state
+# across snapshots, guards ThinkBudget on constrained self-opening models, and restores fn_prefill_kernels
+# fingerprint stability across prior families; v0.23.0 adds Mistral's NemoChonk-Nano-95B-A7B (40-layer hybrid GDP-3 + DSA sparse
 # MQA + 512-expert shortcut latent MoE, 3-stream wide residuals, sequential MTP + 48k NVFP4 draft head,
 # 30-layer Pixtral vision, bracket_args tool calls) with three public EXL3 packs (standalone Hybrid 3.14
 # default, standalone Uniform 3.0 max speed, and 3.27 GB H2+MXFP4 quality overlay) plus shared-family
@@ -133,7 +137,7 @@ set -euo pipefail
 # engines. The raw path (X-Tandem: raw) decodes as in v0.3.0; v0.2.0-staircut is the StairCut paper's
 # version (merge c111fa7).
 # Any tag, branch or commit of the repository works here (TANDEM_REF=main for the newest code).
-TANDEM_REF="${TANDEM_REF:-v0.23.0}"
+TANDEM_REF="${TANDEM_REF:-v0.23.1}"
 TANDEM_REPO="${TANDEM_REPO:-https://github.com/TandemLLM/TandemEngine.git}"
 
 # The weights. The base checkpoint gives every tensor the NVFP4 overlays do not replace
@@ -158,10 +162,14 @@ PYPI_INDEX="https://pypi.org/simple"
 # picks the PIL backend, whose patches differ slightly, and the engine refuses to start.
 # zstandard is the session spill's configured codec (--session-spill-codec zstd): without it the
 # codec is off and spill.py's codec_ok() pays a failed import on every /health and /metrics.
+# mistral-common provides the Mistral Tekken v15 tokenizer and Pixtral image preprocessor for NemoChonk.
 LOCK="$(cat <<'EOF'
 annotated-doc==0.0.5
+annotated-types==0.8.0
 anyio==4.15.1
+attrs==26.1.0
 certifi==2026.7.22
+charset-normalizer==3.5.3
 click==8.5.0
 cuda-bindings==13.3.1
 cuda-pathfinder==1.8.1
@@ -175,9 +183,12 @@ httpx==0.28.1
 huggingface-hub==1.30.0
 idna==3.19
 jinja2==3.1.6
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
 markdown-it-py==4.2.0
 markupsafe==3.0.3
 mdurl==0.1.2
+mistral-common==1.13.1
 mpmath==1.3.0
 networkx==3.6.1
 ninja==1.13.2
@@ -200,14 +211,22 @@ nvidia-nvtx==13.0.85
 packaging==26.3
 pillow==11.3.0
 pyarrow==25.0.1
+pycountry==26.2.16
+pydantic==2.14.4
+pydantic-core==2.50.5
+pydantic-extra-types==2.11.1
 pygments==2.21.0
 pyyaml==6.0.1
+referencing==0.37.0
 regex==2026.9.3
+requests==2.34.2
 rich==15.0.0
+rpds-py==2026.9.1
 safetensors==0.8.0
 setuptools==84.0.0
 shellingham==1.5.4
 sympy==1.14.0
+tiktoken==0.14.0
 tokenizers==0.22.2
 torch==2.13.0+cu130
 torchvision==0.28.0+cu130
@@ -216,6 +235,8 @@ transformers==5.12.1
 triton==3.7.1
 typer==0.27.2
 typing-extensions==4.16.0
+typing-inspection==0.4.5
+urllib3==2.8.1
 zstandard==0.25.0
 EOF
 )"
@@ -887,11 +908,12 @@ else
 fi
 if [ "$DRY" != 1 ]; then
     "$PY" - <<'EOF' || die "the Python environment does not see the GPU (see above)"
-import torch, triton, transformers, PIL, torchvision
+import torch, triton, transformers, PIL, torchvision, mistral_common
 assert torch.cuda.is_available(), "torch.cuda.is_available() is False"
 cc = ".".join(map(str, torch.cuda.get_device_capability(0)))
 print(f"    ok torch {torch.__version__} (CUDA {torch.version.cuda}), triton {triton.__version__}, "
-      f"transformers {transformers.__version__}; {torch.cuda.get_device_name(0)} sm_{cc.replace('.', '')}")
+      f"transformers {transformers.__version__}, mistral-common {mistral_common.__version__}; "
+      f"{torch.cuda.get_device_name(0)} sm_{cc.replace('.', '')}")
 # the image path: what server/images.py decodes with and the processor class the engine's
 # pinned backend (torchvision) resolves to for Qwen3.8 (model type qwen3_5)
 from transformers.models.auto.image_processing_auto import _load_class_with_fallback, IMAGE_PROCESSOR_MAPPING_NAMES

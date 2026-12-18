@@ -594,3 +594,98 @@ void nh_relu2_down_group(torch::Tensor a, torch::Tensor g, torch::Tensor ng, tor
     }
     C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
+
+__device__ __forceinline__ size_t relu2_frag_at(int r, int k, int KT) {
+    const int rr = r & 15, kk = k & 15;
+    const int lane = (rr & 7) * 4 + ((kk & 7) >> 1), reg = (rr >> 3) + 2 * (kk >> 3);
+    return (((((size_t)(r >> 4) * KT + (k >> 4)) * 32 + lane) * 4 + reg) << 1) + (kk & 1);
+}
+
+__device__ __forceinline__ void relu2_store_frag4(__half* XH, int r, int k, int KT,
+                                                  float v0, float v1, float v2, float v3) {
+    *reinterpret_cast<__half2*>(XH + relu2_frag_at(r, k, KT)) = __floats2half2_rn(v0 * RSQRT128, v1 * RSQRT128);
+    *reinterpret_cast<__half2*>(XH + relu2_frag_at(r, k + 2, KT)) = __floats2half2_rn(v2 * RSQRT128, v3 * RSQRT128);
+}
+
+// Non-gated activation + down-projection input rotation for Tensor-Core grouped prefill:
+//   ACT_KIND=1: relu2         a = bf16(relu(bf16(u))^2)
+//   ACT_KIND=2: clamped_relu2 a = bf16(bf16(scale * tanh(u / scale))^2) for u > 0 else 0
+// Reads Y[r] (`fp32` when IN_F32 else `bf16`), rotates with a.su[EID[i]*2 + 1] into fragment-order XH.
+template <int ACT_KIND, bool IN_F32>
+__global__ void __launch_bounds__(128) relu2_pair_act_rot_kernel(const void* __restrict__ Yv,
+        const int* __restrict__ EID, const int* __restrict__ PROW, MoEArgs a, __half* __restrict__ XH,
+        int I, float scale, float inv_scale) {
+    const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+    const int blk = blockIdx.y * 4 + warp;
+    if (blk * 128 >= I) return;
+    const int i = blockIdx.x, r = PROW[i];
+    const int k = blk * 128 + 4 * lane;
+    float uv[4];
+    if constexpr (IN_F32) {
+        const float4 f = *reinterpret_cast<const float4*>(reinterpret_cast<const float*>(Yv) + (size_t)r * I + k);
+        uv[0] = f.x; uv[1] = f.y; uv[2] = f.z; uv[3] = f.w;
+    } else {
+        const uint2 ur = *reinterpret_cast<const uint2*>(reinterpret_cast<const __nv_bfloat16*>(Yv) + (size_t)r * I + k);
+        uv[0] = __uint_as_float(ur.x << 16);
+        uv[1] = __uint_as_float(ur.x & 0xffff0000u);
+        uv[2] = __uint_as_float(ur.y << 16);
+        uv[3] = __uint_as_float(ur.y & 0xffff0000u);
+    }
+    const uint2 sr = *reinterpret_cast<const uint2*>(a.su[EID[i] * 2 + 1] + k);
+    float v[4];
+#pragma unroll
+    for (int q = 0; q < 4; ++q) {
+        if constexpr (ACT_KIND == 2) {
+            if (uv[q] <= 0.0f) {
+                v[q] = 0.0f;
+            } else {
+                float th;
+                asm("tanh.approx.f32 %0, %1;" : "=f"(th) : "f"(uv[q] * inv_scale));
+                const float c = bfr(scale * th);
+                v[q] = bfr(c * c);
+            }
+        } else {
+            const float c = fmaxf(bfr(uv[q]), 0.0f);
+            v[q] = bfr(c * c);
+        }
+    }
+    const __half2 s01 = *reinterpret_cast<const __half2*>(&sr.x), s23 = *reinterpret_cast<const __half2*>(&sr.y);
+    float v0 = v[0] * __low2float(s01), v1 = v[1] * __high2float(s01);
+    float v2 = v[2] * __low2float(s23), v3 = v[3] * __high2float(s23);
+    wht128(v0, v1, v2, v3, lane);
+    relu2_store_frag4(XH, r, k, I / 16, v0, v1, v2, v3);
+}
+
+void nh_pair_act_rot(torch::Tensor y, torch::Tensor eid, torch::Tensor prow, torch::Tensor tr, torch::Tensor kb,
+                     torch::Tensor su, torch::Tensor sv, torch::Tensor xh, int64_t act_kind, double clamp_scale) {
+    const at::cuda::OptionalCUDAGuard guard(y.device());
+    cudaStream_t st = at::cuda::getCurrentCUDAStream().stream();
+    const int R = y.size(0), I = y.size(1), P = eid.numel();
+    TORCH_CHECK((y.dtype() == torch::kFloat || y.dtype() == torch::kBFloat16) && y.is_contiguous() && I % 128 == 0,
+                "y fp32/bf16 [R, I]");
+    TORCH_CHECK(xh.dtype() == torch::kHalf && xh.is_contiguous() && xh.numel() == (int64_t)R * I, "xh fp16 [R, I]");
+    TORCH_CHECK(eid.dtype() == torch::kInt && prow.dtype() == torch::kInt && prow.numel() == P, "eid/prow int32 [P]");
+    TORCH_CHECK(act_kind == 1 || (act_kind == 2 && clamp_scale > 0.0), "act_kind 1=relu2, 2=clamped_relu2 (scale>0)");
+    if (P == 0) return;
+    const dim3 grid(P, (I / 128 + 3) / 4);
+    const MoEArgs a = args_of(tr, kb, su, sv);
+    const float sc = (float)clamp_scale, inv = (act_kind == 2) ? (1.0f / sc) : 0.0f;
+    if (y.dtype() == torch::kFloat) {
+        if (act_kind == 2) {
+            relu2_pair_act_rot_kernel<2, true><<<grid, 128, 0, st>>>(y.data_ptr(), (const int*)eid.data_ptr(),
+                (const int*)prow.data_ptr(), a, (__half*)xh.data_ptr(), I, sc, inv);
+        } else {
+            relu2_pair_act_rot_kernel<1, true><<<grid, 128, 0, st>>>(y.data_ptr(), (const int*)eid.data_ptr(),
+                (const int*)prow.data_ptr(), a, (__half*)xh.data_ptr(), I, 0.f, 0.f);
+        }
+    } else {
+        if (act_kind == 2) {
+            relu2_pair_act_rot_kernel<2, false><<<grid, 128, 0, st>>>(y.data_ptr(), (const int*)eid.data_ptr(),
+                (const int*)prow.data_ptr(), a, (__half*)xh.data_ptr(), I, sc, inv);
+        } else {
+            relu2_pair_act_rot_kernel<1, false><<<grid, 128, 0, st>>>(y.data_ptr(), (const int*)eid.data_ptr(),
+                (const int*)prow.data_ptr(), a, (__half*)xh.data_ptr(), I, 0.f, 0.f);
+        }
+    }
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+}

@@ -13,6 +13,8 @@ BOOT = uuid.uuid4().hex
 
 
 def topology(state):
+    if not state:
+        return None
     device = state.get("device")
     backend = getattr(getattr(state.get("engine"), "fn", None), "backend", None)
     if backend is None and device is None:

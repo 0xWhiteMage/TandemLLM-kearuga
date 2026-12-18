@@ -274,7 +274,7 @@ def _post(h, app, parts: list[str], body) -> None:
                                     available_gb=round(mem["MemAvailable"], 2)
                                     if "MemAvailable" in mem else None)
         from server.capabilities import check_device, topology
-        check_device(out, topology(app.STATE))
+        check_device(out, topology(getattr(app, "STATE", None)))
         if ask is not None:
             from server.setup import split as split_mod
             out["split"] = split_mod.block(m, checked, ask)

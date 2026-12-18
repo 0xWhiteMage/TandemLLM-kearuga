@@ -268,8 +268,10 @@ def test_a_metrics_scrape_waits_for_an_open_capture():
 
 def _is_graph_call(node) -> bool:
     f = node.func if isinstance(node, ast.Call) else None
-    return (isinstance(f, ast.Attribute) and f.attr == "graph"
-            and isinstance(f.value, ast.Attribute) and f.value.attr == "cuda")
+    if not (isinstance(f, ast.Attribute) and f.attr == "graph"):
+        return False
+    return ((isinstance(f.value, ast.Attribute) and f.value.attr == "cuda")
+            or (isinstance(f.value, ast.Name) and f.value.id == "api"))
 
 
 def _is_lock(node) -> bool:
@@ -309,7 +311,7 @@ def test_every_capture_in_the_engine_and_the_server_holds_the_lock():
     # SPD-249 (T1): Flash-Next's packed MTP draft graph (engine/models/flashnext/engine.py `_pack_capture`)
     assert sorted(found) == ["engine/drafters/draft_graph.py", "engine/drafters/draft_graph.py",
                              "engine/drafters/lilicorr.py", "engine/drafters/lilicorr.py",
-                             "engine/generative/qwen35.py", "engine/methods/passes/graphs.py"] + [
+                             "engine/generative/qwen35.py", "engine/methods/execution.py"] + [
                              "engine/models/flashnext/engine.py"] * 6 + ["engine/models/flint/engine.py"] * 4 + [
                              # Hy4-flash: row pass + joint verify pass (engine.py) and lone + packed DFly2 draft (dfly.py)
                              "engine/models/hy4_flash/dfly.py"] * 2 + ["engine/models/hy4_flash/engine.py"] * 2 + [

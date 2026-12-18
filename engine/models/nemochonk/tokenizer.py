@@ -44,7 +44,14 @@ class NemoChonkTokenizer:
     """HuggingFace-compatible wrapper over Mistral v15 `tekken.json` via `mistral_common`."""
 
     def __init__(self, path: str):
-        from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
+        try:
+            from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
+        except ModuleNotFoundError as exc:
+            raise ModuleNotFoundError(
+                "mistral-common is required for NemoChonk models (tekken.json tokenizer). "
+                "Update the engine environment with `bash install.sh --update` (or install "
+                "`mistral-common==1.13.1` into the engine venv)."
+            ) from exc
 
         tekken_path = os.path.join(path, "tekken.json") if os.path.isdir(path) else path
         if not os.path.isfile(tekken_path):

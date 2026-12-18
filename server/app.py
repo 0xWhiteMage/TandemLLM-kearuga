@@ -12681,7 +12681,8 @@ class Handler(BaseHTTPRequestHandler):
                           else _think_close())
             eff = _spec().reasoning.effort
             decides = plan is not None and plan.decides_effort
-            can_think = bool(in_think or _opens_reasoning(client))
+            can_think = bool(in_think or (_opens_reasoning(client) and gram is None
+                                          and usage_mod.special_id(tok, OPEN_THINK) is not None))
             if eff.default and can_think and not budget and not client.asked and not decides:
                 default_cap = budget = int(_effort_caps().get(eff.default) or 0)
                 print(f"[think] {cid} server default {eff.default}: cap {budget}", flush=True)
