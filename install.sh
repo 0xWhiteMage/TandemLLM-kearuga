@@ -57,7 +57,11 @@ set -euo pipefail
 # Pinned versions
 # ---------------------------------------------------------------------------------------------
 
-# The engine release. v0.22.0 adds native OCR models (PaddleOCR-VL-1.8, LightOnOCR-3-1B/4B, OCRia-1),
+# The engine release. v0.23.0 adds Mistral's NemoChonk-Nano-95B-A7B (40-layer hybrid GDP-3 + DSA sparse
+# MQA + 512-expert shortcut latent MoE, 3-stream wide residuals, sequential MTP + 48k NVFP4 draft head,
+# 30-layer Pixtral vision, bracket_args tool calls) with three public EXL3 packs (standalone Hybrid 3.14
+# default, standalone Uniform 3.0 max speed, and 3.27 GB H2+MXFP4 quality overlay) plus shared-family
+# engine boundaries (ENG-669..ENG-677); v0.22.0 adds native OCR models (PaddleOCR-VL-1.8, LightOnOCR-3-1B/4B, OCRia-1),
 # the /v1/ocr and /v1/ocr/compose gateway with automatic peer cache reclaim, live server memory reclaim
 # and idle KV/stash/image_cache trimming fixes (server/-only, preserving disk_cache fingerprints), and
 # Wave 3B SM121a MoE + fused NVFP4 DSpark + exact FP64 long-context RoPE speedups for MiniCPM5-15B-A2.5B;
@@ -129,7 +133,7 @@ set -euo pipefail
 # engines. The raw path (X-Tandem: raw) decodes as in v0.3.0; v0.2.0-staircut is the StairCut paper's
 # version (merge c111fa7).
 # Any tag, branch or commit of the repository works here (TANDEM_REF=main for the newest code).
-TANDEM_REF="${TANDEM_REF:-v0.22.0}"
+TANDEM_REF="${TANDEM_REF:-v0.23.0}"
 TANDEM_REPO="${TANDEM_REPO:-https://github.com/TandemLLM/TandemEngine.git}"
 
 # The weights. The base checkpoint gives every tensor the NVFP4 overlays do not replace
