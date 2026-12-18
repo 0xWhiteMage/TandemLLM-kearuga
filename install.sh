@@ -208,6 +208,7 @@ nvidia-nccl-cu13==2.29.7
 nvidia-nvjitlink==13.3.33
 nvidia-nvshmem-cu13==3.4.5
 nvidia-nvtx==13.0.85
+opencv-python-headless==5.1.0.95
 packaging==26.3
 pillow==11.3.0
 pyarrow==25.0.1
