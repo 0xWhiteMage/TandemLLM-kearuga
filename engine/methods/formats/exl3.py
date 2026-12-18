@@ -35,8 +35,8 @@ class Exl3(Format):
             raise ValueError(f"row kernel {kernel!r} / {small!r}: dense or dense_rows")
         if host not in ("kernel", "each", "dequant"):
             raise ValueError(f"host {host!r}: kernel, each or dequant")
-        if chunk not in ("rows", "method"):
-            raise ValueError(f"chunk {chunk!r}: rows or method")
+        if chunk not in ("rows", "method", "slab_rot"):
+            raise ValueError(f"chunk {chunk!r}: rows, method or slab_rot")
         self.rows_max, self.kernel, self.calls = int(rows_max), kernel, calls
         self.rates = None if rates is None else tuple(rates)
         self.small = None if small is None else (small[0], int(small[1]), int(small[2]))
@@ -92,6 +92,12 @@ class Exl3(Format):
                 x2 = x2.contiguous()
             k = self.row_kernel(M, w)
             if k is None:
+                if self.chunk == "slab_rot" and M > X.CHUNK_UNTIL and x2.is_cuda:
+                    from tools import exl3_slab_gemm as SG
+                    from tools import gpu as _gpu
+
+                    if SG.HAVE_TRITON and _gpu.profile(x2.device).inline("exl3_linear"):
+                        return self._cut(SG.slab_matmul(x2, w, out=out), w)
                 return self._cut(X.exl3_matmul(x2, w, out=out), w)
             kern = getattr(FK, k)
             if self.calls is None or M <= self.calls:

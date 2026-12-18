@@ -295,7 +295,7 @@ def test_the_table_without_a_plan():
 #: SRV-893 class: the shared close's text (engine/spec.py ThinkBudget.PHRASE), recorded on 7f2a41f5
 PHRASE_SHA256 = "1c1e3fbcced96921231a7f1050ea3a5ea298afb5e19bdb1183a8324b3eea26d4"
 #: the families whose spec names a close of their own (ReasoningSpec.close); every other family keeps the shared one
-OWN_CLOSE = {"hy_v4_flash", "bailing_hybrid", "hc_cascade_qwen4_moe", "inkling2", "loop4hc_qwen4_moe", "minicpm5_moe", "qwen4_moe"}
+OWN_CLOSE = {"hy_v4_flash", "bailing_hybrid", "hc_cascade_qwen4_moe", "inkling2", "loop4hc_qwen4_moe", "minicpm5_moe", "nemochonk", "qwen4_moe"}
 
 
 def test_every_other_family_keeps_the_shared_close():

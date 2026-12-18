@@ -24,11 +24,13 @@ class DenseMLP(Op):
     name = "mlp.dense"
 
     def __init__(self, down, width: int, gate_up=None, gate=None, up=None, act=None, silu_down: bool = False,
-                 label: str = "", post=None):
-        if (gate_up is None) == (gate is None or up is None):
-            raise ValueError("a dense MLP takes gate_up, or gate and up")
+                 label: str = "", post=None, activation: str | None = None, clamp_scale: float | None = None):
+        non_gated = activation is not None and gate_up is None and gate is None and up is not None
+        if not non_gated and (gate_up is None) == (gate is None or up is None):
+            raise ValueError("a dense MLP takes gate_up, gate and up, or (up + activation) for non-gated MLPs")
         self.down, self.width, self.gate_up, self.gate, self.up = down, int(width), gate_up, gate, up
         self.act, self.silu_down, self.label, self.post = act, bool(silu_down), label, post
+        self.activation, self.clamp_scale = activation, clamp_scale
 
     def weights(self) -> dict:
         out = {}
@@ -46,6 +48,37 @@ class DenseMLP(Op):
             return op.bind(regime, device, rows)[0] if op is not None else None
         gu_s, g_s, u_s, down = one(self.gate_up), one(self.gate), one(self.up), one(self.down)
         post = one(self.post)
+
+        # Non-gated MLP path (e.g., relu2 or clamped_relu2)
+        if self.activation is not None and gu_s is None and g_s is None:
+            from engine.methods.formats.expert_bank import apply_expert_activation
+
+            act_name, cs, act = self.activation, self.clamp_scale, self.act
+            act_fn = (
+                (lambda ctx, h: act(h))
+                if act is not None
+                else (lambda ctx, h: apply_expert_activation(h, act_name, gated=False, clamp_scale=cs))
+            )
+            act_s = Step(
+                self.name,
+                f"{self.name}.act/{regime}",
+                act_fn,
+                Props(True, "R", True),
+                launches=(getattr(act, "__qualname__", act_name),),
+            )
+
+            def run_ng(ctx, x):
+                y = down(ctx, act_s(ctx, u_s(ctx, x)))
+                return y if post is None else post(ctx, y)
+
+            return [composite(
+                self.name,
+                f"{self.name}/{regime}",
+                run_ng,
+                (u_s, act_s, down, post),
+                scalars={"label": self.label, "width": I, "activation": act_name, "clamp_scale": cs},
+            )]
+
         w2 = self.down.w
         act = self.act
         fused_down = None

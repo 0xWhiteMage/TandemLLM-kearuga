@@ -28,9 +28,110 @@ if HAVE_TRITON:
     from tools.k_nvfp4_moe import _fill_moe_tiles_kernel
 
 
+try:
+    import triton as _triton
+    import triton.language as _tl
+
+    _HAVE_TRITON_MXFP8 = True
+except Exception:  # noqa: BLE001
+    _HAVE_TRITON_MXFP8 = False
+
+
+if _HAVE_TRITON_MXFP8:
+
+    @_triton.jit
+    def _mxfp8_row_linear_kernel(
+        x_ptr,
+        w_ptr,
+        s_ptr,
+        b_ptr,
+        out_ptr,
+        stride_xm,
+        stride_wn,
+        stride_wk,
+        stride_sn,
+        stride_sk,
+        stride_om,
+        N: _tl.constexpr,
+        K: _tl.constexpr,
+        BLOCK_N: _tl.constexpr,
+        BLOCK_K: _tl.constexpr,
+        HAS_BIAS: _tl.constexpr,
+        ROW_SCALE: _tl.constexpr,
+    ):
+        """Strictly row-invariant W8A16 MXFP8 linear (`M=1 == M=K` bitwise, zero BF16 mirror)."""
+        row = _tl.program_id(0).to(_tl.int64)
+        pid_n = _tl.program_id(1).to(_tl.int64)
+        offs_n = pid_n * BLOCK_N + _tl.arange(0, BLOCK_N)
+        n_mask = offs_n < N
+        acc = _tl.zeros([BLOCK_N], dtype=_tl.float32)
+
+        sn_idx = offs_n if ROW_SCALE else (offs_n // 32)
+        for k0 in range(0, K, BLOCK_K):
+            offs_k = k0 + _tl.arange(0, BLOCK_K)
+            k_mask = offs_k < K
+            xv = _tl.load(x_ptr + row * stride_xm + offs_k, mask=k_mask, other=0.0).to(_tl.float32)
+            wv = _tl.load(
+                w_ptr + offs_n[:, None] * stride_wn + offs_k[None, :] * stride_wk,
+                mask=n_mask[:, None] & k_mask[None, :],
+                other=0.0,
+            ).to(_tl.float32)
+            sb = offs_k // 32
+            sc_u8 = _tl.load(
+                s_ptr + sn_idx[:, None] * stride_sn + sb[None, :] * stride_sk,
+                mask=n_mask[:, None] & k_mask[None, :],
+                other=255,
+            )
+            sc = _tl.where(sc_u8 == 255, 0.0, (sc_u8.to(_tl.int32) << 23).to(_tl.float32, bitcast=True))
+            acc += _tl.sum((wv * sc) * xv[None, :], axis=1)
+
+        if HAS_BIAS:
+            acc += _tl.load(b_ptr + offs_n, mask=n_mask, other=0.0).to(_tl.float32)
+        _tl.store(out_ptr + row * stride_om + offs_n, acc.to(out_ptr.dtype.element_ty), mask=n_mask)
+
+
 def mxfp8_linear(x: torch.Tensor, weight: torch.Tensor, scale_inv: torch.Tensor,
                  bias: torch.Tensor | None = None, out: torch.Tensor | None = None, f32: bool = False) -> torch.Tensor:
-    """Linear over [1, 32] or [32, 32] ue8m0 MXFP8 weight."""
+    """Linear over [1, 32] or [32, 32] ue8m0 MXFP8 weight (bit-exact SM121a CUDA W8A16 for all M >= 1)."""
+    M = int(x.shape[0])
+    N, K = int(weight.shape[0]), int(weight.shape[1])
+    if M == 0:
+        dt = torch.float32 if f32 else x.dtype
+        y = torch.empty((0, N), dtype=dt, device=x.device)
+        return y if out is None else out.copy_(y)
+    if x.is_cuda and x.dtype == torch.bfloat16 and (K % 64) == 0:
+        from tools.k_mxfp8_linear import mxfp8_linear_sm121
+
+        return mxfp8_linear_sm121(x, weight, scale_inv, bias=bias, out=out, f32=f32)
+    if _HAVE_TRITON_MXFP8 and x.is_cuda and M <= 64:
+        xc = x.contiguous()
+        sc = scale_inv.view(torch.uint8) if scale_inv.dtype != torch.uint8 else scale_inv
+        dt = torch.float32 if f32 else x.dtype
+        y = out if (out is not None and out.dtype == dt and out.shape == (M, N)) else torch.empty((M, N), dtype=dt, device=x.device)
+        row_scale = int(sc.shape[0]) == N
+        BLOCK_N = 64
+        BLOCK_K = 64
+        _mxfp8_row_linear_kernel[(M, _triton.cdiv(N, BLOCK_N))](
+            xc,
+            weight,
+            sc,
+            bias if bias is not None else xc,
+            y,
+            xc.stride(0),
+            weight.stride(0),
+            weight.stride(1),
+            sc.stride(0),
+            sc.stride(1),
+            y.stride(0),
+            N=N,
+            K=K,
+            BLOCK_N=BLOCK_N,
+            BLOCK_K=BLOCK_K,
+            HAS_BIAS=(bias is not None),
+            ROW_SCALE=row_scale,
+            num_warps=4,
+        )
+        return y if (out is None or y is out) else out.copy_(y)
     w = dequant_mxfp8_block32(weight, scale_inv, out_dtype=torch.float32 if f32 else x.dtype)
     xi = x.float() if f32 else x
     bi = None if bias is None else bias.to(w.dtype)

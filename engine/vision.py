@@ -363,6 +363,7 @@ class Span:
     start: int                          # first placeholder row in the prompt
     n: int                              # placeholder rows
     image: int                          # index into the request's images
+    offset: int = 0                     # row offset into embeds(image) when split across row segments
 
 
 def expand(ids: list[int], images: list[Image], image_token_id: int,

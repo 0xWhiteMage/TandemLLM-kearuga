@@ -644,10 +644,20 @@ class MTPTreeDrafter:
         self.held = ([0], self.s.last_streams().clone()) if n > 0 else None
 
     def state_snapshot(self) -> dict:
-        """The head's cache after every synced row that knows its next token went in."""
+        """The head's cache after every synced row that knows its next token went in (including `held[:-1]`)."""
+        last_h = None
+        if self.held is not None:
+            ht, hs = self.held
+            if len(ht) > 1:
+                self.queue.append((hs[:-1], list(ht[1:])))
+                self.held = ([ht[-1]], hs[-1:].clone())
+            last_h = hs[-1:].clone()
         self._flush()
         L = int(self.head.st.length)
-        return {"len": L, "views": tuple(t.narrow(ax, 0, L).clone() for t, ax in self.head.views())}
+        out = {"len": L, "views": tuple(t.narrow(ax, 0, L).clone() for t, ax in self.head.views())}
+        if last_h is not None:
+            out["last_hidden"] = last_h
+        return out
 
     def state_restore(self, snap: dict) -> None:
         L = int(snap["len"])
@@ -657,7 +667,12 @@ class MTPTreeDrafter:
         self.pending, self.queue, self.round, self.verify_ms = None, [], None, None
         self._ml_tree = None
         self._t_prev, self._obs, self._plain = None, None, None
-        self.held = ([0], self.s.last_streams().clone())
+        lh = snap.get("last_hidden")
+        if lh is not None:
+            ref = self.s.last_streams()
+            self.held = ([0], lh.to(device=ref.device, dtype=ref.dtype).clone())
+        else:
+            self.held = ([0], self.s.last_streams().clone())
 
     # --- internals -------------------------------------------------------------------------------
     def _flush(self) -> None:

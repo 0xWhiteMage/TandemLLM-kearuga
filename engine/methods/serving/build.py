@@ -69,6 +69,7 @@ class Family:
                                             # hooks (config_of(path) None: no tower); None: text only
     weights_info: dict = field(default_factory=dict)   # format and KV cache words for /health
     cost: Callable | None = None            # (serving) -> CostModel: the family's own prices; None: `Serving.cost`
+    prefill_window: int = 1                 # max consecutive chunks per layer-major prompt pass (1 = chunk-at-a-time)
 
 
 def check_caps(family: Family, rt, arch_side_slots: bool | None = None) -> None:
@@ -148,11 +149,10 @@ def build(family: Family, path: str, max_len: int, tok=None, mark=lambda stage: 
 
 def _arch_side_slots(path: str):
     """The registry's `spec.side_slots` for the checkpoint at `path`, or None when its config names no family."""
-    import json
     try:
         from engine import models
-        with open(os.path.join(path, "config.json")) as f:
-            return models.architecture(json.load(f)).spec.side_slots
+        raw = models.read_checkpoint_config(path)
+        return models.architecture(raw).spec.side_slots if raw is not None else None
     except (OSError, ValueError, KeyError):
         return None
 

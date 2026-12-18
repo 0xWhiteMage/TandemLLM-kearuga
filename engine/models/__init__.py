@@ -107,6 +107,19 @@ def default_arch() -> Arch:
     return found[0]
 
 
+def read_checkpoint_config(path: str | None) -> dict | None:
+    """Read a checkpoint directory's architecture config (`config.json`, or native `params.json`)."""
+    if not path:
+        return None
+    import json
+    for fname in ("config.json", "params.json"):
+        p = os.path.join(path, fname)
+        if os.path.isfile(p):
+            with open(p) as f:
+                return json.load(f)
+    return None
+
+
 def architecture(raw: dict) -> Arch:
     """The registered architecture of a checkpoint's config.json, by its `architectures` list
     first, then by `model_type` (top level, then `text_config`, then an Omni wrapper's `llm_config`),

@@ -39,13 +39,42 @@ class Linear(Op):
         check_regime(regime)
         prods = self.products(regime, device, rows)
         one = len(prods) == 1
+        # Direct column-slice writes for multi-part EXL3 projections (avoids O(M*N) torch.cat copy on prefill).
+        slice_spec = None
+        if not one and all(
+            p.scalars.get("format") == "exl3" and p.scalars.get("cut") is None and "N" in p.scalars
+            for p in prods
+        ):
+            fp32_flags = {bool(p.scalars.get("out_fp32")) for p in prods}
+            if len(fp32_flags) == 1:
+                widths = [int(p.scalars["N"]) for p in prods]
+                offs = []
+                cur = 0
+                for w_n in widths:
+                    offs.append((cur, cur + w_n))
+                    cur += w_n
+                slice_spec = (cur, tuple(offs), self.f32 or next(iter(fp32_flags)))
 
         def run(ctx, x, out=None):
             lead = x.shape[:-1]
             x2 = x.reshape(-1, x.shape[-1])
             if not x2.is_contiguous():
                 x2 = x2.contiguous()
-            y = prods[0](x2, out, self.f32) if one else torch.cat([p(x2, None, self.f32) for p in prods], -1)
+            if one:
+                y = prods[0](x2, out, self.f32)
+            elif slice_spec is not None:
+                total_n, offs, is_f32 = slice_spec
+                if out is not None:
+                    y = out.view(-1, total_n)
+                else:
+                    y = torch.empty((x2.shape[0], total_n), dtype=torch.float32 if is_f32 else x2.dtype, device=x2.device)
+                for p, (a, b) in zip(prods, offs):
+                    p(x2, y[:, a:b], self.f32)
+            else:
+                y = torch.cat([p(x2, None, self.f32) for p in prods], -1)
+                if out is not None:
+                    out.copy_(y.view(*lead, y.shape[-1]))
+                    return out
             return y.view(*lead, y.shape[-1])
         props = prods[0].props
         for p in prods[1:]:

@@ -90,6 +90,38 @@ def test_round_walks_with_the_kernel_walk_and_leave_the_generators_alike():
     return f"40 rounds x 8 seeded slots: same paths and tokens, generators alike ({deep} walks past depth 1)"
 
 
+def test_dense_keyed_draws_matches_reference_for_minp_and_raw():
+    if not _cuda():
+        return "skipped: no CUDA device"
+    dev = torch.device("cuda")
+    V = 262144
+    rng = random.Random(2026)
+    g = torch.Generator(device=dev)
+    g.manual_seed(17)
+    for min_p in (0.005, 0.0):
+        specs = []
+        for e in range(8):
+            n = 2
+            parents = [-1, 0]
+            sm = S.Sampler(temperature=1.0, top_p=1.0, top_k=0, min_p=min_p, seed=2000 + e)
+            rows = torch.randn(n, V, generator=g, device=dev) * 2.5
+            top = rows.argmax(-1).tolist()
+            rows[0, top[0]] += 12.0
+            tokens = [rng.randrange(V), top[0]]
+            specs.append({"sampler": sm, "rows": rows, "tokens": tokens, "parents": parents,
+                          "start": 100 + e, "q": None, "picks": None})
+        prev_sp, prev_kk = S.SPARSE_KEYED, S.KEYED_KERNEL
+        try:
+            S.SPARSE_KEYED, S.KEYED_KERNEL = False, True
+            ref = S.round_walks(specs)
+            S.SPARSE_KEYED, S.KEYED_KERNEL = True, True
+            got = S.round_walks(specs)
+        finally:
+            S.SPARSE_KEYED, S.KEYED_KERNEL = prev_sp, prev_kk
+        assert got == ref, (min_p, got, ref)
+    return "min_p=0.005 and min_p=0.0 at V=262144 x 8 lanes: 100% exact match"
+
+
 if __name__ == "__main__":
     passed = 0
     for name, fn in sorted(globals().items()):

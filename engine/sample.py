@@ -929,14 +929,19 @@ def round_walks(specs: list) -> list:
     many: list = []                     # keyed slots for the one-kernel draws (KEYED_KERNEL)
     for key_, idx in list(groups.items()):
         sm0 = specs[idx[0]]["sampler"]
-        if not (SPARSE_KEYED and sm0.temperature > 0.0 and 0 < sm0.top_k <= _sparse_topk_max()):
+        if not (SPARSE_KEYED and sm0.temperature > 0.0):
+            continue
+        is_sparse = 0 < sm0.top_k <= _sparse_topk_max()
+        is_dense_fast = (sm0.top_k == 0 and sm0.top_p >= 1.0)
+        if not (is_sparse or is_dense_fast):
             continue
         keyed = [i for i in idx if specs[i]["sampler"].coupled and specs[i].get("start") is not None
                  and specs[i]["rows"].is_cuda]
         if not keyed:
             continue
-        got = _keyed_sparse_many([(specs[i]["sampler"], specs[i]["rows"], specs[i]["tokens"],
-                                   specs[i]["parents"], specs[i]["start"]) for i in keyed])
+        fn_many = _keyed_sparse_many if is_sparse else _keyed_dense_many
+        got = fn_many([(specs[i]["sampler"], specs[i]["rows"], specs[i]["tokens"],
+                        specs[i]["parents"], specs[i]["start"]) for i in keyed])
         for i, (xs, extra) in zip(keyed, got):
             dev_vals.append((i, "keyed", xs, extra))
         rest = [i for i in idx if i not in keyed]
@@ -1071,6 +1076,28 @@ def _keyed_sparse_many(items: list) -> list:
         metas.append((n, depth, max(depth) + 1))
     xs = KN.sparse_keyed_draws(rows, keys, rows[0].shape[-1], sm0.temperature, sm0.top_k, sm0.top_p, sm0.min_p,
                                rows[0].device)
+    out, pos = [], 0
+    for n, depth, D in metas:
+        out.append((xs[pos:pos + n], (depth, D, True)))
+        pos += n
+    return out
+
+
+def _keyed_dense_many(items: list) -> list:
+    """Fused zero-copy Split-V keyed draws for `top_k == 0, top_p >= 1.0, min_p >= 0.0`."""
+    from engine import keyed_noise as KN
+    sm0 = items[0][0]
+    rows, keys, metas = [], [], []
+    for sm, lg, tokens, parents, start in items:
+        n = len(tokens)
+        depth = [0] * n
+        for c in range(1, n):
+            depth[c] = depth[parents[c]] + 1
+        seed = sm.seed if sm.seed is not None else 0
+        keys.extend(_key(seed, start + d) for d in depth)
+        rows.append(lg[:n])
+        metas.append((n, depth, max(depth) + 1))
+    xs = KN.dense_keyed_draws(rows, keys, rows[0].shape[-1], sm0.temperature, sm0.min_p, rows[0].device)
     out, pos = [], 0
     for n, depth, D in metas:
         out.append((xs[pos:pos + n], (depth, D, True)))

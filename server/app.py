@@ -8759,13 +8759,13 @@ def build_prompt(body: dict, client: "thinking_mod.Client | None" = None, *, cou
         selfoff = (list(tok(OPEN_THINK + CLOSE_THINK, add_special_tokens=False).input_ids)
                    if close and _spec().reasoning.opens_itself else [])
         seg = STATE.get("segments")
-        if seg is None:
+        if seg is None or not getattr(seg, "pattern", None):
             enc = tok.apply_chat_template(messages, return_tensors="pt", return_dict=True,
                                           **kwargs)
             cids = _as_ids(enc, device="cpu")
             if close and opens_think(tok.decode(cids[-8:].tolist(), skip_special_tokens=False)):
                 cids = torch.cat([cids, torch.tensor(close, dtype=cids.dtype)])
-            elif selfoff:
+            elif selfoff and cids[-len(selfoff):].tolist() != selfoff:
                 cids = torch.cat([cids, torch.tensor(selfoff, dtype=cids.dtype)])
             if count == "ids":
                 return cids.tolist()
@@ -8784,7 +8784,7 @@ def build_prompt(body: dict, client: "thinking_mod.Client | None" = None, *, cou
         ids = seg.encode(text)
         if close and opens_think(tok.decode(ids[-8:], skip_special_tokens=False)):
             ids = list(ids) + close
-        elif selfoff:
+        elif selfoff and list(ids[-len(selfoff):]) != selfoff:
             ids = list(ids) + selfoff
         if count == "ids":
             return list(ids)
@@ -12681,11 +12681,12 @@ class Handler(BaseHTTPRequestHandler):
                           else _think_close())
             eff = _spec().reasoning.effort
             decides = plan is not None and plan.decides_effort
-            if eff.default and in_think and not budget and not client.asked and not decides:
+            can_think = bool(in_think or _opens_reasoning(client))
+            if eff.default and can_think and not budget and not client.asked and not decides:
                 default_cap = budget = int(_effort_caps().get(eff.default) or 0)
                 print(f"[think] {cid} server default {eff.default}: cap {budget}", flush=True)
             lowered = reserved = False
-            if json_answer and in_think and not client.asked:
+            if json_answer and can_think and not client.asked:
                 # SRV-169: a JSON answer gets the answer reserve as a client's budget does, so
                 # the thinking cannot spend the whole output limit and cut the JSON (UT1: a
                 # 270-token think block, then `{"name": "Margot Ellery", "age": 41, "t` at
@@ -12706,7 +12707,7 @@ class Handler(BaseHTTPRequestHandler):
                         "reserve": reserve, "max_tokens": max_new, "cap": cap,
                         "lowered": lowered}
                 budget, reserved = cap, True
-            if client.asked and in_think:
+            if client.asked and can_think:
                 # the close is counted in (`close_text`): it streams where no monitor hides it
                 closer = len(tok(close_text, add_special_tokens=False).input_ids)
                 cap, reserve = thinking_mod.with_reserve(
@@ -12721,7 +12722,7 @@ class Handler(BaseHTTPRequestHandler):
                         "reserve": reserve, "max_tokens": max_new, "cap": cap,
                         "lowered": lowered}
                 budget, reserved = cap, True
-            if default_cap and in_think and not json_answer:
+            if default_cap and can_think and not json_answer:
                 # the family's default cap leaves the answer its reserve, as a client's budget does; `lowered`
                 # stays as it is, so the close is ThinkBudget's own
                 closer = len(tok(close_text, add_special_tokens=False).input_ids)
@@ -12731,7 +12732,7 @@ class Handler(BaseHTTPRequestHandler):
                       flush=True)
                 budget, reserved = cap, True
             reserve_setting = STATE.get("answer_reserve", thinking_mod.AUTO)
-            if in_think and not reserved and thinking_mod.reserve(max_new, reserve_setting) > 0:
+            if can_think and not reserved and thinking_mod.reserve(max_new, reserve_setting) > 0:
                 # ENG-468 / M1.5 (hold 1a, 2026-11-21): thinking on and nothing above left the answer its room: no
                 # client budget, no JSON answer, no family default (a plan that decides the effort, or a family that
                 # declares none). The cap in force -- the class's, --think-budget's, or none -- still leaves the
@@ -15301,8 +15302,19 @@ def card_sampling(path):
     """SRV-475: the checkpoint's own sampling (its generation_config.json), read at the load: the
     filters of every sampled request that names none (server/sampling_defaults.py), and what the
     extension's loop escape and `agentic_default: card` decode with. The engine's own
-    (server/api/loopescape.py, ENG-413 WP5b)."""
-    return loopescape.card_sampling(path)
+    (server/api/loopescape.py, ENG-413 WP5b), enriched with optional `min_p` from the card."""
+    cs = loopescape.card_sampling(path)
+    if isinstance(cs, dict) and cs.get("source") and os.path.isfile(cs["source"]):
+        try:
+            raw = json.load(open(cs["source"]))
+            mp = raw.get("min_p")
+            if mp is not None:
+                mp_f = float(mp)
+                if 0.0 <= mp_f <= 1.0:
+                    cs = {**cs, "min_p": mp_f}
+        except (OSError, TypeError, ValueError):
+            pass
+    return cs
 
 
 def _monitor_asked(a) -> bool:
@@ -15335,11 +15347,11 @@ def _blocking_sync() -> None:
 def _arch_of(model: str | None):
     """The registered architecture of `--model` (engine/models `REGISTRY`); the 27B's when `--model`
     names no checkpoint directory (the 27B's snapshot is resolved later)."""
-    from engine.models import architecture, default_arch
-    if not model or not os.path.isfile(os.path.join(model, "config.json")):
+    from engine.models import architecture, default_arch, read_checkpoint_config
+    raw = read_checkpoint_config(model)
+    if raw is None:
         return default_arch()
-    with open(os.path.join(model, "config.json")) as f:
-        return architecture(json.load(f))
+    return architecture(raw)
 
 
 def _serving_state(a, eng, tok, drafter, cfg_eos, rcache, **model) -> None:
@@ -15418,7 +15430,7 @@ def _load(a) -> None:
         cfg_eos = json.load(open(gen_cfg)).get("eos_token_id")
     # SRV-475: the checkpoint's own sampling, what the loop escape and `agentic_default: card`
     # decode with (none: the regenerate's settings)
-    STATE["card_sampling"] = card_sampling(m["path"])
+    STATE["card_sampling"] = card_sampling(m["path"]) or (m.get("serving") or {}).get("card_sampling")
     print(f"[sampling] the card's: {STATE['card_sampling'] or 'none (generation_config.json)'}",
           flush=True)
     rcache = (cache.ResponseCache(int(a.response_cache_mb * (1 << 20)), a.response_cache_ttl)

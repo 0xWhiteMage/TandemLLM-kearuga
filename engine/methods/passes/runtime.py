@@ -100,6 +100,8 @@ class Ctx:
     trace: object = None
     #: called with a site's index after its close (a prompt pass), or None
     yield_: object = None
+    #: optional chunk-boundary recurrent-section snapshot callback `(part, section_names, state)`
+    snap: object = None
 
 
 @dataclass
@@ -334,7 +336,7 @@ class Runtime:
         return self.plan("chunk").joint
 
     @torch.no_grad()
-    def chunks(self, items: list, yield_=None, trace=None) -> list:
+    def chunks(self, items: list, yield_=None, trace=None, snap=None) -> list:
         """One pass over chunks [(state, tokens, head)]: each part starts where its state's earlier part of the call
         ends. Returns each part's {"logits", "hidden"}; every state's length moves by its rows."""
         plan = self.plan("chunk")
@@ -360,7 +362,7 @@ class Runtime:
             rb = {"head": head, "hidden": None, "logits": None, "control": kb}
             parts.append(Part(st, kb["d"], rb, M, slice(r0, r0 + M), {}, ("chunk", j), start))
             r0 += M
-        plan.run(Ctx("chunk", parts, True, trace, yield_))
+        plan.run(Ctx("chunk", parts, True, trace, yield_, snap))
         self._taken_in(parts)
         lengths = {}
         for p in parts:
@@ -458,7 +460,10 @@ class Runtime:
             self.flush(st, trace)
         if n:
             moved = any(path[j] != j for j in range(n))
-            cb = self._commit_buffers((len(tokens), n, moved))
+            # Independent commit control buffers per fixed lane (`rbkey`) avoid cross-lane `copied.synchronize()` waits.
+            lane = self.lane_of(rbkey, len(tokens))
+            cap_ok = lane is not None and lane[0] == "main"
+            cb = self._commit_buffers((rbkey if lane is not None and lane[0] in ("main", "lane") else len(tokens), n, moved))
             if trace is not None:
                 trace.control(cb["hbuf"], cb["dbuf"])
             cb["copied"].synchronize()
@@ -479,14 +484,87 @@ class Runtime:
             if graphs is None or trace is not None or not self.commit_graph:
                 run()
             else:
-                # a joint pass's block has its own buffers: its commit runs eagerly, as the families' do
-                if rbkey == len(tokens):
-                    graphs.run(("commit", len(tokens), n, moved, id(st), cctx.rb["slots"]), run, [st])
+                if cap_ok:
+                    graphs.run(("commit", rbkey, n, moved, id(st), cctx.rb["slots"]), run, [st])
                 else:
                     run()
             if self.parkers:
                 st.parked = n
         st.length += n
+
+    @torch.no_grad()
+    def commit_multi(self, items: list, trace=None, graphs=None) -> None:
+        """Batch-commit multiple lanes `[(st, path)]` (or `[(st, path, lane_gc)]`), coalescing ops that
+        implement `commit_layers_multi` when all other committers are no-ops for that lane's `moved` flag."""
+        if not items:
+            return
+        norm_items = []
+        for it in items:
+            if len(it) == 3:
+                st, path, gc = it
+            else:
+                st, path, gc = it[0], it[1], graphs
+            norm_items.append((st, [int(r) for r in path], gc))
+
+        # Fast-path eligibility: trace off, no parkers, and at least one committer supports `commit_layers_multi`.
+        multi_ops = [op for op in self.committers if hasattr(type(op), "commit_layers_multi")]
+        if trace is not None or self.parkers or not multi_ops or len(norm_items) < 2:
+            for st, path, gc in norm_items:
+                self.commit(st, path, trace=trace, graphs=gc)
+            return
+
+        # Pre-check which committers are no-ops when `not moved`.
+        other_ops = [op for op in self.committers if not hasattr(type(op), "commit_layers_multi")]
+        all_other_moved_only = all(getattr(op, "commit_on_moved_only", False) for op in other_ops)
+
+        batchable = []
+        fallback = []
+        for st, path, gc in norm_items:
+            tokens, parents, paths, rbkey = st.block
+            if path and (path[0] != 0 or any(parents[b] != a for a, b in zip(path, path[1:]))):
+                raise ValueError(f"{path} is not a root path of the last block")
+            n = len(path)
+            if n == 0:
+                continue
+            moved = any(path[j] != j for j in range(n))
+            can_batch = (
+                (not other_ops or (not moved and all_other_moved_only))
+                and n <= 32
+                and max(path) < 256
+            )
+            if can_batch:
+                batchable.append((st, self._rb[rbkey], path, gc))
+            else:
+                fallback.append((st, path, gc))
+
+        if len(batchable) >= 2:
+            # Group consecutive multi-layer ops by class (preserving plan order).
+            op_groups = []
+            for op in multi_ops:
+                if op_groups and op_groups[-1][0] is type(op):
+                    op_groups[-1][1].append(op)
+                else:
+                    op_groups.append((type(op), [op]))
+            for i0 in range(0, len(batchable), 8):
+                chunk = batchable[i0 : i0 + 8]
+                entries = [(st, rb, path) for st, rb, path, _ in chunk]
+                ok = True
+                for op_cls, ops_list in op_groups:
+                    if not op_cls.commit_layers_multi(ops_list, entries):
+                        ok = False
+                        break
+                if ok:
+                    for st, _, path, _ in chunk:
+                        st.length += len(path)
+                else:
+                    for st, _, path, gc in chunk:
+                        self.commit(st, path, trace=trace, graphs=gc)
+        else:
+            for st, _, path, gc in batchable:
+                fallback.append((st, path, gc))
+
+        for st, path, gc in fallback:
+            self.commit(st, path, trace=trace, graphs=gc)
 
     # ------------------------------------------------------------------ parked rows
     def parked(self, st) -> bool:

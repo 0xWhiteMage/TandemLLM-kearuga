@@ -48,10 +48,11 @@ FAMILIES = {
     "qwen3_5_moe": "host",       # Ornith on a small pack with Flash-Next's host stand-ins and its attention's reference
     "qline": "host",             # the made-up family of the Qwen line, library ops only (R71a)
     "lingsante": "host",         # LingSante's description on its host kernel group (ENG-599)
+    "nemochonk": "torch",        # NemoChonk hybrid GDP-3 + DSA Sparse MQA + Shortcut Latent MoE
 }
 #: families with no tree before them to compare with (P1's job runs the served families only): the made-up family,
-#: and LingSante until a tree before it holds its tiny model
-MADE_UP = {"qline", "lingsante"}
+#: and newly added families until a tree before it holds its tiny model
+MADE_UP = {"qline", "lingsante", "nemochonk"}
 
 
 def cpu_env(needs: str) -> dict:

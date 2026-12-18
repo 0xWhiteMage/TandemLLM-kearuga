@@ -357,7 +357,7 @@ def skinny_matmul(x: torch.Tensor | None, w, *, xh: torch.Tensor | None = None, 
 # tools/exl3_linear.py is read, never changed, so no other family's rows or fingerprint move.
 
 def slab_matmul(x: torch.Tensor | None, w, *, xh: torch.Tensor | None = None, M: int | None = None,
-                triton_path: bool = True) -> torch.Tensor:
+                triton_path: bool = True, out: torch.Tensor | None = None) -> torch.Tensor:
     """`tools.exl3_linear.exl3_matmul` for a call on the slab path (more than EXL3_CHUNK_UNTIL rows): the
     rotated input (made here unless `xh` is given), then per slab the Triton product + rot_out
     (`triton_path`), or the library one."""
@@ -368,11 +368,15 @@ def slab_matmul(x: torch.Tensor | None, w, *, xh: torch.Tensor | None = None, M:
             x = x.contiguous()
         xh = X.rotate_in(x, w)
     if not triton_path:
-        return X.exl3_matmul(None, w, xh=xh, M=M, dev=xh.device)
-    out = torch.empty(M, w.N, dtype=torch.float32 if w.out_fp32 else torch.bfloat16, device=xh.device)
+        return X.exl3_matmul(None, w, xh=xh, M=M, dev=xh.device, out=out)
+    if out is None:
+        out = torch.empty(M, w.N, dtype=torch.float32 if w.out_fp32 else torch.bfloat16, device=xh.device)
     segs = X._slabs(w) or [(g, n0, n1, None) for g, n0, n1 in X.segments(w, X.SLAB_N)]
+    K = xh.shape[2]
     for g, n0, n1, wi in segs:
-        slab_rot(xh[g], wi if wi is not None else w.inner(n0, n1), w.svh[n0:n1], out[:, n0:n1])
+        n_seg = n1 - n0
+        tl = NARROW if (K <= 3072 and n_seg <= 5120 and n_seg % 128 == 0) else None
+        slab_rot(xh[g], wi if wi is not None else w.inner(n0, n1), w.svh[n0:n1], out[:, n0:n1], tile=tl)
     return out
 
 

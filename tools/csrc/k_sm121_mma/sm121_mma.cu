@@ -8963,8 +8963,8 @@
             return out;
         }
 
-        if (N <= 256 && K >= 512 && (K % 64) == 0 && M <= 96) {
-            int SK = (N <= 64) ? 16 : ((N <= 128) ? 8 : 4);
+        if (((N <= 256) || (N <= 512 && of != nullptr && K >= 1024)) && K >= 512 && (K % 64) == 0 && M <= 96) {
+            int SK = (N <= 64) ? 16 : ((N <= 128) ? 8 : ((N <= 256) ? 4 : 6));
             if (sk_partial.defined() && sk_partial.numel() >= (int64_t)SK * M * N) {
                 float* pp = sk_partial.data_ptr<float>();
                 dim3 g_sk((N + 15) / 16, SK);
@@ -8988,6 +8988,17 @@
         }
 
         if (K >= 512 && (K % 64) == 0 && M <= 96) {
+            // BN=8 (1 warp = 32 threads) fills all 48 SMs on N=512 routers (64 CTAs vs 32 CTAs for BN=16) with 0-bit parity!
+            if (N <= 768 && K >= 1024) {
+                int grid = (N + 7) / 8;
+                if (M <= 16) bf16_linear_reg_v3_kernel<1, 1, 1><<<grid, 32, 0, stream>>>(xp, wp, ob, of, M, N, K, sc);
+                else if (M <= 32) bf16_linear_reg_v3_kernel<2, 1, 1><<<grid, 32, 0, stream>>>(xp, wp, ob, of, M, N, K, sc);
+                else if (M <= 48) bf16_linear_reg_v3_kernel<3, 1, 1><<<grid, 32, 0, stream>>>(xp, wp, ob, of, M, N, K, sc);
+                else if (M <= 64) bf16_linear_reg_v3_kernel<4, 1, 1><<<grid, 32, 0, stream>>>(xp, wp, ob, of, M, N, K, sc);
+                else if (M <= 80) bf16_linear_reg_v3_kernel<5, 1, 1><<<grid, 32, 0, stream>>>(xp, wp, ob, of, M, N, K, sc);
+                else bf16_linear_reg_v3_kernel<6, 1, 1><<<grid, 32, 0, stream>>>(xp, wp, ob, of, M, N, K, sc);
+                return out;
+            }
             // BN=16 (2 warps = 64 threads) fills all 48 SMs on wk/wv/kk/vv/o_proj (N <= 2304)!
             if (N <= 2304 && K >= 1024) {
                 int grid = (N + 15) / 16;

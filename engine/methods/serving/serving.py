@@ -199,7 +199,7 @@ class Serving:
         if (
             getattr(self.fn, "_short_prompt_graphs", False)
             and self.gc is not None
-            and self.st.mm is None
+            and getattr(self.st, "mm", None) is None
             and 1 < T <= min(64, int(self.fn.model.block_rows))
         ):
             B = ((T + 3) // 4) * 4 if T <= 36 else ((T + 7) // 8) * 8
@@ -227,10 +227,21 @@ class Serving:
                     self._last = self._hidden[0, T - 1:T].clone()
                 self.stats["prefill_rows"] += T
                 return rb["logits"][T - 1:T].view(1, 1, -1)
-        lg = self.fn.prompt(self.st, [int(t) for t in ids.tolist()], head="last")
+        lg = self.fn.prompt(self.st, [int(t) for t in ids.tolist()], head="last", window=self._prompt_window(T))
         self._take_hidden()
         self.stats["prefill_rows"] += T
         return lg.view(1, 1, -1)
+
+    def _prompt_window(self, T: int) -> int:
+        """Choose layer-major prompt chunk window (`1 .. family.prefill_window`) within runtime & memory limits."""
+        cap = int(getattr(self.family, "prefill_window", 1) or 1)
+        if cap <= 1 or self._mm is not None or getattr(self.st, "mm", None) is not None or not self.fn.prefill_joint_ok:
+            return 1
+        chunk_rows = int(self.fn.model.chunk_rows)
+        if T <= chunk_rows:
+            return 1
+        chunks = (T + chunk_rows - 1) // chunk_rows
+        return min(cap, chunks, int(self.fn.model.chunk_parts))
 
     def _take_hidden(self) -> None:
         """The prompt pass's final rows off the state onto the object (`hidden_post_norm`, what the drafter syncs
@@ -580,14 +591,26 @@ class JointServing(Serving):
                 jgc = rt._joint_gc = GraphCache(GraphSet(), warmups=0)
             jseen = rt.__dict__.setdefault("_joint_seen", {})
             k_max = max(orig_ms)
-            # Pad short tail-drain lanes to k_max with dummy root-child leaves so every pass stays on uniform CUDA graphs!
-            if any(m != k_max for m in orig_ms) and k_max * len(ordered) <= int(rt.model.block_rows):
+            jpol = getattr(rt, "_joint_policy", None) or {}
+            rows_at = jpol.get("rows_at") or {}
+            pad_cap = min(int(rt.model.block_rows), int(rows_at.get(len(ordered), rt.model.block_rows)))
+            # Pad short lanes to k_max preserving chain topology only when physical rows stay within policy budget
+            if (
+                any(m != k_max for m in orig_ms)
+                and k_max * len(ordered) <= pad_cap
+                and all(s.st.length + k_max <= s.max_len for s, _, _, _ in ordered)
+            ):
                 padded_jobs, padded_keys = [], []
                 for (s, _, _, _), (toks, pars, st) in zip(ordered, jobs):
                     pad = k_max - len(toks)
                     if pad > 0:
-                        toks = toks + [toks[0]] * pad
-                        pars = pars + [0] * pad
+                        if all(pars[i] == i - 1 for i in range(len(pars))):
+                            base_len = len(toks)
+                            toks = toks + [toks[-1]] * pad
+                            pars = pars + list(range(base_len - 1, k_max - 1))
+                        else:
+                            toks = toks + [toks[0]] * pad
+                            pars = pars + [0] * pad
                     padded_jobs.append((toks, pars, st))
                     padded_keys.append(s._key(k_max) or k_max)
                 parts = [rt.stage(st, toks, parents, key) for (toks, parents, st), key in zip(padded_jobs, padded_keys)]
@@ -602,8 +625,8 @@ class JointServing(Serving):
             uniform = all(p.M == parts[0].M for p in parts)
             n_lanes = len(parts)
             jseen[gk] = jseen.get(gk, 0) + 1
-            # Run Round 1 eagerly (serves as warmup & keeps 165ms capture out of TTFT), capture on Round 2+.
-            allow_cap = (gk in jgc.graphs) or (uniform and ((n_lanes in (2, 4, 8) and jseen[gk] >= 2) or jseen[gk] >= 12))
+            # Run Round 1 eagerly (serves as warmup & keeps capture out of TTFT), capture on Round 2+ for uniform lanes.
+            allow_cap = (gk in jgc.graphs) or (uniform and jseen[gk] >= 2)
             if allow_cap:
                 if getattr(jgc, "graph_set", None) is not None:
                     jgc.graph_set.used()            # the server's holder of the joint graphs: their LRU stamp
@@ -630,7 +653,28 @@ class JointServing(Serving):
     @staticmethod
     @torch.no_grad()
     def commit_tree_multi(items: list) -> None:
-        """[(serving, path)]: each lane's `commit_tree(path)`, in the order given."""
+        """[(serving, path)]: each lane's `commit_tree(path)`, batching multi-layer ops across lanes when possible."""
+        if not items:
+            return
+        if len(items) == 1:
+            items[0][0].commit_tree(items[0][1])
+            return
+        rt = items[0][0].fn
+        if (
+            hasattr(rt, "commit_multi")
+            and getattr(rt, "_fast_commit_fn", None) is None
+            and all(s.fn is rt for s, _ in items)
+            and len({id(s.st) for s, _ in items}) == len(items)
+        ):
+            t0 = time.perf_counter()
+            paths = [[int(p) for p in path] for _, path in items]
+            rt.commit_multi([(s.st, p, s.gc) for (s, _), p in zip(items, paths)])
+            dt_ms = (time.perf_counter() - t0) * 1e3 / len(items)
+            for (s, _), path in zip(items, paths):
+                if path and s.heads and s._hidden is not None and s._hidden.shape[1] > path[-1]:
+                    s._last = s._hidden[0, path[-1]:path[-1] + 1].clone()
+                s.commit_ms = dt_ms
+            return
         for s, path in items:
             s.commit_tree(path)
 
@@ -686,6 +730,155 @@ class JointServing(Serving):
         return {"max_rows": int(self.fn.model.block_rows)}
 
 
+class _WindowMixin:
+    """Shared layer-major multi-chunk prefill window for families with `Family.prefill_window > 1`."""
+
+    #: Chunks at or below this row count stay single-chunk so decode-GEMV vs grouped-MMA boundaries stay bit-identical.
+    _WINDOW_MIN_CHUNK = 65
+
+    def window_ok(self, i: int) -> bool:
+        cap = int(getattr(self.family, "prefill_window", 1) or 1)
+        return (
+            cap > 1
+            and self._mm is None
+            and getattr(self.st, "mm", None) is None
+            and self.fn.prefill_joint_ok
+        )
+
+    def window_bytes(self, plan: list, lines: bool) -> int:
+        if not plan:
+            return 0
+        m = self.fn.model
+        cap = min(int(getattr(self.family, "prefill_window", 1) or 1), int(m.chunk_parts))
+        max_rows = 0
+        for g0 in range(0, len(plan), cap):
+            max_rows = max(max_rows, sum(int(t) for _, t in plan[g0 : g0 + cap]))
+        extra_rows = max(0, max_rows - int(m.chunk_rows))
+        # Extra activation rows (~64 KB/row across wide-residual + intermediate buffers) + per-chunk section buffers
+        act_b = extra_rows * max(int(m.hidden) * 20, 65536)
+        sec_b = 0
+        if lines:
+            sec_one = sum(int(t.numel() * t.element_size()) for t in self.state.sections().values())
+            sec_b = len(plan) * sec_one
+        return int(act_b + sec_b)
+
+    def replay_taps(self, tap) -> None:
+        return None
+
+    @torch.no_grad()
+    def prefill_window(self, toks: list, starts: list, bufs: list | None = None) -> tuple:
+        """Execute consecutive prompt chunks layer-major in windows of up to `family.prefill_window` chunks,
+        preserving chunk-boundary recurrent section snapshots (`bufs`) and exact small-tail arithmetic."""
+        from engine import cache as _cache
+
+        self._settle_chain()
+        C = len(toks)
+        if C == 0:
+            raise ValueError("empty prefill_window")
+        self._at(int(starts[0]))
+        end_pos = int(starts[-1]) + int(toks[-1].numel())
+        self._ensure(end_pos)
+        self.graph_set.used()
+
+        cap = min(int(getattr(self.family, "prefill_window", 1) or 1), int(self.fn.model.chunk_parts))
+        sec_names = list(self.state.sections().keys())
+        sec_idx = {k: i for i, k in enumerate(sec_names)}
+        hs: list = [None] * C
+        lg = None
+
+        # Group consecutive chunks (> _WINDOW_MIN_CHUNK - 1 rows) into windows of up to `cap`; small tails stay solo.
+        groups: list[list[int]] = []
+        cur: list[int] = []
+        for c in range(C):
+            t = int(toks[c].numel())
+            if t < self._WINDOW_MIN_CHUNK:
+                if cur:
+                    groups.append(cur)
+                    cur = []
+                groups.append([c])
+            else:
+                cur.append(c)
+                if len(cur) >= cap:
+                    groups.append(cur)
+                    cur = []
+        if cur:
+            groups.append(cur)
+
+        for g in groups:
+            is_last_group = g[-1] == C - 1
+            if len(g) == 1:
+                c = g[0]
+                t_c = toks[c].view(-1)
+                n_c = int(t_c.numel())
+                if n_c == 1 and int(starts[c]) > 0 and not getattr(self.caps, "prompt_rows", False):
+                    lg_c = self.forward(t_c, int(starts[c]), last_only=True, prompt=False)
+                    hs[c] = self._hidden[0].clone()
+                    if is_last_group:
+                        lg = lg_c
+                else:
+                    res = self.fn.chunks(
+                        [(self.st, [int(x) for x in t_c.tolist()], "last" if is_last_group else "none")]
+                    )
+                    hs[c] = res[0]["hidden"]
+                    if is_last_group:
+                        lg = res[0]["logits"].view(1, 1, -1)
+                if bufs is not None and c < C - 1:
+                    _cache.state_save(bufs[c], self)
+            else:
+                items = [
+                    (
+                        self.st,
+                        [int(x) for x in toks[c].view(-1).tolist()],
+                        "last" if (is_last_group and k == len(g) - 1) else "none",
+                    )
+                    for k, c in enumerate(g)
+                ]
+                snap_fn = None
+                snapped: dict[int, set[str]] = {}
+                if bufs is not None:
+                    key_to_c = {("chunk", k): c for k, c in enumerate(g)}
+                    last_c = g[-1]
+
+                    def snap_fn(part, names, st, _k2c=key_to_c, _lc=last_c):
+                        ci = _k2c.get(part.key)
+                        if ci is None or ci == _lc:
+                            return
+                        seen = snapped.setdefault(ci, set())
+                        for nm in names:
+                            bufs[ci][sec_idx[nm]].copy_(st[nm], non_blocking=True)
+                            seen.add(nm)
+
+                res = self.fn.chunks(items, snap=snap_fn)
+                for c, r in zip(g, res):
+                    hs[c] = r["hidden"]
+                if is_last_group:
+                    lg = res[-1]["logits"].view(1, 1, -1)
+                if bufs is not None:
+                    for ci in g[:-1]:
+                        if sec_names and snapped.get(ci) != set(sec_names):
+                            missing = sorted(set(sec_names) - snapped.get(ci, set()))
+                            raise RuntimeError(f"prefill_window chunk {ci} missed recurrent sections: {missing}")
+                    if g[-1] < C - 1:
+                        _cache.state_save(bufs[g[-1]], self)
+
+        T = sum(int(t.numel()) for t in toks)
+        self._hidden = hs[-1].unsqueeze(0)
+        self._last = hs[-1][-1:].clone() if self.heads else None
+        self.stats["prefill_rows"] += T
+        return lg.view(1, 1, -1), [h.unsqueeze(0) for h in hs], [None] * C
+
+
+class WindowServing(_WindowMixin, Serving):
+    pass
+
+
+class WindowJointServing(_WindowMixin, JointServing):
+    pass
+
+
 def serving_class(family) -> type:
-    """The serving object a family's record builds: `JointServing` when it declares the joint pass, else `Serving`."""
-    return JointServing if family.caps.joint_verify else Serving
+    """The serving object a family's record builds: opt-in `JointServing` and/or `_WindowMixin`."""
+    win = int(getattr(family, "prefill_window", 1) or 1) > 1
+    if family.caps.joint_verify:
+        return WindowJointServing if win else JointServing
+    return WindowServing if win else Serving

@@ -37,13 +37,18 @@ JOINT = (
     "forward_tree_multi", "commit_tree_multi", "joint_policy",
 )
 
+WINDOW = (
+    # engine/cache.py layer-major multi-chunk prefill window (opt-in via `Family.prefill_window > 1`)
+    "prefill_window", "window_bytes", "replay_taps",
+)
+
 ABSENT = (
     # the joint prefill (server/app.py's burst asks engine/model.py, which says no)
     "prefill_joint_ok", "prefill_joint", "prefill_joint_prepare",
     # the joint verify's other verbs (its graphs, their capture gate and report, host blocks, the lane-plain opt-in)
     "joint_capture_ok", "joint_stats", "joint_graphs_report", "host_blocks", "lane_plain",
-    # the round runner's prefetch, the window prefill, the idle captures, the drafter's capture debt
-    "prefetch_rows", "prefill_window", "window_bytes", "replay_taps", "idle_captures", "capture_cost", "last_owed",
+    # the round runner's prefetch, the idle captures, the drafter's capture debt
+    "prefetch_rows", "idle_captures", "capture_cost", "last_owed",
     # their defaults (server/slots.py, server/stage.py, server/api/metrics.py)
     "graphs_off", "disk_keep", "w",
     # another engine's own (engine/spec.py, engine/cache.py `Borrow`, engine/vision.py)
@@ -62,6 +67,8 @@ def check(obj) -> list[str]:
     """Each required or offered name `obj` lacks ("missing: name"), each absent name it has ("present: name"); the
     joint verbs are offered when its capabilities declare the joint pass, absent otherwise."""
     joint = bool(getattr(getattr(obj, "caps", None), "joint_verify", False))
-    want, never = REQUIRED + OFFERED + (JOINT if joint else ()), ABSENT + (() if joint else JOINT)
+    win = int(getattr(getattr(obj, "family", None), "prefill_window", 1) or 1) > 1
+    want = REQUIRED + OFFERED + (JOINT if joint else ()) + (WINDOW if win else ())
+    never = ABSENT + (() if joint else JOINT) + (() if win else WINDOW)
     out = [f"missing: {n}" for n in want if not _has(obj, n)]
     return out + [f"present: {n}" for n in never if _has(obj, n)]

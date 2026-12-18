@@ -1,0 +1,505 @@
+# NemoChonk-Nano-95B-A7B in TandemEngine: setup guide registry entry (schema 1).
+schema: 1
+id: nemochonk-nano-95b-a7b
+name: NemoChonk-Nano-95B-A7B
+family: NemoChonk
+engine: nemochonk
+params: 100.2B total (95.2B text MoE, 6.7B active + sequential MTP + 30L Pixtral vision)
+recommended: false
+order: 20
+pitch: Mistral's 95B/7B-active hybrid GDP-3 + sparse MQA MoE with 1M context, native sequential MTP speculation, and 30-layer Pixtral vision in three public EXL3 packs.
+architecture: 40-layer hybrid backbone on 3-stream wide residuals, 32 gated delta-product (GDP-3 rank-3 Householder) linear-attention layers, 8 sparse multi-query attention layers with FP8 group-128 KV and DSA top-2,048 indexer, 4 non-gated clamped-ReLU2 dense MLP layers, and 28 dual-input shortcut latent MoE layers (512 routed experts, top-10 active, plus 1 shared dense expert), bundled with a 1-layer sequential MTP speculation head, 48k NVFP4 draft head, bracket_args tool calls, and a 30-layer Pixtral vision tower with 2x2 patch merger.
+license: Apache-2.0 (see mistralai/NemoChonk-Nano-95B-A7B-Preview and the EXL3 collection on Hugging Face; TandemEngine is AGPL-3.0 or commercial).
+icon: null
+links:
+- label: Base model card
+  url: https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview
+- label: EXL3 collection
+  url: https://huggingface.co/collections/0xBakeer/nemochonk-nano-95b-a7b-exl3-for-tandemllm-6b255072b7c63ab4a5b0a106
+- label: Hybrid 3.14 (default)
+  url: https://huggingface.co/0xBakeer/TandemLLM-NemoChonk-Nano-95B-A7B-EXL3-Hybrid-3.14
+- label: Uniform 3.0 (max speed)
+  url: https://huggingface.co/0xBakeer/TandemLLM-NemoChonk-Nano-95B-A7B-EXL3-3.0
+- label: H2 + MXFP4 overlay (quality)
+  url: https://huggingface.co/0xBakeer/TandemLLM-NemoChonk-Nano-95B-A7B-EXL3-H2-MXFP4
+devices:
+- id: dgx-spark
+  label: NVIDIA DGX Spark (128 GB unified memory)
+  total_gib: 121.63
+  reserved_gib: 10.0
+  note: The GPU and CPU share unified memory. MemTotal reads 121.6 GiB of the 128 GB.
+assets:
+- id: nemochonk-exl3-h2-overlay
+  label: NemoChonk EXL3 H2 trunk, 5-bit lm_head, and 48k draft head overlay
+  path: ${HOME}/models/nemochonk-exl3-h2-overlay/exl3_h2_full.safetensors
+  also:
+  - ${HOME}/models/nemochonk-exl3-h2-overlay/lm_head_5b.safetensors
+  - ${HOME}/models/nemochonk-exl3-h2-overlay/draft_head_48k.safetensors
+  fetchable: true
+  protected: false
+  hf_repo: 0xBakeer/TandemLLM-NemoChonk-Nano-95B-A7B-EXL3-H2-MXFP4
+  fetch:
+  - repo: 0xBakeer/TandemLLM-NemoChonk-Nano-95B-A7B-EXL3-H2-MXFP4
+    files:
+    - config.json
+    - exl3_h2_full.safetensors
+    - lm_head_5b.safetensors
+    - draft_head_48k.safetensors
+    - draft_head_32k.safetensors
+    - quant_report.json
+    - quality/sha256.txt
+    - LICENSE
+    to: ${HOME}/models/nemochonk-exl3-h2-overlay
+    gb: 3.27
+  source: Public on Hugging Face (no token needed); 3.27 GB EXL3 H2 4/6-bit trunk, 5-bit output head, and 48k/32k NVFP4 draft heads layered on top of unmodified mistralai/NemoChonk-Nano-95B-A7B-Preview MXFP4 experts.
+- id: qwen3.5-2b
+  label: Qwen3.5-2B (the narrator, and Wren)
+  path: ${HOME}/.qwen38-spark-engine/models/qwen3.5-2b/config.json
+  also: []
+  fetchable: true
+  protected: false
+  hf_repo: Qwen/Qwen3.5-2B
+  fetch:
+  - repo: Qwen/Qwen3.5-2B
+    files:
+    - '*.json'
+    - '*.safetensors'
+    - '*.jinja'
+    - merges.txt
+    - LICENSE
+    to: ${HOME}/.qwen38-spark-engine/models/qwen3.5-2b
+    gb: 4.57
+  source: Public on Hugging Face; downloaded for Wren when the narrator is on.
+- id: laya
+  label: Laya decision models
+  path: ${HOME}/.qwen38-spark-engine/deciders/laya/model.safetensors
+  also: []
+  fetchable: true
+  protected: false
+  hf_repo: convaiinnovations/laya
+  fetch:
+  - repo: convaiinnovations/laya
+    files:
+    - config.json
+    - rl_agent_config.json
+    - model.safetensors
+    - 'encoder/*'
+    - 'tokenizer/*'
+    - 'multilingual/*'
+    - 'typed-decisions/*'
+    to: ${HOME}/.qwen38-spark-engine/deciders/laya
+    gb: 2.35
+  source: Public on Hugging Face; downloads the three classifiers when Laya is on.
+profiles:
+- id: nemochonk-exl3-hybrid-3.14
+  label: ALL-EXL3 Hybrid 3.14 bpw (8x3.5b + 20x3.0b, Standalone)
+  format: exl3
+  bpw: 3.14
+  disk_gb: 45.94
+  weights_gib: 39.8
+  drafters_gib: 0.08
+  hf_repo: 0xBakeer/TandemLLM-NemoChonk-Nano-95B-A7B-EXL3-Hybrid-3.14
+  hf_revision: 12c3065f2e11e318fb53dc8e0359fe5e8eb2f885
+  hf_private: false
+  made_by: {kind: ours, name: 0xBakeer, github: 0xBakeer}
+  recommended: true
+  badges:
+  - recommended
+  quality:
+    kl_vs_bf16: 0.0437
+    top1_pct: null
+    ppl: null
+    date: '2026-12-18'
+    source: 'Held-out 4-domain KL vs native checkpoint on DGX Spark GB10 (prose 0.0437, code 0.0535, think 0.0447, multi 0.0327; mean 0.0437; 4/4 64k needle recall; 35/35 bit-exact self_check). Upgrading the top-8 sensitive MoE layers (L03, L04, L05, L07, L10, L12, L32, L33) from 3.0b to 3.5b cuts code KL by 14.8% and per-layer NMSE by 21% to 50% for +1.5 GiB.'
+  assets_required: []
+  note: 'Default standalone ALL-EXL3 pack (45.94 GB on disk, 42.7 GB GPU load, 47.9 GB 64k peak, leaving ~73.7 GB free; 17.1 s cold expert load; zero 63 GB base download needed). Live DGX Spark GB10 (131,072 window, 8 lanes, vision on, thinking on, T=1.0): plain M=1 50.9 tok/s, verify M=32 43.2 ms; served decode 72.3 (x1 prose, 77.0 greedy, 80.2 code), 107.9 (x2), 137.3 (x3), 151.5 (x4 prose / 157.6 prose512 / 160.5 greedy), 208.4 wall / 247.9 steady (x8); cold HTTP prefill 2,027 (512), 2,950 (8k), 2,995 (32k), 2,926 tok/s (64k); 4/4 64k needles.'
+  max_window: 1048576
+- id: nemochonk-exl3-3.0
+  label: ALL-EXL3 Uniform 3.0 bpw (Max Speed, Standalone)
+  format: exl3
+  bpw: 3.0
+  disk_gb: 44.33
+  weights_gib: 38.3
+  drafters_gib: 0.08
+  hf_repo: 0xBakeer/TandemLLM-NemoChonk-Nano-95B-A7B-EXL3-3.0
+  hf_revision: aff1c6727e07985d8e081b9ba0b7a8fe0118b3ab
+  hf_private: false
+  made_by: {kind: ours, name: 0xBakeer, github: 0xBakeer}
+  recommended: false
+  badges:
+  - smaller
+  - fastest
+  quality:
+    kl_vs_bf16: 0.0489
+    top1_pct: null
+    ppl: null
+    date: '2026-12-18'
+    source: 'Held-out 4-domain KL vs native checkpoint on DGX Spark GB10 (prose 0.0469, code 0.0628, think 0.0492, multi 0.0367; mean 0.0489; 4/4 64k needle recall; 35/35 bit-exact self_check).'
+  assets_required: []
+  note: 'Fastest and smallest standalone ALL-EXL3 pack (44.33 GB on disk, shares 35.6 GB via hardlinks with Hybrid 3.14; 41.1 GB GPU load, 46.3 GB 64k peak, leaving ~75.3 GB free; 13.7 s cold expert load). Live DGX Spark GB10 (131,072 window, 8 lanes, vision on, thinking on, T=1.0): plain M=1 51.4 tok/s, verify M=32 42.7 ms; served decode 74.9-78.2 (x1 prose, 81.4 greedy, 78.8 code), 109.9 (x2), 137.5 (x3), 159.3 (x4 prose / 159.4 prose512 / 163.2 greedy), 214.1 wall (x8); cold HTTP prefill 2,061 (512), 2,982 (8k), 3,028 (32k), 2,971 tok/s (64k); 4/4 64k needles.'
+  max_window: 1048576
+- id: nemochonk-exl3-h2-mxfp4
+  label: EXL3 H2 Trunk + 5b Head + Native MXFP4 Experts (Quality)
+  format: exl3
+  bpw: 4.25
+  disk_gb: 63.33
+  weights_gib: 51.0
+  drafters_gib: 0.08
+  hf_repo: mistralai/NemoChonk-Nano-95B-A7B-Preview
+  hf_revision: 734979ee6f2e51b194a223139ce58b00f7a6dde2
+  hf_private: false
+  made_by: {kind: ours, name: 0xBakeer, github: 0xBakeer, repo: 0xBakeer/TandemLLM-NemoChonk-Nano-95B-A7B-EXL3-H2-MXFP4}
+  recommended: false
+  badges:
+  - best quality
+  quality:
+    kl_vs_bf16: 0.0182
+    top1_pct: null
+    ppl: null
+    date: '2026-12-18'
+    source: 'Held-out 4-domain KL vs native checkpoint on DGX Spark GB10 (prose 0.0165, code 0.0222, think 0.0218, multi 0.0122; mean 0.0182; 4/4 64k needle recall; 35/35 bit-exact self_check).'
+  assets_required:
+  - nemochonk-exl3-h2-overlay
+  note: 'Quality tier: attaches the 3.27 GB EXL3 H2 trunk, 5-bit lm_head, and 48k NVFP4 draft head overlay directly over untouched mistralai/NemoChonk-Nano-95B-A7B-Preview MXFP4 experts (~54.0 GB GPU load). Live DGX Spark GB10 (131,072 window, 8 lanes, vision on, thinking on, T=1.0): plain M=1 48.9 tok/s, verify M=32 65.6 ms; served decode 70.8 (x1 prose, 70.5 greedy, 78.9 code), 103.3 (x2), 125.2 (x3), 142.2 (x4 prose / 147.7 greedy), 180.6 wall / 226.1 steady (x8); cold HTTP prefill 2,106 (512), 3,431 (8k), 3,447 (32k), 3,376 tok/s (64k); 4/4 64k needles.'
+  max_window: 1048576
+measurements:
+  build: 0.23.0
+  date: '2026-12-18'
+  method: 'DGX Spark GB10 live HTTP benchmarks across all three EXL3 quant tiers (131,072 window, 8 lanes, vision on, thinking on, T=1.0 unless noted, 627/627 requests OK). Full per-tier tables and charts are in docs/nemochonk-nano-95b-a7b.md.'
+  source: docs/nemochonk-nano-95b-a7b.md
+  rows: []
+memory:
+  parts:
+  - id: engine
+    label: Engine state, CUDA graph pools, and vision tower
+    gib: 6.8
+    kind: fixed
+    source: 'Measured on DGX Spark GB10: engine 0.48 GiB + 30L FP32 Pixtral vision 6.26 GiB.'
+  - id: allocator
+    label: Allocator reserve
+    gib: 2.0
+    kind: reserve
+    source: 'Allocator headroom on DGX Spark.'
+  sources:
+  - 'Measured on DGX Spark GB10 at --max-len 131072 --parallel 8 --vision on (2026-12-18): 42.7 GB load / 47.9 GB 64k peak on Hybrid 3.14; 41.1 GB / 46.3 GB on Uniform 3.0; ~54.0 GB on H2 + MXFP4.'
+  per_window_parts:
+  - id: prefill_workspace
+    label: Prefill workspace (layer-major 4-chunk window scratch)
+    bytes_per_token: 65536
+    max_gib: 3.0
+    kind: reserve
+    source: '4-chunk layer-major prefill activation scratch.'
+components:
+- id: conductor
+  label: Chat (beta)
+  group: features
+  what: 'On: Chat tab with chatd and conductor session handling. Off (default): engine API and dashboard alone.'
+  default: false
+  required: false
+  memory_gib: 0.0
+  memory_max_gib: null
+  elastic: false
+  disk_gb: 0.1
+  depends_on: []
+  conflicts: []
+  knobs:
+    CONDUCTOR:
+      'on': 'on'
+      'off': raw
+    QSE_CONDUCTOR_CONFIG:
+      'on': ${HOME}/.qwen38-spark-engine/conductor
+      'off': 'off'
+    QSE_MODE:
+      'on': chat
+      'off': engine
+  assets: []
+  docs: docs/server.md
+  note: Off by default.
+- id: narrator
+  label: Narrator
+  group: roles
+  what: Small model that summarizes model thinking status in chat mode.
+  default: false
+  required: false
+  memory_gib: 3.6
+  memory_max_gib: null
+  elastic: true
+  disk_gb: 4.3
+  depends_on:
+  - conductor
+  conflicts: []
+  knobs:
+    QWEN38_NARRATOR_MODEL:
+      'on': qwen3.5-2b
+      'off': ''
+    QWEN38_NARRATOR_DIR:
+      'on': ${HOME}/.qwen38-spark-engine/models/qwen3.5-2b
+      'off': ''
+  assets:
+  - qwen3.5-2b
+  docs: docs/server.md
+  note: Qwen3.5-2B, 3.60 GiB in live memory split.
+- id: laya
+  label: Laya decision models
+  group: roles
+  what: Three tiny classifiers answering conductor routing questions.
+  default: false
+  with_parent: true
+  required: false
+  memory_gib: 1.6
+  memory_max_gib: null
+  elastic: false
+  disk_gb: 2.3
+  depends_on:
+  - conductor
+  conflicts: []
+  knobs:
+    QWEN38_DECIDER_MODELS:
+      'on': laya-english,laya-multilingual,laya-typed-decisions
+      'off': ''
+  assets:
+  - laya
+  docs: docs/server.md
+  note: Falls back to profile default effort when off.
+- id: vision
+  label: Vision
+  group: features
+  what: Lets the model read images sent in messages.
+  default: true
+  required: false
+  memory_gib: 6.26
+  memory_max_gib: 6.8
+  elastic: false
+  disk_gb: 0.0
+  depends_on: []
+  conflicts: []
+  knobs:
+    VISION:
+      'on': 'on'
+      'off': 'off'
+  assets: []
+  docs: docs/server.md
+  note: 30-layer Pixtral ViT + 2x2 patch-merger projector bundled in the checkpoint (~6.26 GiB FP32 with TF32 off) + encoded image cache.
+- id: prompt_cache
+  label: Conversation cache
+  group: caches
+  what: Keeps conversation state prefixes so multi-turn chats resume without re-prefilling.
+  default: true
+  required: false
+  memory_gib: 0.0
+  memory_max_gib: 2.5
+  elastic: true
+  disk_gb: 0.0
+  depends_on: []
+  conflicts: []
+  knobs:
+    RESIDENT_GB:
+      'on': '2.5'
+      'off': '0'
+  assets: []
+  docs: docs/caches.md
+  note: Resident prefix anchors.
+- id: state_store
+  label: State store
+  group: caches
+  what: Saves model states after short chats for instant reuse.
+  default: true
+  required: false
+  memory_gib: 0.0
+  memory_max_gib: 2.0
+  elastic: true
+  disk_gb: 0.0
+  depends_on: []
+  conflicts: []
+  knobs:
+    CACHE_GB:
+      'on': '2'
+      'off': '0'
+  assets: []
+  docs: docs/caches.md
+  note: null
+- id: response_cache
+  label: Response cache
+  group: caches
+  what: Answers identical greedy requests directly from memory.
+  default: false
+  required: false
+  memory_gib: 0.25
+  memory_max_gib: null
+  elastic: false
+  disk_gb: 0.0
+  depends_on: []
+  conflicts: []
+  knobs:
+    RESPONSE_CACHE:
+      'on': 'on'
+      'off': 'off'
+  assets: []
+  docs: docs/caches.md
+  note: Off on reference serving profiles.
+- id: disk_tier
+  label: Disk cache
+  group: disk
+  what: Keeps prompt starts on NVMe SSD so returning sessions resume quickly.
+  default: true
+  required: false
+  memory_gib: 0.0
+  memory_max_gib: null
+  elastic: false
+  disk_gb: 16.0
+  depends_on: []
+  conflicts: []
+  knobs:
+    QSE_DISK_CACHE:
+      'on': null
+      'off': 'off'
+  assets: []
+  docs: docs/caches.md
+  note: Scoped per profile; stale fingerprints are swept automatically.
+- id: nvme_spill
+  label: Session spill
+  group: disk
+  what: Spills paused conversations to SSD instead of dropping them.
+  default: true
+  required: false
+  memory_gib: 0.0
+  memory_max_gib: null
+  elastic: false
+  disk_gb: 64.0
+  depends_on:
+  - disk_tier
+  conflicts: []
+  knobs:
+    SESSION_SPILL:
+      'on': 'on'
+      'off': 'off'
+  assets: []
+  docs: docs/caches.md
+  note: Compressed up to SESSION_SPILL_GB inside disk cache folder.
+parallelism:
+  slots:
+    min: 1
+    max: 8
+    default: 8
+  window:
+    min: 4096
+    max: 1048576
+    default: 1048576
+    step: 4096
+  kv_pool:
+    default: true
+  floor_gb:
+    min: 4
+    max: 40
+    default: 8
+  kv_hard_floor_gb: 4
+  kv_bytes_per_token: 4224
+  typical_fill_tokens: 8192
+  side_slot_const_gib: 0.65
+  knobs:
+    slots: QSE_PARALLEL
+    window: MAX_LEN
+    side_window: QSE_SIDE_MAX_LEN
+    kv_pool: QSE_KV_POOL
+    floor_gb: QSE_PARALLEL_FLOOR_GB
+  fixed: {}
+methods:
+- id: default_max_tokens
+  label: Default answer length
+  what: Default max_tokens when a client does not specify one.
+  type: int
+  min: 256
+  max: 262144
+  default: 32768
+  recommended: 32768
+  knob: DEFAULT_MAX_TOKENS
+  docs: docs/server.md
+- id: request_timeout
+  label: Request time limit
+  what: Maximum seconds per request.
+  type: int
+  min: 60
+  max: 14400
+  default: 900
+  recommended: 900
+  knob: REQUEST_TIMEOUT
+  docs: docs/server.md
+- id: max_queue
+  label: Queue length
+  what: Maximum queued requests waiting for a free slot.
+  type: int
+  min: 1
+  max: 64
+  default: 8
+  recommended: 8
+  knob: MAX_QUEUE
+  docs: docs/server.md
+- id: queue_timeout
+  label: Queue wait
+  what: Maximum seconds a request waits in the queue.
+  type: int
+  min: 10
+  max: 3600
+  default: 120
+  recommended: 120
+  knob: QUEUE_TIMEOUT
+  docs: docs/server.md
+advanced:
+- id: port
+  label: Port
+  what: The port the API and dashboard listen on.
+  type: int
+  min: 1024
+  max: 65535
+  default: 8000
+  recommended: 8000
+  knob: PORT
+  docs: docs/operations.md
+- id: host
+  label: Listen on
+  what: Bind to all interfaces or loopback only.
+  type: enum
+  options:
+  - value: 0.0.0.0
+    label: the whole network
+  - value: 127.0.0.1
+    label: this machine only
+  default: 0.0.0.0
+  recommended: 0.0.0.0
+  knob: HOST
+  docs: docs/operations.md
+- id: served_model
+  label: Raw engine name
+  what: Model name advertised by the raw engine endpoint.
+  type: string
+  pattern: ^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$
+  default: qwen38-spark-engine
+  recommended: qwen38-spark-engine
+  knob: SERVED_MODEL
+  docs: docs/server.md
+- id: dashboard_login
+  label: Dashboard login
+  what: Require admin password for the dashboard when set.
+  type: enum
+  options:
+  - value: 'off'
+    label: 'off'
+  - value: 'on'
+    label: 'on'
+  default: 'off'
+  recommended: 'off'
+  knob: QSE_DASHBOARD_LOGIN
+  docs: docs/server.md
+- id: admin_password
+  label: Admin password
+  what: Keep or generate an admin password in secrets.env.
+  type: enum
+  options:
+  - value: keep
+    label: keep as it is
+  - value: generate
+    label: generate one
+  default: keep
+  recommended: keep
+  knob: null
+  docs: docs/operations.md

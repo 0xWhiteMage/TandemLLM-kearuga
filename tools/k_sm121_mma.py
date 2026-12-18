@@ -99,7 +99,7 @@ def _get_nvfp4_dec_ws(dev: torch.device, M: int, n_pairs: int, E: int, H: int, I
 def _get_bf16_sk_ws(dev: torch.device) -> torch.Tensor:
     buf = _BF16_SK_WS.get(dev)
     if buf is None:
-        buf = _BF16_SK_WS[dev] = torch.empty((16, 96, 256), dtype=torch.float32, device=dev)
+        buf = _BF16_SK_WS[dev] = torch.empty((16, 96, 512), dtype=torch.float32, device=dev)
     return buf
 
 

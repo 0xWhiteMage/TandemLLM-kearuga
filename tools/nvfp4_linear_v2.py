@@ -164,6 +164,8 @@ _V2_CONFIG: dict[tuple[int, int], dict] = {
     (34816, 5120): {"block_n": 64, "split_k": 1, "num_warps": 8, "num_stages": 3},   # gate+up
     (14336, 5120): {"block_n": 64, "split_k": 1, "num_warps": 8, "num_stages": 3},   # q+k+v
     (16384, 5120): {"block_n": 64, "split_k": 1, "num_warps": 8, "num_stages": 3},   # gdn qkv+z
+    (32768, 3072): {"block_n": 64, "split_k": 1, "num_warps": 8, "num_stages": 3},   # reduced 32k draft head
+    (49152, 3072): {"block_n": 64, "split_k": 1, "num_warps": 8, "num_stages": 3},   # reduced 48k draft head
 }
 
 _V2_FALLBACK = {"block_n": 64, "split_k": 1, "num_warps": 4, "num_stages": 3}

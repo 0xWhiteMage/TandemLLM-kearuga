@@ -334,12 +334,14 @@ def test_every_pack_names_its_maker():
              "openbmb": ("vendor", "OpenBMB"),
              "tuevuong": ("community", "tuevuong"),
              "RadixArk": ("community", "RadixArk"),
-             "PaddlePaddle": ("vendor", "PaddlePaddle"),
-             "lightonai": ("vendor", "LightOn"),
-             "llamaindex": ("vendor", "LlamaIndex")}
+              "PaddlePaddle": ("vendor", "PaddlePaddle"),
+              "lightonai": ("vendor", "LightOn"),
+              "llamaindex": ("vendor", "LlamaIndex"),
+              "mistralai": ("vendor", "Mistral AI")}
     repo_overrides = {
         "nemotron-bolt-iq2": "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF",
         "hc-cascade-v40-qwen4-35b-a3b-nvfp4": "0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B",
+        "nemochonk-exl3-h2-mxfp4": "0xBakeer/TandemLLM-NemoChonk-Nano-95B-A7B-EXL3-H2-MXFP4",
     }
     seen = set()
     for m in registry.load_all()[0].values():
@@ -627,7 +629,7 @@ def test_the_mock_copy():
 # NemotronH tables for the measured table's unit tests (not served by the mock)
 MOCKED = (
     "qwen3.8-27b", "qwen3.8-flash-next", "lfm2.5-24b-a2b",
-) + NEMOTRON_TABLES + ("inkling-2-mini", "minicpm5-15b-a2.5b", "qwen4-35b-a3b", "hc-cascade-qwen4-35b-a3b")
+) + NEMOTRON_TABLES + ("inkling-2-mini", "minicpm5-15b-a2.5b", "qwen4-35b-a3b", "hc-cascade-qwen4-35b-a3b", "nemochonk-nano-95b-a7b")
 
 
 def test_tool_eval_validation():

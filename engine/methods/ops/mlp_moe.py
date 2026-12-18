@@ -115,6 +115,20 @@ class Experts(Op):
                 kind, props = "fn_kernels.moe_experts", Props(True, "R", False)
             else:
                 fn, kind, props = (lambda n, ids: self.rows(n, ids, bank)), "rows", Props(True, "R", False)
+        elif self.rows is None and self.chunk is None:
+            from engine.methods.formats.expert_bank import PlainMoEBank, bind_expert_bank
+            from engine.methods.formats.mxfp4 import MXFP4MoEBank
+            from tools.exl3_relu2 import Relu2Bank
+
+            if isinstance(bank, (MXFP4MoEBank, PlainMoEBank, Relu2Bank)):
+                ep = bind_expert_bank(bank, regime, device, rows)
+                return [Step(self.name, f"{self.name}/{regime}", lambda ctx, n, ids: ep(n, ids), ep.props,
+                             launches=ep.launches, scalars=ep.scalars)]
+            if regime == "chunk":
+                fn, kind = (lambda n, ids: grouped_torch(n, ids, bank.w13, bank.w2, bank.E)), "grouped_torch"
+                props = Props(False, "G", False)
+            else:
+                raise ValueError(f"experts of a {type(bank).__name__}: the family's row kernel is handed in")
         elif regime == "chunk":
             if self.chunk is not None:
                 fn, kind = (lambda n, ids: self.chunk(n, ids, bank)), "chunk"
@@ -134,17 +148,19 @@ class MoE(Op):
     name = "mlp.moe"
 
     def __init__(self, route, experts: Experts, combine, shared=None, latent: tuple | None = None, join: str = "add",
-                 post=None, label: str = ""):
+                 post=None, label: str = "", dual_input: bool = False, latent_norm=None):
         if join not in JOINS:
             raise ValueError(f"join {join!r}: one of {JOINS}")
-        if combine is None and (shared is not None or latent is not None or post is not None):
+        if combine is None and (shared is not None or latent is not None or post is not None or latent_norm is not None):
             raise ValueError("without a combine the pairs go to the residual's close: no latent, shared op or post")
         self.route, self.experts, self.combine, self.shared = route, experts, combine, shared
         self.latent, self.join, self.post, self.label = latent, join, post, label
+        self.dual_input, self.latent_norm = bool(dual_input), latent_norm
 
     def weights(self) -> dict:
         out = {}
-        for tag, op in (("route", self.route), ("experts", self.experts), ("shared", self.shared), ("post", self.post)):
+        for tag, op in (("route", self.route), ("experts", self.experts), ("shared", self.shared),
+                        ("latent_norm", self.latent_norm), ("post", self.post)):
             if op is not None:
                 out.update({f"{tag}.{k}": v for k, v in op.weights().items()})
         if self.latent is not None:
@@ -159,23 +175,78 @@ class MoE(Op):
             return op.bind(regime, device, rows)[0] if op is not None else None
         route, ex, comb = one(self.route), one(self.experts), one(self.combine) if self.combine is not None else None
         down, up = (one(self.latent[0]), one(self.latent[1])) if self.latent is not None else (None, None)
+        lnorm = one(self.latent_norm)
         shared, post = one(self.shared), one(self.post)
         pair = self.join == "pair" and shared is not None
+        dual = self.dual_input
+
+        # When experts are block-invariant and row-cut in chunk regime (e.g. EXL3 / SM121a MXFP4 grouped),
+        # keep any non-invariant auxiliary projections (BF16 F.linear route/latent/shared) partitioned per chunk
+        # so the planner can still run the large expert bank ONCE across all chunks in a windowed pass!
+        part_wrapped = False
+        if regime == "chunk" and ex.props.block_invariant and ex.props.cut == "R":
+            from engine.methods.passes.plan import _one, lane_mode
+
+            def _part_if_needed(st):
+                nonlocal part_wrapped
+                if st is None or lane_mode(st) == "once":
+                    return st
+                part_wrapped = True
+
+                def run_each(ctx, x, _st=st):
+                    parts = ctx.parts
+                    if len(parts) == 1:
+                        return _st(ctx, x)
+                    outs = [_st(_one(ctx, p), x[p.sl]) for p in parts]
+                    if isinstance(outs[0], tuple):
+                        return tuple(torch.cat([o[i] for o in outs]) for i in range(len(outs[0])))
+                    return torch.cat(outs)
+
+                return Step(
+                    "lanes",
+                    f"lanes/{st.name}",
+                    run_each,
+                    Props(True, "R", False),
+                    launches=st.launches,
+                    stateful=st.stateful,
+                    lanes="each",
+                    scalars=st.scalars,
+                )
+
+            route = _part_if_needed(route)
+            down = _part_if_needed(down)
+            up = _part_if_needed(up)
+            shared = _part_if_needed(shared)
+            post = _part_if_needed(post)
 
         def run(ctx, n):
-            ids, wts = route(ctx, n)
-            z = down(ctx, n) if down is not None else n
+            if dual:
+                n_routed, n_shared = n if isinstance(n, tuple) else (n[:, 0], n[:, 1])
+            else:
+                n_routed = n_shared = n
+            ids, wts = route(ctx, n_routed)
+            z = down(ctx, n_routed) if down is not None else n_routed
             if comb is None:
                 return ex(ctx, z, ids), ids, wts
             m = comb(ctx, ex(ctx, z, ids), ids, wts)
+            if lnorm is not None:
+                m = lnorm(ctx, m)
             if up is not None:
                 m = up(ctx, m)
             if shared is None:
                 y = m
             elif pair:
-                return m, shared(ctx, n)
+                return m, shared(ctx, n_shared)
             else:
-                y = m + shared(ctx, n)
+                y = m + shared(ctx, n_shared)
             return post(ctx, y) if post is not None else y
-        return [composite(self.name, f"{self.name}/{regime}", run, (route, down, ex, comb, up, shared, post),
-                          scalars={"label": self.label, "join": self.join, "latent": self.latent is not None})]
+
+        sc = {"label": self.label, "join": self.join, "latent": self.latent is not None}
+        if dual:
+            sc["dual_input"] = True
+        if lnorm is not None:
+            sc["latent_norm"] = True
+        if part_wrapped:
+            sc["partitioned_aux"] = True
+        return [composite(self.name, f"{self.name}/{regime}", run, (route, down, ex, comb, lnorm, up, shared, post),
+                          scalars=sc, props=Props(True, "R", False) if part_wrapped else None)]

@@ -832,36 +832,44 @@
         if (m_cnt <= 0) return;
 
         const __nv_bfloat16* wn = w + (size_t)n * K;
-        const __nv_bfloat16* xp[MR_T];
-        #pragma unroll
-        for (int r = 0; r < MR_T; ++r) {
-            xp[r] = (r < m_cnt) ? (x + (size_t)(m0 + r) * K) : nullptr;
-        }
+        const __nv_bfloat16* x_base = x + (size_t)m0 * K;
         float acc[MR_T];
         #pragma unroll
         for (int r = 0; r < MR_T; ++r) acc[r] = 0.0f;
 
         int k_vecs = K >> 3;
         const uint4* wv_ptr = reinterpret_cast<const uint4*>(wn);
-        for (int kv = lane; kv < k_vecs; kv += 32) {
-            uint4 wv = __ldg(wv_ptr + kv);
-            const __nv_bfloat162* w2 = reinterpret_cast<const __nv_bfloat162*>(&wv);
-            float2 wf[4];
-            #pragma unroll
-            for (int j = 0; j < 4; ++j) wf[j] = __bfloat1622float2(w2[j]);
+        auto ld_cs_w = [](const uint4* p) -> uint4 {
+            uint4 r;
+            asm volatile("ld.global.cs.v4.u32 {%0, %1, %2, %3}, [%4];"
+                         : "=r"(r.x), "=r"(r.y), "=r"(r.z), "=r"(r.w) : "l"(p));
+            return r;
+        };
+        if (lane < k_vecs) {
+            uint4 wv = ld_cs_w(wv_ptr + lane);
+            for (int kv = lane; kv < k_vecs; kv += 32) {
+                const int nkv = kv + 32;
+                uint4 wv_nxt;
+                if (nkv < k_vecs) wv_nxt = ld_cs_w(wv_ptr + nkv);
+                const __nv_bfloat162* w2 = reinterpret_cast<const __nv_bfloat162*>(&wv);
+                float2 wf[4];
+                #pragma unroll
+                for (int j = 0; j < 4; ++j) wf[j] = __bfloat1622float2(w2[j]);
 
-            #pragma unroll
-            for (int r = 0; r < MR_T; ++r) {
-                if (r < m_cnt) {
-                    uint4 xv = reinterpret_cast<const uint4*>(xp[r])[kv];
-                    const __nv_bfloat162* x2 = reinterpret_cast<const __nv_bfloat162*>(&xv);
-                    #pragma unroll
-                    for (int j = 0; j < 4; ++j) {
-                        float2 xf = __bfloat1622float2(x2[j]);
-                        acc[r] = fmaf(xf.x, wf[j].x, acc[r]);
-                        acc[r] = fmaf(xf.y, wf[j].y, acc[r]);
+                #pragma unroll
+                for (int r = 0; r < MR_T; ++r) {
+                    if (r < m_cnt) {
+                        uint4 xv = reinterpret_cast<const uint4*>(x_base + (size_t)r * K)[kv];
+                        const __nv_bfloat162* x2 = reinterpret_cast<const __nv_bfloat162*>(&xv);
+                        #pragma unroll
+                        for (int j = 0; j < 4; ++j) {
+                            float2 xf = __bfloat1622float2(x2[j]);
+                            acc[r] = fmaf(xf.x, wf[j].x, acc[r]);
+                            acc[r] = fmaf(xf.y, wf[j].y, acc[r]);
+                        }
                     }
                 }
+                wv = wv_nxt;
             }
         }
 
@@ -894,7 +902,7 @@
         auto xc = x.is_contiguous() ? x : x.contiguous();
         auto wc = w.is_contiguous() ? w : w.contiguous();
         int warps = (N <= 128) ? 1 : ((N <= 1024) ? 2 : ((N <= 4096) ? 4 : 8));
-        int mr = (M == 1) ? 1 : ((M <= 4) ? 4 : 8);
+        int mr = (M == 1) ? 1 : ((M <= 4) ? 4 : ((M <= 8) ? 8 : 16));
         dim3 grid((N + warps - 1) / warps, (M + mr - 1) / mr);
         int threads = warps * 32;
         auto stream = c10::cuda::getCurrentCUDAStream();
@@ -907,9 +915,12 @@
         } else if (mr == 4) {
             if (out_f32) bf16_linear_rows_kernel<4, true><<<grid, threads, 0, stream>>>(xp, wp, op, M, N, K);
             else         bf16_linear_rows_kernel<4, false><<<grid, threads, 0, stream>>>(xp, wp, op, M, N, K);
-        } else {
+        } else if (mr == 8) {
             if (out_f32) bf16_linear_rows_kernel<8, true><<<grid, threads, 0, stream>>>(xp, wp, op, M, N, K);
             else         bf16_linear_rows_kernel<8, false><<<grid, threads, 0, stream>>>(xp, wp, op, M, N, K);
+        } else {
+            if (out_f32) bf16_linear_rows_kernel<16, true><<<grid, threads, 0, stream>>>(xp, wp, op, M, N, K);
+            else         bf16_linear_rows_kernel<16, false><<<grid, threads, 0, stream>>>(xp, wp, op, M, N, K);
         }
         return out;
     }

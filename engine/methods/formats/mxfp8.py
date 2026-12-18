@@ -98,8 +98,45 @@ class MXFP8Linear(Format):
     def bind(self, w: MXFP8Weight, regime: str, device=None, rows: int | None = None) -> Product:
         def run(x2, out=None, f32=False):
             return w.matmul(x2, out=out, f32=f32)
-        return Product(run, Props(True, "R", True), launches=("MXFP8Weight.matmul",),
+        props = Props(False, "G", False) if regime == "chunk" else Props(True, "R", True)
+        return Product(run, props, launches=("MXFP8Weight.matmul",),
                        scalars={"format": self.name, "shape": list(w.shape)})
 
 
-__all__ = ["BLOCK_K", "BLOCK_M", "MXFP8Linear", "MXFP8MoEBank", "MXFP8Weight", "dequant_mxfp8_block32"]
+def mxfp8_scale_exponents(scale: torch.Tensor) -> torch.Tensor:
+    """Convert positive power-of-two FP32 MXFP8 scales into uint8 E8M0 exponents."""
+    scale_f32 = scale.float().contiguous()
+    bits = scale_f32.view(torch.int32)
+    return ((bits >> 23) & 0xFF).to(torch.uint8)
+
+
+def quantize_weight_to_mxfp8(
+    weight: torch.Tensor, scale: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Quantize a BF16/FP32 weight `[N, K]` using its precomputed FP32 or UE8M0 block scale `[m, n]`."""
+    m, n = int(scale.shape[0]), int(scale.shape[1])
+    if weight.shape[0] % m != 0 or weight.shape[1] % n != 0:
+        raise ValueError(f"weight shape {tuple(weight.shape)} not divisible by scale shape {(m, n)}")
+    if scale.dtype == torch.uint8:
+        e8m0 = scale.contiguous()
+        scale_f32 = (e8m0.to(torch.int32) << 23).view(torch.float32)
+    else:
+        scale_f32 = scale.float().contiguous()
+        e8m0 = mxfp8_scale_exponents(scale_f32)
+    bm, bn = weight.shape[0] // m, weight.shape[1] // n
+    scaled = (weight.float().view(m, bm, n, bn) / scale_f32.view(m, 1, n, 1)).reshape_as(weight)
+    finfo = torch.finfo(torch.float8_e4m3fn)
+    qweight = scaled.clamp(finfo.min, finfo.max).to(torch.float8_e4m3fn).contiguous()
+    return qweight, e8m0
+
+
+__all__ = [
+    "BLOCK_K",
+    "BLOCK_M",
+    "MXFP8Linear",
+    "MXFP8MoEBank",
+    "MXFP8Weight",
+    "dequant_mxfp8_block32",
+    "mxfp8_scale_exponents",
+    "quantize_weight_to_mxfp8",
+]

@@ -1,0 +1,15 @@
+{
+  "model": "nemochonk-nano-95b-a7b",
+  "label": "NemoChonk-Nano-95B-A7B",
+  "packs": ["nemochonk-*"],
+  "context_limit": 1048576,
+  "max_output": 32768,
+  "effort_default": "high",
+  "capabilities": {
+    "thinking": true,
+    "tools": true,
+    "vision": true,
+    "structured": false,
+    "parallel_tool_calls": true
+  }
+}

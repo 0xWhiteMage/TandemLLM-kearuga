@@ -56,7 +56,7 @@ def resolve(body: dict | None, server: dict | None = None, card: dict | None = N
         return out
     if card:
         return {"top_p": float(card.get("top_p", 1.0)), "top_k": int(card.get("top_k", 0) or 0),
-                "min_p": 0.0, "source": "card"}
+                "min_p": float(card.get("min_p", 0.0) or 0.0), "source": "card"}
     return dict(PLAIN, source="none")
 
 

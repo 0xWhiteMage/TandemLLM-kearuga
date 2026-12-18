@@ -147,6 +147,14 @@ def _one(ctx, part, rows=None):
     return sub
 
 
+def _slice_row_arg(x, sl):
+    if torch.is_tensor(x):
+        return x[sl]
+    if isinstance(x, tuple):
+        return tuple(_slice_row_arg(t, sl) for t in x)
+    return x
+
+
 def _fan_out(step: Step, nin: int) -> Step:
     """`step` a lane at a time: each lane's rows of its `nin` row inputs, its output rows put back in lane order."""
     def run(ctx, *a):
@@ -155,7 +163,7 @@ def _fan_out(step: Step, nin: int) -> Step:
             return step(ctx, *a)
         outs = []
         for p in parts:
-            outs.append(step(_one(ctx, p), *[x[p.sl] if i < nin and torch.is_tensor(x) else x
+            outs.append(step(_one(ctx, p), *[_slice_row_arg(x, p.sl) if i < nin else x
                                                for i, x in enumerate(a)]))
         if all(o is None for o in outs):
             return None
@@ -172,10 +180,10 @@ def _sub(step: Step, rows: int) -> Step:
     def run(ctx, x):
         outs = []
         for p in ctx.parts:
-            xp = x if len(ctx.parts) == 1 else x[p.sl]
+            xp = x if len(ctx.parts) == 1 else _slice_row_arg(x, p.sl)
             for a in range(0, p.M, rows):
                 b = min(a + rows, p.M)
-                outs.append(step(_one(ctx, p, (a, b)), xp[a:b]))
+                outs.append(step(_one(ctx, p, (a, b)), _slice_row_arg(xp, slice(a, b))))
         return outs[0] if len(outs) == 1 else torch.cat(outs)
     return Step("sub", f"sub{rows}/{step.name}", run, step.props, launches=step.launches, scalars={"rows": rows},
                 lanes=step.lanes, subs=(step,))
@@ -233,12 +241,23 @@ class Plan:
 
     def _run(self, ctx) -> None:
         yield_ = getattr(ctx, "yield_", None)
+        cache_slabs = self.regime == "chunk" and len(ctx.parts) > 1
+        exl3_mod = None
+        if cache_slabs:
+            from tools import exl3_linear as exl3_mod
         s = self.begin(ctx, self.embed(ctx))
         for k, b in enumerate(self.sites):
             for pre in b.pre:
                 s = pre(ctx, s)
             x, carry, s = b.open(ctx, s)
-            y = b.op(ctx, x)
+            if exl3_mod is not None:
+                exl3_mod.slab_cache_on()
+                try:
+                    y = b.op(ctx, x)
+                finally:
+                    exl3_mod.slab_cache_off()
+            else:
+                y = b.op(ctx, x)
             for ob in b.observers:
                 ob(ctx, x, y)
             s = b.close(ctx, s, y, carry)

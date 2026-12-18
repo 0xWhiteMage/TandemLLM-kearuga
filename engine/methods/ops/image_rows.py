@@ -70,7 +70,11 @@ class ImageRows(Op):
             for s in hit:
                 x = mm.embeds(s.image)
                 lo, hi = max(s.start, s0), min(s.start + s.n, e0)
-                h[a + lo - s0:a + hi - s0] = x[lo - s.start:hi - s.start].to(device=h.device, dtype=h.dtype)
+                off = int(getattr(s, "offset", 0))
+                patch = x[off + lo - s.start:off + hi - s.start].to(device=h.device, dtype=h.dtype)
+                if h.dim() == 3:
+                    patch = patch.unsqueeze(1)
+                h[a + lo - s0:a + hi - s0] = patch
         if self.rope is not None:
             self._stage_rope(p, mm, s0, e0)
         return h, bool(hit)
