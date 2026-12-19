@@ -62,6 +62,14 @@ LIST=()
 for r in "${ROWS[@]}"; do
   while IFS= read -r line; do [ -n "$line" ] && LIST+=("$line"); done < <(expand "$r")
 done
+# Labels become file names below; reject path components and option-like names before any use.
+for row in "${LIST[@]}"; do
+  label=${row%%:*}
+  case "$label" in
+    ""|"."|-*|*..*|*[!A-Za-z0-9._-]*)
+      echo "[teb] invalid row label '$label'" >&2; exit 2 ;;
+  esac
+done
 COMMON=(--base-url "$BASE" --model TandemLLM --backend tandemllm --seed 42 --temperature 0
         --timeout 600 --no-live --parallel 1)
 if [ $DRY = 1 ]; then
@@ -106,8 +114,28 @@ cat "$OUT/batch.knobs"
 
 for row in "${LIST[@]}"; do
   label=${row%%:*}; flags=${row#*:}
-  # the flags as the shell would split them, quotes kept (a JSON value is one word)
-  eval "args=($flags)"
+  # Parse the row's shell-like words without evaluating them as shell code.  NUL-delimited
+  # output preserves quoted JSON and whitespace, and works on bash 3.2 (no mapfile).
+  args=()
+  args_file=$(mktemp "$OUT/.teb-args.XXXXXX") || exit 1
+  if ! python3 - "$flags" > "$args_file" <<'PY'
+import shlex
+import sys
+try:
+    args = shlex.split(sys.argv[1], posix=True)
+except ValueError as exc:
+    print(f"invalid row flags: {exc}", file=sys.stderr)
+    sys.exit(2)
+for arg in args:
+    sys.stdout.buffer.write(arg.encode("utf-8") + b"\0")
+PY
+  then
+    rm -f "$args_file"
+    echo "[teb] invalid flags for $label" >&2
+    exit 2
+  fi
+  while IFS= read -r -d '' arg; do args+=("$arg"); done < "$args_file"
+  rm -f "$args_file"
   # bash 3.2 (macOS) under set -u calls an empty array unbound: a row with no flags (`cond`) needs the guards
   echo "[teb] $label: ${args[*]-}"
   health "$OUT/$label.health.before.json"

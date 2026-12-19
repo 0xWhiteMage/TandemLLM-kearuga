@@ -15,6 +15,17 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAME="${1:-}"; MODE="${2:-switch}"
+# Validate before the first `pv`: serve.env sources the profile named by QSE_PROFILE_OVERRIDE.
+# A direct profile is one file name; a community id is one component below community/.
+case "$NAME" in
+  --list) ;;
+  community/*)
+    case "${NAME#community/}" in
+      ""|*/*|*..*|*[!A-Za-z0-9._-]*) echo "[use-profile] invalid community id '$NAME'" >&2; exit 2 ;;
+    esac ;;
+  ""|*/*|*..*|*[!A-Za-z0-9._-]*)
+    echo "[use-profile] invalid profile name '$NAME'" >&2; exit 2 ;;
+esac
 # the profile's view of serve.env, without switching
 pv() { QSE_PROFILE_OVERRIDE="$NAME" bash -c "set -a; . '$HERE/serve.env'; echo \"\${$1:-}\""; }
 # whether the profile sets a key at all (an empty value included)

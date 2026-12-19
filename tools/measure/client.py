@@ -22,6 +22,17 @@ from tools.gate.client import GateClient
 ENDPOINT = "/v1/completions"
 RAW_HEADERS = {"X-Tandem": "raw"}
 GREEDY = {"temperature": 0.0}
+#: a stream is bounded both by events and by bytes, not just by socket timeouts
+MAX_STREAM_EVENTS = 1_000_000
+MAX_STREAM_BYTES = 64 * 1024 * 1024
+
+
+def _set_read_timeout(response, seconds: float) -> None:
+    """Apply the remaining total deadline to urllib's underlying socket when available."""
+    try:
+        response.fp.raw._sock.settimeout(seconds)
+    except (AttributeError, OSError, ValueError):
+        pass
 
 
 def raw_served(headers) -> tuple[bool, str]:
@@ -87,29 +98,71 @@ class ReportClient(GateClient):
     def stream_rec(self, prompt: str, max_tokens: int, seed: int = 0, sampling: dict | None = None,
                    cache_prompt: bool = False, logit_bias: dict | None = None,
                    stop: threading.Event | None = None, t_send: float | None = None,
-                   timeout: float = 7200) -> dict:
-        """One streamed raw completion: its id, the raw check, every text event's time, usage and the
-        engine's timings. `stop` set ends the read (the client leaves)."""
+                   timeout: float = 7200, max_events: int = MAX_STREAM_EVENTS,
+                   max_bytes: int = MAX_STREAM_BYTES) -> dict:
+        """One streamed raw completion, bounded by a total deadline, event count and byte count.
+
+        `stop` set ends the read (the client leaves).  The limits turn an endless or malformed
+        response into an error record instead of letting the benchmark wait or grow without bound.
+        """
         body = self._body(prompt, max_tokens, True, seed, sampling, cache_prompt, None, logit_bias)
         req = urllib.request.Request(self.base + ENDPOINT, data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json", **self.headers})
         self.calls.append(ENDPOINT)
         t0 = time.monotonic() if t_send is None else t_send
+        started = time.monotonic()
+        deadline = started + timeout
         rec: dict = {"id": None, "raw": False, "raw_why": "no response", "events": [], "usage": {},
                      "timings": {}, "finish": None, "error": None, "t_send": t0, "left": False}
         text: list[str] = []
+        if timeout <= 0:
+            rec["error"] = "stream total deadline must be positive"
+            rec["e2e_s"] = 0.0
+            rec["text"] = ""
+            return summarize(rec, self)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 rec["raw"], rec["raw_why"] = raw_served(r.headers)
-                for line in r:
+                events = bytes_read = 0
+                readline = getattr(r, "readline", None)
+                lines = None if readline is not None else iter(r)
+                while True:
                     if stop is not None and stop.is_set():
                         rec["left"] = True
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        rec["error"] = f"stream exceeded total deadline ({timeout:g} s)"
+                        break
+                    _set_read_timeout(r, remaining)
+                    # Ask for at most the remaining byte allowance plus one, so a single
+                    # unbounded line cannot allocate an unbounded buffer before the check.
+                    if readline is None:
+                        assert lines is not None
+                        try:
+                            line = next(lines)
+                        except StopIteration:
+                            line = b""
+                    else:
+                        line = readline(max(1, max_bytes + 1 - bytes_read))
+                    if not line:
+                        break
+                    if time.monotonic() >= deadline:
+                        rec["error"] = f"stream exceeded total deadline ({timeout:g} s)"
+                        break
+                    bytes_read += len(line)
+                    if bytes_read > max_bytes:
+                        rec["error"] = f"stream exceeded byte cap ({max_bytes} bytes)"
                         break
                     line = line.decode("utf-8", "replace").strip()
                     if not line.startswith("data:"):
                         continue
                     data = line[5:].strip()
                     if data == "[DONE]":
+                        break
+                    events += 1
+                    if events > max_events:
+                        rec["error"] = f"stream exceeded event cap ({max_events} events)"
                         break
                     ev = json.loads(data)
                     rec["id"] = rec["id"] or ev.get("id")

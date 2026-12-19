@@ -53,6 +53,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import statistics
@@ -448,6 +449,13 @@ def run_row(a, out_dir: Path, tag: str, server_log: Path | None = None) -> dict:
 # ---------------------------------------------------------------- reporting
 
 
+def safe_label(value: str) -> str:
+    """A label is one file-name component, never an absolute or parent path."""
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", value) or ".." in value:
+        raise argparse.ArgumentTypeError("label must be a single safe file name")
+    return value
+
+
 def report(label: str, runs: list[dict]) -> dict:
     keys = ("mean", "p50", "p90", "max", "ttft_p50_ms", "wall_s", "tok_blk", "ms_blk",
             "tok_blk_p50", "ms_blk_p50")
@@ -537,7 +545,7 @@ def compare(paths: list[str]) -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--compare", nargs="+", help="read saved reports and compare them; touches no board")
-    p.add_argument("--label", default="row3")
+    p.add_argument("--label", default="row3", type=safe_label)
     p.add_argument("--runs", type=int, default=3)
     p.add_argument("--port", type=int, default=8011)
     p.add_argument("--env", action="append", default=[], metavar="K=V",

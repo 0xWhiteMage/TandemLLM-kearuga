@@ -65,6 +65,14 @@ run() {   # $1 = name, $2 = timeout, rest = command; detached, labelled, token v
       -l program=exl3 -l stage="${name#tandem-exl3-}" --secrets HF_TOKEN $VOL ${ENVS[@]+"${ENVS[@]}"} \
       "$IMAGE" bash -c "$*"
 }
+valid_bpw() {
+  local target
+  for target in $TARGETS; do
+    [ "$1" = "$target" ] && return 0
+  done
+  echo "unknown target $1 (one of: $TARGETS)" >&2
+  exit 2
+}
 ENVS=()
 
 case "$cmd" in
@@ -107,7 +115,7 @@ PY
     run tandem-exl3-measure "$TIMEOUT_MEASURE" 'bash /work/exl3/code/measure.sh'
     ;;
   convert)
-    need; bpw=${1:?bpw}; t=${TIMEOUT_CONVERT:-$MAX_CONVERT}
+    bpw=${1:?bpw}; valid_bpw "$bpw"; need; t=${TIMEOUT_CONVERT:-$MAX_CONVERT}
     guard "$t"
     ENVS=(-e RESUME=0 -e EVAL_ONLY=0)
     run "tandem-exl3-convert-$bpw" "${t}s" "bash /work/exl3/code/convert.sh $bpw"
@@ -124,13 +132,13 @@ PY
     for bpw in $TARGETS; do run "tandem-exl3-convert-$bpw" "${per}s" "bash /work/exl3/code/convert.sh $bpw"; done
     ;;
   resume)
-    need; bpw=${1:?bpw}; t=${TIMEOUT_CONVERT:-5400}
+    bpw=${1:?bpw}; valid_bpw "$bpw"; need; t=${TIMEOUT_CONVERT:-5400}
     guard "$t"
     ENVS=(-e RESUME=1 -e EVAL_ONLY=0)
     run "tandem-exl3-resume-$bpw" "${t}s" "bash /work/exl3/code/convert.sh $bpw"
     ;;
   eval)
-    need; bpw=${1:?bpw}
+    bpw=${1:?bpw}; valid_bpw "$bpw"; need
     guard "$(to_secs $TIMEOUT_EVAL)"
     ENVS=(-e RESUME=0 -e EVAL_ONLY=1)
     run "tandem-exl3-eval-$bpw" "$TIMEOUT_EVAL" "bash /work/exl3/code/convert.sh $bpw"

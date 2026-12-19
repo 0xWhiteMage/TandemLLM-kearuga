@@ -86,6 +86,12 @@ def test_lock_has_the_image_packages():
     return f"pillow {lk['pillow']}, torchvision {lk['torchvision']} next to torch {lk['torch']}"
 
 
+def test_lock_has_fixed_certifi_and_the_opencv_image_extra():
+    lk = lock()
+    assert lk["certifi"] == "2026.10.19", lk["certifi"]
+    assert lk["opencv-python-headless"] == "5.1.0.95", lk["opencv-python-headless"]
+
+
 def test_readme_names_the_image_packages():
     src = open(os.path.join(ROOT, "README.md")).read()
     lk = lock()

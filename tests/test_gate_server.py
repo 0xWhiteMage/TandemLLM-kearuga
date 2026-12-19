@@ -64,6 +64,26 @@ def test_tree_is_the_commit_and_a_patch_moves_its_hash():
     assert server.make_tree(ROOT, sha, d / "c", str(p)) != h
 
 
+def test_patch_cannot_write_outside_the_archived_tree():
+    sha = _git_repo()
+    if not sha:
+        print("skipped: not a git checkout")
+        return
+    d = Path(tempfile.mkdtemp(prefix="gate-escape-"))
+    try:
+        patch = d / "escape.patch"
+        patch.write_text("--- a/../../escape\n+++ b/../../escape\n@@ -0,0 +1 @@\n+bad\n")
+        try:
+            server.make_tree(ROOT, sha, d / "tree", str(patch))
+        except subprocess.CalledProcessError:
+            pass
+        else:
+            raise AssertionError("an outside-tree patch was applied")
+        assert not (d / "escape").exists()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def test_ports_stay_at_or_above_the_floor_and_skip_busy_ones():
     try:
         server.free_port(8000, set())
@@ -129,6 +149,34 @@ def test_the_arm_setup_env_and_serve_env():
     out = subprocess.run(["bash", "-c", f"set -a; QSE_WEIGHTS_DIR=/w; . /dev/stdin; echo $PORT $QSE_PARALLEL "
                           "$RESPONSE_CACHE \"$QSE_ENGINE_FLAGS\""], input=env, capture_output=True, text=True)
     assert out.stdout.strip() == "8105 4 off --model /w --drafter none", out.stdout + out.stderr
+
+
+def test_env_lines_cannot_inject_shell_and_preserves_simple_expansion():
+    d = Path(tempfile.mkdtemp(prefix="gate-env-"))
+    try:
+        marker = d / "pwned"
+        payload = f"${{QSE_WEIGHTS_DIR}} $(touch {marker}) `touch {marker}` \"x\" 'y'"
+        literal = f"it's $(touch {marker})"
+        text = server.env_lines({"PAYLOAD": payload, "LITERAL": literal,
+                                 "EXPAND": "--model ${QSE_WEIGHTS_DIR} --drafter none"})
+        out = subprocess.run(["bash", "-c",
+                              'set -a; QSE_WEIGHTS_DIR=/w; . /dev/stdin; '
+                              'printf "%s\\n%s\\n%s\\n" "$PAYLOAD" "$LITERAL" "$EXPAND"'],
+                             input=text, capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        lines = out.stdout.splitlines()
+        assert lines[0] == payload.replace("${QSE_WEIGHTS_DIR}", "/w"), lines
+        assert lines[1] == literal, lines
+        assert lines[2] == "--model /w --drafter none", lines
+        assert not marker.exists(), "an environment value executed shell"
+        try:
+            server.env_lines({"BAD;touch /tmp/nope": "x"})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("an unsafe environment key was accepted")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def test_knobs_record_every_limit_and_no_paths():

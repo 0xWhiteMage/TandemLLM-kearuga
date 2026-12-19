@@ -17,7 +17,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from tools.row3 import MemGuard, across, mem_available_gb, row_stats, server_cmd  # noqa: E402
+from tools.row3 import MemGuard, across, mem_available_gb, row_stats, safe_label, server_cmd  # noqa: E402
 
 
 def _req(n, ttft_ms, decode_ms, warmup=False, status="ok"):
@@ -122,6 +122,16 @@ def _ns(**kw):
                 repo=Path("/r"), nvfp4="nv", head="hd", len_latch=True, server_arg=[])
     base.update(kw)
     return SimpleNamespace(**base)
+
+
+def test_label_cannot_escape_the_report_directory():
+    assert safe_label("rc-1") == "rc-1"
+    for bad in ("../escape", "/tmp/escape", "a/b", "a..b", "-option"):
+        try:
+            safe_label(bad)
+        except Exception:
+            continue
+        raise AssertionError(f"unsafe label accepted: {bad}")
 
 
 def test_a_row_never_reads_the_persistent_suffix_store():
