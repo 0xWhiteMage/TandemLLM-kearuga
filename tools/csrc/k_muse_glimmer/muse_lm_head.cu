@@ -99,7 +99,8 @@ muse_w4a16_kernel(const __nv_bfloat16* __restrict__ X, const uint8_t* __restrict
     extern __shared__ float red[];
     const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
     const int g = lane >> 2, t = lane & 3;
-    const int n0 = blockIdx.x * (8 * NT);
+    const int m_base = blockIdx.x * (16 * MT);
+    const int n0 = blockIdx.y * (8 * NT);
     const int per = (KQ + WK - 1) / WK;
     const int q0 = warp * per, q1 = min(KQ, q0 + per);
 
@@ -116,7 +117,7 @@ muse_w4a16_kernel(const __nv_bfloat16* __restrict__ X, const uint8_t* __restrict
     bool xon[2 * MT];
 #pragma unroll
     for (int m = 0; m < 2 * MT; ++m) {
-        int r = (m >> 1) * 16 + (m & 1) * 8 + g;
+        int r = m_base + (m >> 1) * 16 + (m & 1) * 8 + g;
         xon[m] = r < M;
         xrow[m] = X + (size_t)(xon[m] ? r : 0) * ldx + 32 * t;
     }
@@ -271,7 +272,7 @@ muse_w4a16_kernel(const __nv_bfloat16* __restrict__ X, const uint8_t* __restrict
             if (n >= N) continue;
 #pragma unroll
             for (int h = 0; h < 2; ++h) {
-                const int m = a * 16 + h * 8 + g;
+                const int m = m_base + a * 16 + h * 8 + g;
                 if (m >= M) continue;
                 const float v0 = acc[a][i][2 * h] * s2;
                 const float v1 = acc[a][i][2 * h + 1] * s2;
@@ -307,7 +308,9 @@ void launch_muse(const torch::Tensor& x, const torch::Tensor& w, const torch::Te
         cudaFuncSetAttribute(kern, cudaFuncAttributeMaxDynamicSharedMemorySize, smem);
         attr_set = true;
     }
-    dim3 grid((N + 8 * NT - 1) / (8 * NT));
+    // Put M-tiles in blockIdx.x and N-tiles in blockIdx.y (max N/16 = 12,672 <= 65,535) so
+    // sibling M-tiles for the same N-tile launch together and share W in GB10's 24 MB L2 cache.
+    dim3 grid((M + 16 * MT - 1) / (16 * MT), (N + 8 * NT - 1) / (8 * NT));
     kern<<<grid, 32 * WK, smem, at::cuda::getCurrentCUDAStream()>>>(
         reinterpret_cast<const __nv_bfloat16*>(x.data_ptr()),
         w.data_ptr<uint8_t>(),
@@ -319,6 +322,108 @@ void launch_muse(const torch::Tensor& x, const torch::Tensor& w, const torch::Te
         mult, softcap);
 }
 
+// 1-launch commit across all SWA-2048 layers + optional moved Global layers + TapSink.
+// Guarantees zero overwrite hazard for Global moves because DFS pre-order satisfies src[j] >= dst[j].
+__global__ void commit_muse_all_kernel(
+    const int64_t* __restrict__ kr_ptrs,
+    const int64_t* __restrict__ vr_ptrs,
+    const int64_t* __restrict__ bk_ptrs,
+    const int64_t* __restrict__ bv_ptrs,
+    const int64_t* __restrict__ wpos_ptrs,
+    const int64_t* __restrict__ gk_ptrs,
+    const int64_t* __restrict__ gv_ptrs,
+    const int64_t* __restrict__ gsh,
+    int64_t tap_ring_ptr,
+    int64_t tap_scratch_ptr,
+    int64_t tap_pos_ptr,
+    const int64_t* __restrict__ idx_arr,
+    const int64_t* __restrict__ src_arr,
+    const int64_t* __restrict__ dst_arr,
+    int n_swa, int n_glb, int n_taps,
+    int hk, int W, int bk_rows, int D, int tap_cap, int tap_H,
+    int n, int moved) {
+    const int bid = blockIdx.x;
+    const int tid = threadIdx.x;
+    const int nthreads = blockDim.x;
+    const int D_vec = D >> 3;  // uint4 holds 8 bf16 elements (D=128 -> 16 uint4)
+
+    if (bid < n_swa) {
+        __nv_bfloat16* kr = reinterpret_cast<__nv_bfloat16*>(kr_ptrs[bid]);
+        __nv_bfloat16* vr = reinterpret_cast<__nv_bfloat16*>(vr_ptrs[bid]);
+        const __nv_bfloat16* bk = reinterpret_cast<const __nv_bfloat16*>(bk_ptrs[bid]);
+        const __nv_bfloat16* bv = reinterpret_cast<const __nv_bfloat16*>(bv_ptrs[bid]);
+        int64_t* wp = reinterpret_cast<int64_t*>(wpos_ptrs[bid]);
+        const int total = n * hk * D_vec;
+        for (int linear = tid; linear < total; linear += nthreads) {
+            int j = linear / (hk * D_vec);
+            int rem = linear - j * (hk * D_vec);
+            int h = rem / D_vec;
+            int v = rem - h * D_vec;
+            int64_t src_r = idx_arr[j];
+            int64_t dst_abs = dst_arr[j];
+            int64_t dst_r = dst_abs % W;
+            size_t s_off = ((size_t)h * bk_rows + src_r) * D_vec + v;
+            size_t d_off = ((size_t)h * W + dst_r) * D_vec + v;
+            reinterpret_cast<uint4*>(kr)[d_off] = reinterpret_cast<const uint4*>(bk)[s_off];
+            reinterpret_cast<uint4*>(vr)[d_off] = reinterpret_cast<const uint4*>(bv)[s_off];
+        }
+        if (tid < n) {
+            int64_t dst_abs = dst_arr[tid];
+            wp[dst_abs % W] = dst_abs + 1;
+        }
+        return;
+    }
+
+    const int g_off = bid - n_swa;
+    if (moved && g_off < n_glb) {
+        __nv_bfloat16* gk = reinterpret_cast<__nv_bfloat16*>(gk_ptrs[g_off]);
+        __nv_bfloat16* gv = reinterpret_cast<__nv_bfloat16*>(gv_ptrs[g_off]);
+        const int64_t stride_h = gsh[g_off] >> 3;  // in uint4 units
+        // Sequential over j=0..n-1 with __syncthreads() so src[j] >= dst[j] never clobbers unread rows.
+        const int per_j = hk * D_vec;
+        for (int j = 0; j < n; ++j) {
+            int64_t s_r = src_arr[j];
+            int64_t d_r = dst_arr[j];
+            if (s_r != d_r) {
+                for (int linear = tid; linear < per_j; linear += nthreads) {
+                    int h = linear / D_vec;
+                    int v = linear - h * D_vec;
+                    size_t s_off = (size_t)h * stride_h + (size_t)s_r * D_vec + v;
+                    size_t d_off = (size_t)h * stride_h + (size_t)d_r * D_vec + v;
+                    reinterpret_cast<uint4*>(gk)[d_off] = reinterpret_cast<const uint4*>(gk)[s_off];
+                    reinterpret_cast<uint4*>(gv)[d_off] = reinterpret_cast<const uint4*>(gv)[s_off];
+                }
+            }
+            __syncthreads();
+        }
+        return;
+    }
+
+    const int t_idx = bid - n_swa - (moved ? n_glb : 0);
+    if (tap_ring_ptr != 0 && t_idx >= 0 && t_idx < n_taps) {
+        __nv_bfloat16* ring = reinterpret_cast<__nv_bfloat16*>(tap_ring_ptr);
+        const __nv_bfloat16* sc = reinterpret_cast<const __nv_bfloat16*>(tap_scratch_ptr);
+        int64_t* tpos = reinterpret_cast<int64_t*>(tap_pos_ptr);
+        const int H_vec = tap_H >> 3;
+        const size_t row_stride_vec = (size_t)n_taps * H_vec;
+        const int total = n * H_vec;
+        for (int linear = tid; linear < total; linear += nthreads) {
+            int j = linear / H_vec;
+            int v = linear - j * H_vec;
+            int64_t src_r = idx_arr[j];
+            int64_t dst_abs = dst_arr[j];
+            int64_t dst_slot = dst_abs % tap_cap;
+            size_t s_off = (size_t)src_r * row_stride_vec + (size_t)t_idx * H_vec + v;
+            size_t d_off = (size_t)dst_slot * row_stride_vec + (size_t)t_idx * H_vec + v;
+            reinterpret_cast<uint4*>(ring)[d_off] = reinterpret_cast<const uint4*>(sc)[s_off];
+        }
+        if (t_idx == 0 && tid < n) {
+            int64_t dst_abs = dst_arr[tid];
+            tpos[dst_abs % tap_cap] = dst_abs;
+        }
+    }
+}
+
 }  // namespace
 
 void w4a16_bf16(torch::Tensor x, torch::Tensor w, torch::Tensor s, double s2, torch::Tensor y) {
@@ -326,12 +431,15 @@ void w4a16_bf16(torch::Tensor x, torch::Tensor w, torch::Tensor s, double s2, to
     TORCH_CHECK(w.scalar_type() == at::kByte && w.stride(1) == 1 && s.stride(1) == 1, "w/s");
     TORCH_CHECK(y.scalar_type() == at::kBFloat16 && y.stride(1) == 1, "y");
     TORCH_CHECK(w.size(1) % 64 == 0 && x.size(1) == w.size(1) * 2, "K");
-    TORCH_CHECK(x.size(0) >= 1 && x.size(0) <= 32, "M");
+    TORCH_CHECK(x.size(0) >= 1 && x.size(0) <= 128, "M");
     TORCH_CHECK(x.stride(0) % 8 == 0 && w.stride(0) % 16 == 0, "align");
     if (x.size(0) <= 16) {
         launch_muse<2, 1, 16, 2, 0, 0, false>(x, w, s, (float)s2, y, 1.0f, 0.0f);
-    } else {
+    } else if (x.size(0) <= 32) {
         launch_muse<4, 2, 16, 0, 1, 1, false>(x, w, s, (float)s2, y, 1.0f, 0.0f);
+    } else {
+        // Keep WK=16 for bitwise M=1==M=K invariance across M=1..128; LDW_HINT=0 keeps W hot in L2 across M-tiles.
+        launch_muse<4, 2, 16, 0, 1, 0, false>(x, w, s, (float)s2, y, 1.0f, 0.0f);
     }
 }
 
@@ -341,11 +449,44 @@ void w4a16_f32(torch::Tensor x, torch::Tensor w, torch::Tensor s, double s2, tor
     TORCH_CHECK(w.scalar_type() == at::kByte && w.stride(1) == 1 && s.stride(1) == 1, "w/s");
     TORCH_CHECK(y.scalar_type() == at::kFloat && y.stride(1) == 1, "y");
     TORCH_CHECK(w.size(1) % 64 == 0 && x.size(1) == w.size(1) * 2, "K");
-    TORCH_CHECK(x.size(0) >= 1 && x.size(0) <= 32, "M");
+    TORCH_CHECK(x.size(0) >= 1 && x.size(0) <= 128, "M");
     TORCH_CHECK(x.stride(0) % 8 == 0 && w.stride(0) % 16 == 0, "align");
     if (x.size(0) <= 16) {
         launch_muse<2, 1, 16, 2, 0, 0, true>(x, w, s, (float)s2, y, (float)mult, (float)softcap);
-    } else {
+    } else if (x.size(0) <= 32) {
         launch_muse<4, 2, 16, 0, 1, 1, true>(x, w, s, (float)s2, y, (float)mult, (float)softcap);
+    } else {
+        launch_muse<4, 2, 16, 0, 1, 0, true>(x, w, s, (float)s2, y, (float)mult, (float)softcap);
     }
+}
+
+void commit_muse_all(
+    torch::Tensor kr_ptrs, torch::Tensor vr_ptrs,
+    torch::Tensor bk_ptrs, torch::Tensor bv_ptrs,
+    torch::Tensor wpos_ptrs,
+    torch::Tensor gk_ptrs, torch::Tensor gv_ptrs, torch::Tensor gsh,
+    int64_t tap_ring_ptr, int64_t tap_scratch_ptr, int64_t tap_pos_ptr,
+    torch::Tensor idx_arr, torch::Tensor src_arr, torch::Tensor dst_arr,
+    int64_t hk, int64_t W, int64_t bk_rows, int64_t D,
+    int64_t n_taps, int64_t tap_cap, int64_t tap_H, int64_t moved) {
+    const int n = (int)idx_arr.numel();
+    if (n <= 0) return;
+    const int n_swa = (int)kr_ptrs.numel();
+    const int n_glb = (int)gk_ptrs.numel();
+    const int mflag = moved ? 1 : 0;
+    const int nt = tap_ring_ptr != 0 ? (int)n_taps : 0;
+    const int blocks = n_swa + (mflag ? n_glb : 0) + nt;
+    if (blocks <= 0) return;
+    commit_muse_all_kernel<<<blocks, 256, 0, at::cuda::getCurrentCUDAStream()>>>(
+        kr_ptrs.data_ptr<int64_t>(), vr_ptrs.data_ptr<int64_t>(),
+        bk_ptrs.data_ptr<int64_t>(), bv_ptrs.data_ptr<int64_t>(),
+        wpos_ptrs.data_ptr<int64_t>(),
+        n_glb > 0 ? gk_ptrs.data_ptr<int64_t>() : nullptr,
+        n_glb > 0 ? gv_ptrs.data_ptr<int64_t>() : nullptr,
+        n_glb > 0 ? gsh.data_ptr<int64_t>() : nullptr,
+        tap_ring_ptr, tap_scratch_ptr, tap_pos_ptr,
+        idx_arr.data_ptr<int64_t>(), src_arr.data_ptr<int64_t>(), dst_arr.data_ptr<int64_t>(),
+        n_swa, n_glb, nt,
+        (int)hk, (int)W, (int)bk_rows, (int)D, (int)tap_cap, (int)tap_H,
+        n, mflag);
 }

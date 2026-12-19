@@ -29,16 +29,16 @@ from engine.models.muse_glimmer.config import MuseAssistantConfig
 from engine.models.muse_glimmer.names import LoadedMuseAssistant, MuseNVFP4Weight
 from tools import k_muse_glimmer as KMG
 
-# Explicit validated C1..C8 chain schedules (number of drafted proposal slots S <= 15).
+# Explicit validated C1..C8 chain schedules (number of drafted proposal slots S <= 15, matching BLOCK_ROWS=64).
 DEFAULT_CHAIN_BY_CONCURRENCY: dict[int, int] = {
     1: 15,
     2: 15,
-    3: 9,
-    4: 7,
-    5: 5,
-    6: 4,
-    7: 3,
-    8: 3,
+    3: 15,
+    4: 15,
+    5: 11,
+    6: 9,
+    7: 8,
+    8: 7,
 }
 
 
@@ -105,7 +105,7 @@ def _linear_w4a16(x: torch.Tensor, w, *, out_fp32: bool = False) -> torch.Tensor
             return KMG.nvfp4_w4a16(x, w, f32=out_fp32)
         return w.matmul_ref(x, mode="w4a16", f32=out_fp32)
     # Plain BF16 / EXL3 fallback
-    if hasattr(w, "trellis"):
+    if hasattr(w, "t") and hasattr(w, "suh") and hasattr(w, "svh"):
         from tools.exl3_linear import exl3_matmul
         y = exl3_matmul(x.to(torch.bfloat16), w)
         return y.float() if out_fp32 else y.to(x.dtype)
@@ -163,7 +163,7 @@ class TapSink:
         hidden_size: int,
         *,
         cap: int = 2176,
-        max_block: int = 32,
+        max_block: int = 96,
         dtype: torch.dtype = torch.bfloat16,
         device: str | torch.device = "cpu",
     ):
@@ -275,6 +275,27 @@ class TapSink:
         self.reset()
         return False
 
+    def contiguous_suffix_start(self, start_pos: int, end_pos: int) -> int | None:
+        """Return start of the longest valid contiguous suffix ending at `end_pos` within `[start_pos, end_pos)`.
+
+        Returns `None` if `end_pos - 1` is absent (no fresh taps for the current turn yet).
+        Allows DFlash-2 to immediately draft on the freshly prefilled suffix after a prefix-cache anchor
+        restore (e.g. anchor at 4096 + 800 new prompt tokens) instead of falling back to plain decode.
+        """
+        if end_pos <= start_pos:
+            return int(start_pos)
+        lo = max(int(start_pos), int(end_pos) - self.cap)
+        abs_p = torch.arange(lo, int(end_pos), device=self.device, dtype=torch.long)
+        slots = abs_p % self.cap
+        ok = self.pos.index_select(0, slots) == abs_p
+        if bool(ok.all()):
+            return lo
+        if not bool(ok[-1]):
+            return None
+        bad_idx = torch.nonzero(~ok, as_tuple=False)
+        last_bad = int(bad_idx[-1].item())
+        return lo + last_bad + 1
+
     def gather_range(self, start_pos: int, end_pos: int) -> torch.Tensor:
         """Gather concatenated `[end_pos - start_pos, num_taps * H]` taps for exact positions."""
         if end_pos <= start_pos:
@@ -292,6 +313,7 @@ class AssistantLaneState:
     v_ring: torch.Tensor   # [L_draft, Hk, W, D]
     wpos: torch.Tensor     # [W] int64 (-1 = empty)
     ctx_len: int = 0
+    ctx_floor: int = 0
     sink_gen: int = -1
     pool_idx: int = -1
 
@@ -360,6 +382,7 @@ class MuseDFlash2Head:
     def reset_lane(self, state: AssistantLaneState) -> None:
         state.wpos.fill_(-1)
         state.ctx_len = 0
+        state.ctx_floor = 0
         state.sink_gen = -1
 
     def _raw_embed(self, token_ids: torch.Tensor) -> torch.Tensor:
@@ -388,12 +411,15 @@ class MuseDFlash2Head:
         need_start = max(state.ctx_len, target_len - W)
         if need_start >= target_len:
             return True
-        if not sink.has_range(need_start, target_len):
+        eff_start = sink.contiguous_suffix_start(need_start, target_len)
+        if eff_start is None:
             self.reset_lane(state)
             return False
+        if state.ctx_len == 0:
+            state.ctx_floor = eff_start
 
-        taps = sink.gather_range(need_start, target_len).to(self.device, self.dtype)
-        pos = torch.arange(need_start, target_len, device=self.device, dtype=torch.long)
+        taps = sink.gather_range(eff_start, target_len).to(self.device, self.dtype)
+        pos = torch.arange(eff_start, target_len, device=self.device, dtype=torch.long)
         slots = pos % W
 
         ctx_h = _linear_w4a16(taps, self.W["fc"])
@@ -424,6 +450,96 @@ class MuseDFlash2Head:
         return True
 
     @torch.inference_mode()
+    def feed_context_batch(
+        self,
+        items: list[tuple[AssistantLaneState, TapSink | None, int]],
+    ) -> list[bool]:
+        """Batch-project newly committed target taps across multiple active lanes in ONE `fc` + `kv_proj` pass.
+
+        Eliminates `B x` weight reads of `fc` (`110 MB`) and `5 x kv_proj` under concurrent `C2..C8` drafting.
+        """
+        c = self.cfg
+        W = c.sliding_window
+        results: list[bool] = [False] * len(items)
+        taps_list: list[torch.Tensor] = []
+        pos_list: list[torch.Tensor] = []
+        meta: list[tuple[int, AssistantLaneState, TapSink, int, int, int]] = []  # (orig_i, st, sink, target_len, off0, off1)
+        offset = 0
+
+        for idx, (state, sink, target_len) in enumerate(items):
+            target_len = int(target_len)
+            if sink is None:
+                results[idx] = False
+                continue
+            if target_len == 0:
+                self.reset_lane(state)
+                state.sink_gen = sink.generation
+                results[idx] = True
+                continue
+            if state.sink_gen != sink.generation or target_len < state.ctx_len:
+                self.reset_lane(state)
+                state.sink_gen = sink.generation
+            need_start = max(state.ctx_len, target_len - W)
+            if need_start >= target_len:
+                results[idx] = True
+                continue
+            eff_start = sink.contiguous_suffix_start(need_start, target_len)
+            if eff_start is None:
+                self.reset_lane(state)
+                results[idx] = False
+                continue
+            if state.ctx_len == 0:
+                state.ctx_floor = eff_start
+            taps = sink.gather_range(eff_start, target_len).to(self.device, self.dtype)
+            pos = torch.arange(eff_start, target_len, device=self.device, dtype=torch.long)
+            cnt = int(taps.shape[0])
+            taps_list.append(taps)
+            pos_list.append(pos)
+            meta.append((idx, state, sink, target_len, offset, offset + cnt))
+            offset += cnt
+            results[idx] = True
+
+        if not taps_list:
+            return results
+
+        all_taps = taps_list[0] if len(taps_list) == 1 else torch.cat(taps_list, dim=0)
+        all_pos = pos_list[0] if len(pos_list) == 1 else torch.cat(pos_list, dim=0)
+        ctx_h = _linear_w4a16(all_taps, self.W["fc"])
+        ctx_h = _rms_norm_qwen3(ctx_h, self.W["hidden_norm.weight"], c.rms_norm_eps)
+
+        Hk, D = c.num_key_value_heads, c.head_dim
+        use_cuda_k = bool(ctx_h.is_cuda and KMG.HAVE_TRITON and ctx_h.dtype == torch.bfloat16)
+        max_len_needed = max(m[3] for m in meta)
+        cos, sin = (
+            KMG.rope_tables_f32(max(max_len_needed + 64, 4096), D, c.rope_theta, self.device)
+            if use_cuda_k else (None, None)
+        )
+        all_slots = all_pos % W
+        for li in range(c.num_hidden_layers):
+            sa = f"layers.{li}.self_attn."
+            kv = _linear_w4a16(ctx_h, self.W[sa + "kv_proj"])
+            k, v = kv.split(Hk * D, dim=-1)
+            k = k.view(-1, Hk, D).contiguous()
+            v = v.view(-1, Hk, D)
+            if use_cuda_k:
+                _, k = KMG.dflash_qk_norm_rope(None, k, None, self.W[sa + "k_norm.weight"], all_pos, cos, sin, c.rms_norm_eps)
+            else:
+                k = _rms_norm_qwen3(k, self.W[sa + "k_norm.weight"], c.rms_norm_eps)
+                k = _neox_rope(k, all_pos, c.rope_theta)
+            kt = k.transpose(0, 1)
+            vt = v.transpose(0, 1)
+            for _i, state, _sink, _tl, a0, a1 in meta:
+                sl = all_slots[a0:a1]
+                state.k_ring[li].index_copy_(1, sl, kt[:, a0:a1])
+                state.v_ring[li].index_copy_(1, sl, vt[:, a0:a1])
+
+        for _i, state, sink, target_len, a0, a1 in meta:
+            state.wpos.index_copy_(0, all_slots[a0:a1], all_pos[a0:a1])
+            state.ctx_len = target_len
+            sink.fed_to = target_len
+        return results
+
+    @torch.inference_mode()
     def forward_blocks(
         self,
         states: list[AssistantLaneState],
@@ -448,6 +564,7 @@ class MuseDFlash2Head:
         toks = torch.full((B, BLK), c.mask_token_id, dtype=torch.long, device=self.device)
         toks[:, 0] = anchor_token_ids.to(self.device, dtype=torch.long)
         p_starts_t = torch.tensor([int(p) for p in start_positions], dtype=torch.long, device=self.device)
+        ctx_floors_t = torch.tensor([int(st.ctx_floor) for st in states], dtype=torch.long, device=self.device)
         pos_flat = (p_starts_t[:, None] + torch.arange(BLK, device=self.device, dtype=torch.long)[None, :]).reshape(M)
 
         h = self._raw_embed(toks).reshape(M, H)
@@ -493,13 +610,14 @@ class MuseDFlash2Head:
                 if all_pooled:
                     attn_flat = KMG.dflash_attn_packed(
                         q, k_blk, v_blk, self._k_pool[li], self._v_pool[li], p_starts_t,
-                        lane_ids=lane_ids_t, block_size=BLK, window=W,
+                        ctx_floors=ctx_floors_t, lane_ids=lane_ids_t, block_size=BLK, window=W,
                     )
                 else:
                     kr = torch.stack([st.k_ring[li] for st in states], dim=0)
                     vr = torch.stack([st.v_ring[li] for st in states], dim=0)
                     attn_flat = KMG.dflash_attn_packed(
-                        q, k_blk, v_blk, kr, vr, p_starts_t, block_size=BLK, window=W,
+                        q, k_blk, v_blk, kr, vr, p_starts_t,
+                        ctx_floors=ctx_floors_t, block_size=BLK, window=W,
                     )
             else:
                 q = _neox_rope(_rms_norm_qwen3(q, self.W[sa + "q_norm.weight"], c.rms_norm_eps), pos_flat, c.rope_theta)
@@ -676,6 +794,7 @@ class MuseDFlash2MTPTreeAdapter:
         tap_cap: int = 2176,
     ):
         self.model = model
+        self.fn = model
         self.cfg = model.cfg
         self.srv = srv
         self.depth = self.cfg.block_size - 1
@@ -704,9 +823,9 @@ class MuseDFlash2MTPTreeAdapter:
             self.srv.pre_commit_tree(path)
 
     def fixed_width(self, lanes: int) -> int:
-        """Exact verify block width (anchor + S proposals) bounded cleanly to BLOCK_ROWS = 32 across C1..C8."""
+        """Exact verify block width (anchor + S proposals) bounded cleanly to BLOCK_ROWS = 64 across C1..C8."""
         b = max(1, int(lanes))
-        slots = DEFAULT_CHAIN_BY_CONCURRENCY.get(b, max(1, min(self.depth, 32 // b - 1)))
+        slots = DEFAULT_CHAIN_BY_CONCURRENCY.get(b, max(1, min(self.depth, 64 // b - 1)))
         return slots + 1
 
     def _attach_sink(self, srv) -> None:
@@ -821,7 +940,7 @@ class MuseDFlash2MTPTreeAdapter:
         model = heads[0].model
         dev = model.device
         B = len(heads)
-        slots = DEFAULT_CHAIN_BY_CONCURRENCY.get(B, max(1, min(model.cfg.block_size - 1, 32 // max(1, B) - 1)))
+        slots = DEFAULT_CHAIN_BY_CONCURRENCY.get(B, max(1, min(model.cfg.block_size - 1, 64 // max(1, B) - 1)))
         anchor_t = torch.tensor(anchors, dtype=torch.long, device=dev)
         states = [h._lane for h in heads]
 
@@ -878,7 +997,7 @@ class MuseDFlash2MTPTreeAdapter:
             self._pos = srv_len
         self.st.length = self._pos
         self._pend = (anchor, self._pos)
-        from engine.drafters import draft_meet
+        from engine.methods import draft_meet
         if draft_meet.MEET is not None and draft_meet.MEET(self):
             return
         self._run_pending()
@@ -889,17 +1008,27 @@ class MuseDFlash2MTPTreeAdapter:
         active = [h for h in heads if h._pend is not None]
         if not active:
             return
-        ready, anchors, starts = [], [], []
+        model = active[0].model
+        items = []
+        pends = []
         for h in active:
             anchor, p1 = h._pend
             h._pend = None
-            if h._sync_context(p1):
+            sink = None if h.srv is None else getattr(h.srv.st, "tap_sink", None)
+            items.append((h._lane, sink, int(p1)))
+            pends.append((anchor, int(p1)))
+        ok_flags = model.feed_context_batch(items)
+        ready, anchors, starts = [], [], []
+        for h, ok, (anchor, p1) in zip(active, ok_flags, pends):
+            if ok:
                 ready.append(h)
                 anchors.append(anchor)
                 starts.append(p1)
             else:
+                h.stats["stale"] += 1
                 h._last_tokens = []
                 h._last_probs = []
+                h._last_q = None
         if ready:
             MuseDFlash2MTPTreeAdapter._run_batch(ready, anchors, starts)
 

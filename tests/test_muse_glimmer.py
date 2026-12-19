@@ -474,10 +474,21 @@ def test_muse_dflash2_conv_head_and_selector():
     assert dhead.feed_context(st0, sink0, target_len=10)
     assert dhead.feed_context(st1, sink1, target_len=7)
 
-    # Restore invalidation test
+    # Restore invalidation test + prefix-cache fresh-suffix recovery test
     sink0.on_target_restore(5)
     assert not dhead.feed_context(st0, sink0, target_len=10)
     assert dhead.feed_context(st0, sink0, target_len=5)
+    # Simulate prefix cache restore at pos=16 (outside ring) followed by fresh prefill of [16, 20)
+    sink0.on_target_restore(16)
+    for ti in range(5):
+        sink0.record_chunk(ti, 16, torch.randn(4, H, generator=g, dtype=torch.bfloat16))
+    assert dhead.feed_context(st0, sink0, target_len=20)
+    assert st0.ctx_floor == 16 and st0.ctx_len == 20
+    # Restore back to pos=5 for subsequent packed proposal test
+    sink0.reset()
+    for ti in range(5):
+        sink0.record_chunk(ti, 0, torch.randn(5, H, generator=g, dtype=torch.bfloat16))
+    assert dhead.feed_context(st0, sink0, target_len=5) and st0.ctx_floor == 0
 
     # Packed greedy vs sampled proposals
     anchors = torch.tensor([5, 9], dtype=torch.long)
@@ -504,7 +515,19 @@ def test_muse_dflash2_conv_head_and_selector():
     t0_out, p0_out = ad0.read()
     t1_out, p1_out = ad1.read()
     assert len(t0_out) == 15 and len(t1_out) == 15 and len(p0_out) == 15 and len(p1_out) == 15
-    return "DFlash-2 conv isolation, 5L NVFP4 backbone, selector greedy/sampled, and MTPTreeAdapter verified"
+
+    # EXL3Block dispatch in _linear_w4a16 (shared EXL3 lm_head with padded vocab)
+    from engine.models.muse_glimmer.dflash2_head import _linear_w4a16
+    from tools.exl3_linear import EXL3Block, reference_matmul
+    trellis = torch.randint(-32768, 32767, (128 // 16, 256 // 16, 16 * 4), generator=g, dtype=torch.int16)
+    suh = torch.ones((1, 128), dtype=torch.float16)
+    svh = torch.ones((256,), dtype=torch.float16)
+    blk = EXL3Block(trellis, suh, svh, out_fp32=True)
+    x_e = torch.randn(3, 128, generator=g, dtype=torch.bfloat16)
+    y_e = _linear_w4a16(x_e, blk, out_fp32=True)
+    assert y_e.dtype == torch.float32 and y_e.shape == (3, 256)
+    assert torch.equal(y_e, reference_matmul(x_e, blk))
+    return "DFlash-2 conv isolation, 5L NVFP4 backbone, EXL3 head dispatch, selector greedy/sampled, and MTPTreeAdapter verified"
 
 
 # ------------------------------------------------------------------ 6. Real tokenizer, multi-self, ThinkBudget, channel isolation
@@ -558,6 +581,19 @@ def test_muse_tokenizer_channels_and_think_budget():
     args = json.loads(parsed_calls[0]["function"]["arguments"])
     assert args["city"] == "  Berlin \n" and args["unit"] == "celsius", args
 
+    # Unframed `<atem:function_calls>` from token 0 (as enforced by `tool_choice="required"` / named grammar)
+    # MUST route to `"tool"` channel so ATEM parser emits structured tool_calls!
+    unframed_ids = tok._tok.encode("\n" + real_atem + EOM_TAG, add_special_tokens=False)
+    det_u = tok.make_detokenizer(skip_special_tokens=True, in_think=False)
+    u_ch: list[tuple[str, str]] = []
+    for i in range(len(unframed_ids)):
+        u_ch.extend(det_u.push_channels(unframed_ids[:i + 1]))
+    u_ch.extend(det_u.flush_channels(unframed_ids))
+    u_tool = "".join(s for k, s in u_ch if k == "tool")
+    assert all(k == "tool" for k, _ in u_ch) and u_tool, u_ch
+    _, u_calls = parse_tool_calls(rewrite_native(u_tool, fmt, eos=True), eos=True)
+    assert len(u_calls) == 1 and u_calls[0]["function"]["name"] == "get_weather", u_calls
+
     # Multi-block Reasoning split (`multi=True`) across all 3 formats
     for rfmt in ("tags", "reasoning_content", "both"):
         r = Reasoning(rfmt, in_think=False, self_open=True, multi=True)
@@ -587,6 +623,13 @@ def test_muse_tokenizer_channels_and_think_budget():
     assert cut_i is not None and cut_i > t1_len + 4, (cut_i, t1_len)
     tb.observe(gen_ids[:cut_i])
     assert tb.hit and tb.n == t1_len + 2, (tb.hit, tb.n, t1_len + 2)
+
+    # Exact `count_reasoning_tokens` across multi-`self` spans AND zero on user-only output!
+    t2_len = len(tok._tok.encode("Second thought!", add_special_tokens=False))
+    assert tok.count_reasoning_tokens(gen_ids, prompt_ids=p_ids) == t1_len + t2_len
+    assert tok.count_reasoning_tokens(gen_ids) == t1_len + t2_len
+    user_only_ids = tok._tok.encode(f" to=user{MESSAGE_TAG}Plain answer.{EOT_TAG}", add_special_tokens=False)
+    assert tok.count_reasoning_tokens(user_only_ids, prompt_ids=p_ids) == 0
     assert forced_close_for("get_weather") == f"{EOM_TAG}{START_TAG}assistant to=get_weather{MESSAGE_TAG}"
     assert forced_close_for(None) == f"{EOM_TAG}{START_TAG}assistant to=user{MESSAGE_TAG}"
 

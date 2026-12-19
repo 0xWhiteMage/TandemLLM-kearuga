@@ -12685,7 +12685,8 @@ class Handler(BaseHTTPRequestHandler):
             eff = _spec().reasoning.effort
             decides = plan is not None and plan.decides_effort
             can_think = bool(in_think or (_opens_reasoning(client) and gram is None
-                                          and usage_mod.special_id(tok, OPEN_THINK) is not None))
+                                          and (usage_mod.special_id(tok, OPEN_THINK) is not None
+                                               or hasattr(tok, "make_think_budget"))))
             if eff.default and can_think and not budget and not client.asked and not decides:
                 default_cap = budget = int(_effort_caps().get(eff.default) or 0)
                 print(f"[think] {cid} server default {eff.default}: cap {budget}", flush=True)
@@ -13003,7 +13004,10 @@ class Handler(BaseHTTPRequestHandler):
                     print(f"[structured] {cid} branch={br}", flush=True)
                     if plan is not None and plan.row is not None:
                         plan.row.setdefault("extra", {})["structured_branch"] = br
-                if in_think:
+                if hasattr(tok, "count_reasoning_tokens"):
+                    rec.reasoning_tokens = sum(int(tok.count_reasoning_tokens(x, prompt_ids=prompt_ids))
+                                               for x in (*more, ids))
+                elif in_think:
                     rec.reasoning_tokens = sum(usage_mod.reasoning_count(
                         x, usage_mod.special_id(tok, "</think>"), think.end_text)
                         for x in (*more, ids))

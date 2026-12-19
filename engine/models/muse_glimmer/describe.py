@@ -46,7 +46,7 @@ from engine.models.muse_glimmer.tokenizer import load_tokenizer
 from engine.settings import SETTINGS as _S
 from tools import k_muse_glimmer as KMG
 
-BLOCK_ROWS = 32
+BLOCK_ROWS = 64
 CHUNK_ROWS = 4096
 CHUNK_PARTS = 8
 
@@ -459,6 +459,12 @@ class MuseAttnOp(Op):
 
     def columns(self) -> tuple:
         return ("pos", "slot", "ctl", "anc")
+
+    def column(self, name: str):
+        if name == "anc":
+            from engine.methods.passes import stage
+            return stage.Column("anc", stage.INT32, BLOCK_ROWS + 1, stage.anc_fill, partial=True, rows_only=True)
+        return None
 
     def commit_step(self) -> Step:
         if self.window is not None:
@@ -959,7 +965,7 @@ def describe(
     # Strict format ordering: EXL3 -> ModelOpt NVFP4 -> row-invariant BF16.
     # `host="dequant"` guarantees padded EXL3 heads (`202112 -> 202048`) honor `_cut()` cleanly on CPU & CUDA.
     fmts = (
-        Exl3(rows_max=BLOCK_ROWS, kernel="dense_rows", small=("dense", 0, 1),
+        Exl3(rows_max=BLOCK_ROWS, kernel="dense_rows", calls=32, small=("dense", 0, 1),
              rates=(2, 3, 4, 5, 6, 7, 8), host="dequant", cuts=loaded.cuts or None, chunk="slab_rot"),
         MuseNVFP4Format(rows_max=BLOCK_ROWS),
         row_invariant_bf16(dev, BLOCK_ROWS),
@@ -1089,14 +1095,18 @@ def _head_hook(srv):
         return None, NoHead()
     from engine.models.muse_glimmer.dflash2_head import MuseDFlash2Head, MuseDFlash2MTPTreeAdapter
     dev = str(srv.fn.device)
-    aloaded = load_muse_assistant_weights(apath, device=dev)
-    dhead = MuseDFlash2Head(
-        aloaded,
-        embed_weight=loaded.W["embed_tokens"],
-        lm_head_weight=loaded.W["lm_head"],
-        device=dev,
-        dtype=torch.bfloat16,
-    )
+    dhead = getattr(loaded, "_shared_dflash2_head", None)
+    if dhead is None:
+        aloaded = load_muse_assistant_weights(apath, device=dev)
+        dhead = MuseDFlash2Head(
+            aloaded,
+            embed_weight=loaded.W["embed_tokens"],
+            lm_head_weight=loaded.W["lm_head"],
+            device=dev,
+            dtype=torch.bfloat16,
+        )
+        loaded._shared_dflash2_head = dhead
+        print(f"[muse_glimmer] loaded shared DFlash-2 assistant {apath}: {aloaded.notes}", flush=True)
     adapter = MuseDFlash2MTPTreeAdapter(dhead, srv)
     return "dflash2", adapter
 
@@ -1117,10 +1127,109 @@ FAMILY = build.Family(
 )
 
 
+def _make_muse_fast_commit_fn(rt):
+    """Build a 1-launch SM121a CUDA fast commit across all 39 SWA layers + moved Global layers + 5-tap TapSink."""
+    attn_ops = [op for op in rt.model.ops() if isinstance(op, MuseAttnOp)]
+    swa_ops = [a for a in attn_ops if a.window is not None]
+    glb_ops = [a for a in attn_ops if a.window is None]
+    if not swa_ops:
+        return None
+    W = int(swa_ops[0].window)
+    Hk, D = int(swa_ops[0].hk), int(swa_ops[0].D)
+    if (D & 7) != 0 or any(int(a.window) != W or int(a.hk) != Hk or int(a.D) != D for a in swa_ops):
+        return None
+    if any(int(a.hk) != Hk or int(a.D) != D for a in glb_ops):
+        return None
+
+    desc_cache: dict = {}
+    stage_cache: dict = {}
+
+    def fast_commit(st, path: list) -> bool:
+        if st.block is None or rt.parked(st):
+            return False
+        _tokens, parents, _paths, rbkey = st.block
+        p_list = [int(r) for r in path]
+        if p_list and (p_list[0] != 0 or any(parents[b] != a for a, b in zip(p_list, p_list[1:]))):
+            raise ValueError(f"{p_list} is not a root path of the last block")
+        n = len(p_list)
+        if n == 0:
+            return True
+        moved = any(p_list[j] != j for j in range(n))
+        kr0 = st[swa_ops[0].k]
+        if not (kr0.is_cuda and kr0.dtype == torch.bfloat16 and KMG._have_sm121_e2m1()):
+            return False
+        rb = rt._rb.get(rbkey)
+        if rb is None or "scratch" not in rb:
+            return False
+        sc = rb["scratch"]
+        dev = kr0.device
+        sink = getattr(st, "tap_sink", None)
+        tap_sig = (
+            (sink.ring.data_ptr(), sink.scratch.data_ptr(), sink.pos.data_ptr(), sink.num_taps, sink.cap, sink.hidden_size)
+            if (sink is not None and sink.ring.is_cuda and sink.ring.dtype == torch.bfloat16 and (sink.hidden_size & 7) == 0)
+            else None
+        )
+        ckey = (id(st), rbkey)
+        desc = desc_cache.get(ckey)
+        sig = (
+            kr0.data_ptr(),
+            sc[swa_ops[0].bk].data_ptr(),
+            st[glb_ops[0].k].data_ptr() if glb_ops else 0,
+            st[glb_ops[0].k].stride(0) if glb_ops else 0,
+            tap_sig,
+        )
+        if desc is None or desc["sig"] != sig:
+            i64 = lambda vals: torch.tensor(vals, dtype=torch.int64, device=dev)
+            desc = {
+                "sig": sig,
+                "bk_rows": int(sc[swa_ops[0].bk].shape[1]),
+                "kr": i64([st[a.k].data_ptr() for a in swa_ops]),
+                "vr": i64([st[a.v].data_ptr() for a in swa_ops]),
+                "bk": i64([sc[a.bk].data_ptr() for a in swa_ops]),
+                "bv": i64([sc[a.bv].data_ptr() for a in swa_ops]),
+                "wp": i64([st[a.wpos].data_ptr() for a in swa_ops]),
+                "gk": i64([st[a.k].data_ptr() for a in glb_ops]) if glb_ops else i64([]),
+                "gv": i64([st[a.v].data_ptr() for a in glb_ops]) if glb_ops else i64([]),
+                "gsh": i64([st[a.k].stride(0) for a in glb_ops]) if glb_ops else i64([]),
+                "tap": tap_sig or (0, 0, 0, 0, 1, 0),
+            }
+            if len(desc_cache) >= 256:
+                desc_cache.pop(next(iter(desc_cache)))
+            desc_cache[ckey] = desc
+
+        sb = stage_cache.get(n)
+        if sb is None:
+            hbuf = torch.zeros(3 * n, dtype=torch.int64, pin_memory=True)
+            dbuf = torch.zeros(3 * n, dtype=torch.int64, device=dev)
+            ev = torch.cuda.Event()
+            ev.record()
+            sb = stage_cache[n] = (hbuf, dbuf, ev)
+        hbuf, dbuf, ev = sb
+        ev.synchronize()
+        L = int(st.length)
+        hv = hbuf.numpy()
+        hv[:n] = p_list
+        hv[n:2 * n] = [L + r for r in p_list]
+        hv[2 * n:3 * n] = range(L, L + n)
+        dbuf.copy_(hbuf, non_blocking=True)
+        ev.record()
+        tr_p, tsc_p, tp_p, n_taps, tap_cap, tap_H = desc["tap"]
+        KMG.commit_muse_all_cuda(
+            desc["kr"], desc["vr"], desc["bk"], desc["bv"], desc["wp"],
+            desc["gk"], desc["gv"], desc["gsh"],
+            tr_p, tsc_p, tp_p,
+            dbuf[:n], dbuf[n:2 * n], dbuf[2 * n:3 * n],
+            Hk, W, desc["bk_rows"], D, n_taps, tap_cap, tap_H, moved,
+        )
+        st.length += n
+        return True
+
+    return fast_commit
+
+
 def serve(a, ctx) -> dict:
     """Server builder (`Arch.serve = engine.models.muse_glimmer.describe:serve`)."""
     out = build.serve(a, ctx, FAMILY)
-    out["serving"]["spec"] = SERVE_SPEC
     # Official Muse Glimmer 1.5 generation_config.json sampling defaults (`T=1.0, top_p=0.95, top_k=64`)
     out["serving"]["card_sampling"] = {
         "temperature": 1.0,
@@ -1130,7 +1239,25 @@ def serve(a, ctx) -> dict:
         "source": "family:muse_glimmer",
     }
     eng = out.get("engine")
+    drafter0 = out.get("drafter")
+    has_dflash2 = bool(eng is not None and "dflash2" in getattr(eng, "heads", {}))
+    if has_dflash2:
+        out["serving"]["sampled_tree"] = "mixed"
+        # DFlash-2 uses explicit fixed_width(lanes) schedules; freeze StairCut so a side slot
+        # never falsely locks into a plain-decode turn after a short or multi-lane round.
+        if drafter0 is not None and getattr(drafter0, "cut", None) is not None:
+            drafter0.cut.frozen = True
     if eng is not None:
+        rt = getattr(eng, "fn", None)
+        if rt is not None and rt.device.type == "cuda" and _graphs_enabled():
+            rt._joint_graphs = True
+            rt._joint_policy = {
+                "max_rows": BLOCK_ROWS,
+                "shares": {2: 16, 3: 16, 4: 16, 5: 12, 6: 10, 7: 9, 8: 8},
+            }
+            fc = _make_muse_fast_commit_fn(rt)
+            if fc is not None:
+                rt._fast_commit_fn = fc
         lane_plain_on = _S.get("MUSE_LANE_PLAIN") == "1"
         eng.lane_plain = lane_plain_on
         orig_side_slot = eng.side_slot
@@ -1138,6 +1265,8 @@ def serve(a, ctx) -> dict:
         def _side_slot_muse(max_len: int, drafter0=None):
             e2, d2 = orig_side_slot(max_len, drafter0)
             e2.lane_plain = lane_plain_on
+            if has_dflash2 and d2 is not None and getattr(d2, "cut", None) is not None:
+                d2.cut.frozen = True
             return e2, d2
 
         eng.side_slot = _side_slot_muse

@@ -640,6 +640,7 @@ def test_tool_eval_validation():
         ("minicpm5-15b-a2.5b", "minicpm5-15b-a2.5b-nvfp4", 89, 69),
         ("qwen4-35b-a3b", "qwen4-35b-a3b-nvfp4", 96, 37),
         ("hc-cascade-qwen4-35b-a3b", "hc-cascade-v40-qwen4-35b-a3b-nvfp4", 91, 69),
+        ("muse-glimmer-1.5-30b", "muse-glimmer-1.5-30b-nvfp4", 91, 69),
     ):
         m = registry.get(mid)
         p = registry.profile(m, pid)

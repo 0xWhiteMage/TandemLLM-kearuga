@@ -355,8 +355,8 @@ GOLDEN_FP4 = {
     # per-layer norms, uncentered pow final norm), 52L 3:1 SWA-2048/Global-NoPE gated GQA (32Q/2KV D=128, qk_scale 3.87),
     # ModelOpt NVFP4 static_w4a4 MLP + strict W4A16 attention/embed/true-FP32 softcapped lm_head, EXL3 mul1 support,
     # declarative MuseTapOp + 5L DFlash-2 assistant with grouped dynamic causal conv & rank-256 CandidateSelector,
-    # 24L ViT-G/14 vision (use_ij_pos_encoding=True), ATEM XML tool format, and recipient-channel automaton.
-    "muse_glimmer": "a6c8aa82379d03faa3fefb3e90f4900d364dec53bdea82093b65b5d1220ea8e3",
+    # 50L ViT-G/14 vision (use_ij_pos_encoding=True), ATEM XML tool format, and recipient-channel automaton.
+    "muse_glimmer": "1071bb4d8049c1a832735306080708143161a076bbe1bc3f74340bc834799191",
 }
 #: adapters the refactor may move once (the coordinator's OK, 2026-10-22): Flint's knobs leave the shared
 #: table and its kernels take the generic launch option

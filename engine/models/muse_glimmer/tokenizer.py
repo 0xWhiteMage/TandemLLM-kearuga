@@ -188,16 +188,26 @@ class MuseGlimmerDetokenizer:
                     self._state = "idle"
                     continue
                 self._header_ids.append(t)
-                # Detect unframed plain text at stream start (no `to=` prefix possible).
+                # Detect unframed output at stream start (no `to=` prefix possible).
+                # Under constrained `tool_choice="required"` / named function / calls-or-document,
+                # grammar forces raw `<atem:function_calls>` from token 0 without a `to=` header;
+                # route that unframed `<atem:` stream to `"tool"`, while keeping explicitly framed
+                # `to=user<|message|>` / `to=commentary<|message|>` strictly isolated as `"plain"`.
                 if st == "header_start":
                     htxt = self._raw_decode(self._header_ids, skip_special=False)
                     s = htxt.lstrip()
                     if s and not (s.startswith("to=") or "to=".startswith(s[:3])):
-                        # Unframed text: fall back cleanly to `user` prose channel.
-                        self._utf8_ids.extend(self._header_ids)
-                        self._header_ids.clear()
-                        self._recipient = "user"
-                        self._state = "user"
+                        if s.startswith("<atem:"):
+                            self._utf8_ids.extend(self._header_ids)
+                            self._header_ids.clear()
+                            self._recipient = "tool"
+                            self._state = "tool"
+                        elif not "<atem:".startswith(s):
+                            # Unframed prose or JSON document: fall back cleanly to `user` channel.
+                            self._utf8_ids.extend(self._header_ids)
+                            self._header_ids.clear()
+                            self._recipient = "user"
+                            self._state = "user"
                 continue
 
             if st == "idle":
@@ -326,6 +336,10 @@ class MuseThinkBudget:
         self.arms_cfg = arms or None
         self._watch0 = ThinkBudget._counts(watch)
         self.watch = self._watch0
+        self.open_id: int | None = None
+        self.end_id: int | None = self._ids.get("eom")
+        self.open_text: tuple[int, ...] = ()
+        self.end_text: tuple[int, ...] = ()
         close_phrase = phrase or forced_close_for(tool_name)
         enc = tokenizer(close_phrase, add_special_tokens=False)
         raw_ids = enc["input_ids"] if isinstance(enc, dict) else enc.input_ids
@@ -656,6 +670,16 @@ class MuseGlimmerTokenizer:
         tool_name: str | None = None,
     ) -> MuseThinkBudget:
         return MuseThinkBudget(self, budget=budget, phrase=phrase, arms=arms, watch=watch, tool_name=tool_name)
+
+    def count_reasoning_tokens(self, ids, prompt_ids=()) -> int:
+        """Count generated tokens inside `to=self` channels (including multi-`self` turns)."""
+        if not ids:
+            return 0
+        tb = MuseThinkBudget(self, budget=0)
+        if prompt_ids:
+            tb.start([int(t) for t in prompt_ids])
+        tb.observe(ids)
+        return int(tb.n)
 
     @staticmethod
     def _normalize_messages(messages):

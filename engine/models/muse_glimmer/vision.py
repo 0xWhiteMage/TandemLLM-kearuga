@@ -360,6 +360,11 @@ class MuseGlimmerVisionTower:
         self.mode = (mode or _S.get("MUSE_VISION_MODE") or "reference_fp32").strip()
         if self.mode not in ("reference_fp32", "packed_bf16"):
             raise ValueError(f"MUSE_VISION_MODE must be reference_fp32 or packed_bf16, got {self.mode!r}")
+        self.dtype = torch.float32 if self.mode == "reference_fp32" else torch.bfloat16
+        self.stats: dict = {"images": 0, "patches": 0, "ms": 0.0, "mode": self.mode}
+        self.side_images = True
+        self._nbytes = int(sum(v.numel() * v.element_size() for v in raw.values() if torch.is_tensor(v)))
+        self.t: dict[str, int] = {k: int(v.numel() * v.element_size()) for k, v in raw.items() if torch.is_tensor(v)}
 
         self.patch_w, _ = _pop_vision_linear(raw, "model.vision_tower.patch_embedder.patch_embedding")
         self.pos_table = raw.pop("model.vision_tower.patch_embedder.position_embedding_table.weight").contiguous()
@@ -397,6 +402,27 @@ class MuseGlimmerVisionTower:
             cfg.rope_theta ** (torch.arange(0, spatial_dim, 2, dtype=torch.float32, device=self.device) / spatial_dim)
         )
         self._lock = threading.Lock()
+
+    @property
+    def nbytes(self) -> int:
+        return self._nbytes
+
+    def activation_bytes(self, n_patches: int) -> int:
+        c = self.cfg
+        bpe = 4 if self.mode == "reference_fp32" else 2
+        per = bpe * (6 * c.hidden_size + 3 * c.intermediate_size) + 4 * c.patch_dim
+        return int(n_patches) * per
+
+    @torch.inference_mode()
+    def encode(self, pixel_values: torch.Tensor, grid: tuple[int, int, int]) -> torch.Tensor:
+        t0 = time.perf_counter()
+        grid_t = torch.tensor([list(grid)], dtype=torch.long)
+        with self._lock:
+            out = self.encode_patches(pixel_values, grid_t)
+        self.stats["images"] += 1
+        self.stats["patches"] += int(pixel_values.shape[0])
+        self.stats["ms"] += (time.perf_counter() - t0) * 1e3
+        return out
 
     @classmethod
     def from_checkpoint(cls, path: str, cfg: MuseGlimmerConfig, device: str = "cuda",
@@ -494,13 +520,18 @@ class MuseGlimmerVisionTower:
         return emb, grid
 
     def context(self, ids: list[int], images: list, cache: EmbedCache | None = None, on_encode=None):
-        """Expand `<|patch|>` placeholders in `ids` and return `(full_ids, mm_ctx)` for `ImageRows` (1D pos)."""
+        """Expand `<|patch|>` placeholders in `ids` and return `(full_ids, mm_ctx)` for `ImageRows` (1D pos).
+
+        Never invokes the GPU tower here so host-side `_mm_rows` and `_mm_key_ids` remain O(1) and lock-free.
+        """
+        from engine.vision import Image as _EngineImage, digest_of
+
         cfg = self.cfg
         pid = cfg.image_token_id
         full: list[int] = []
         k_ids: list[int] = []
         spans: list[Span] = []
-        embs: list[torch.Tensor] = []
+        norm_imgs: list = []
         img_idx = 0
         for tok_id in ids:
             if int(tok_id) != pid:
@@ -512,42 +543,68 @@ class MuseGlimmerVisionTower:
             im = images[img_idx]
             if hasattr(im, "pixel_values") and hasattr(im, "grid"):
                 patches, grid = im.pixel_values, tuple(int(x) for x in im.grid)
+                dig = getattr(im, "digest", None) or digest_of(patches, grid)
+                src = getattr(im, "source", "")
+                norm_im = _EngineImage(pixel_values=patches, grid=grid, digest=dig, source=src)
             else:
                 patches, grid = preprocess_image(im, cfg)
+                dig = digest_of(patches, grid)
+                norm_im = _EngineImage(pixel_values=patches, grid=grid, digest=dig, source="")
             _, gh, gw = grid
             n_tok = (gh // cfg.merge_size) * (gw // cfg.merge_size)
-            ckey = hashlib.sha256(patches.detach().cpu().numpy().tobytes() + f"|{self.mode}|{grid}".encode()).digest()
-            emb = cache.get(ckey) if cache is not None else None
-            if emb is None:
-                t0 = time.perf_counter()
-                with self._lock:
-                    emb = self.encode_patches(patches, torch.tensor([grid], dtype=torch.long))
-                if cache is not None:
-                    cache.put(ckey, emb)
-                if on_encode is not None:
-                    on_encode(img_idx, n_tok, time.perf_counter() - t0)
             start = len(full)
-            embs.append(emb)
+            norm_imgs.append(norm_im)
             spans.append(Span(start=start, n=n_tok, image=img_idx, offset=0))
             full.extend([pid] * n_tok)
-            k_ids.extend([key_id(ckey)] * n_tok)
+            k_ids.extend([key_id(dig)] * n_tok)
             img_idx += 1
         if img_idx != len(images):
             raise ValueError(f"Expected {len(images)} <|patch|> placeholders, found {img_idx}")
 
+        tower = self
+
         class _MuseMMContext:
-            def __init__(self, _n: int, _spans: list[Span], _embs: list[torch.Tensor], _key_ids: list[int]):
+            def __init__(self, _n: int, _spans: list[Span], _imgs: list, _key_ids: list[int]):
                 self.n = int(_n)
                 self.spans = _spans
-                self._embs = _embs
+                self.images = _imgs
                 self.key_ids = _key_ids
-                # Muse Glimmer uses 1D linear text positions over merged patch tokens.
-                self.pos3 = torch.arange(self.n, dtype=torch.long).view(1, -1).expand(3, -1)
-                self.axes = ()
+                self.delta = 0
                 self.pos_delta = 0
+                self.axes = ()
+                self.pos3 = torch.arange(self.n, dtype=torch.long).view(1, -1).expand(3, -1).contiguous()
+                self._cache = cache
+                self._on_encode = on_encode
+                self._emb: dict[int, torch.Tensor] = {}
+                self.encoded = 0
+
+            @property
+            def image_tokens(self) -> int:
+                return sum(s.n for s in self.spans)
+
+            def release(self) -> None:
+                self._emb.clear()
 
             def embeds(self, j: int) -> torch.Tensor:
-                return self._embs[int(j)]
+                j = int(j)
+                x = self._emb.get(j)
+                if x is not None:
+                    return x
+                im = self.images[j]
+                x = self._cache.get(im.digest) if self._cache is not None else None
+                if x is None:
+                    if self._on_encode is not None:
+                        self._on_encode(j + 1, len(self.images))
+                    try:
+                        x = tower.encode(im.pixel_values, im.grid)
+                    finally:
+                        if self._on_encode is not None:
+                            self._on_encode(None, None)
+                    self.encoded += 1
+                    if self._cache is not None:
+                        self._cache.put(im.digest, x)
+                self._emb[j] = x
+                return x
 
             def splice(self, h: torch.Tensor, start: int, n_rows: int) -> torch.Tensor:
                 end = start + n_rows
@@ -557,12 +614,14 @@ class MuseGlimmerVisionTower:
                     if ov1 > ov0:
                         src0 = sp.offset + (ov0 - sp.start)
                         src1 = sp.offset + (ov1 - sp.start)
-                        h[ov0 - start:ov1 - start].copy_(self._embs[sp.image][src0:src1].to(h.device, h.dtype))
+                        h[ov0 - start:ov1 - start].copy_(self.embeds(sp.image)[src0:src1].to(h.device, h.dtype))
                 return h
 
-        return full, _MuseMMContext(len(full), spans, embs, k_ids)
+        return full, _MuseMMContext(len(full), spans, norm_imgs, k_ids)
 
     def preprocessor(self, max_pixels: int = 0):
+        from engine.vision import Image as _EngineImage, digest_of
+
         cfg = self.cfg
         max_toks = cfg.max_image_tokens
         if max_pixels and int(max_pixels) > 0:
@@ -571,23 +630,28 @@ class MuseGlimmerVisionTower:
         use_cfg = MuseVisionConfig(**{**cfg.__dict__, "max_image_tokens": max_toks}) if max_toks != cfg.max_image_tokens else cfg
 
         class _Preproc:
-            def __call__(self, image):
+            def __init__(self):
+                self.proc = self
+                self.backend = "pil_lanczos"
+                self.merge = use_cfg.merge_size
+
+            def __call__(self, image, source: str = ""):
                 patches, grid = preprocess_image(image, use_cfg)
-                return type("MuseImage", (), {
-                    "pixel_values": patches,
-                    "grid": grid,
-                    "n_patches": int(patches.shape[0]),
-                    "image": image,
-                })()
+                return _EngineImage(
+                    pixel_values=patches,
+                    grid=grid,
+                    digest=digest_of(patches, grid),
+                    source=source,
+                )
 
         return _Preproc()
 
     def warm(self) -> None:
         m = self.cfg.merge_size * 2
         n_p = m * m
-        self.encode_patches(
+        self.encode(
             torch.zeros((n_p, self.cfg.patch_dim), dtype=torch.float32),
-            torch.tensor([[1, m, m]], dtype=torch.long),
+            (1, m, m),
         )
 
 

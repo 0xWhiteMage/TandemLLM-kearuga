@@ -118,9 +118,30 @@ def _cuda_ext():
         f"muse_glimmer_w4a16_{tag}",
         cpp_sources=[cpp],
         cuda_sources=[cu],
-        functions=["w4a16_bf16", "w4a16_f32"],
+        functions=["w4a16_bf16", "w4a16_f32", "commit_muse_all"],
         extra_cuda_cflags=["-O3", "-lineinfo", *_gpu.arch_flags("nvfp4_skinny")],
         verbose=False,
+    )
+
+
+def commit_muse_all_cuda(
+    kr_ptrs: torch.Tensor, vr_ptrs: torch.Tensor,
+    bk_ptrs: torch.Tensor, bv_ptrs: torch.Tensor,
+    wpos_ptrs: torch.Tensor,
+    gk_ptrs: torch.Tensor, gv_ptrs: torch.Tensor, gsh: torch.Tensor,
+    tap_ring_ptr: int, tap_scratch_ptr: int, tap_pos_ptr: int,
+    idx_arr: torch.Tensor, src_arr: torch.Tensor, dst_arr: torch.Tensor,
+    hk: int, W: int, bk_rows: int, D: int,
+    n_taps: int, tap_cap: int, tap_H: int, moved: bool,
+) -> None:
+    """1-launch CUDA commit across all 39 SWA-2048 layers + moved Global layers + 5-tap TapSink."""
+    _cuda_ext().commit_muse_all(
+        kr_ptrs, vr_ptrs, bk_ptrs, bv_ptrs, wpos_ptrs,
+        gk_ptrs, gv_ptrs, gsh,
+        int(tap_ring_ptr), int(tap_scratch_ptr), int(tap_pos_ptr),
+        idx_arr, src_arr, dst_arr,
+        int(hk), int(W), int(bk_rows), int(D),
+        int(n_taps), int(tap_cap), int(tap_H), 1 if moved else 0,
     )
 
 
@@ -907,7 +928,7 @@ prmt.b32 $3, t2, t3, 0x7632;
 
     @triton.jit
     def _dflash_attn_packed_kernel(
-        Q, KB, VB, KR, VR, LANE_IDS, P_STARTS, OUT,
+        Q, KB, VB, KR, VR, LANE_IDS, P_STARTS, CTX_FLOORS, OUT,
         s_qm, s_qh, s_kbm, s_kbh, s_vbm, s_vbh,
         s_krb, s_krh, s_krr, s_vrb, s_vrh, s_vrr,
         s_om,
@@ -932,6 +953,7 @@ prmt.b32 $3, t2, t3, 0x7632;
         d_offs = tl.arange(0, D).to(tl.int64)
 
         p_start = tl.load(P_STARTS + b).to(tl.int64)
+        ctx_floor = tl.load(CTX_FLOORS + b).to(tl.int64)
         q_abs = p_start + q_r
 
         q_mat = tl.load(Q + m_idx[:, None] * s_qm + h_idx[:, None] * s_qh + d_offs[None, :])
@@ -940,8 +962,8 @@ prmt.b32 $3, t2, t3, 0x7632;
         l_i = tl.zeros([BM_Q], dtype=tl.float32)
         acc = tl.zeros([BM_Q, D], dtype=tl.float32)
 
-        # 1. Context SWA-2048 ring `[max(0, p_start - WINDOW + 1), p_start)`
-        ctx_lo = tl.maximum(0, p_start - WINDOW + 1)
+        # 1. Context SWA-2048 ring `[max(ctx_floor, p_start - WINDOW + 1), p_start)`
+        ctx_lo = tl.maximum(ctx_floor, tl.maximum(0, p_start - WINDOW + 1))
         offs_n0 = tl.arange(0, BN).to(tl.int64)
         for n0 in range(ctx_lo, p_start, BN):
             offs_n = n0 + offs_n0
@@ -1012,8 +1034,10 @@ def nvfp4_w4a16(
         xc = xc.clone()
     s2 = float(w.s2_float)
 
-    # 1. Fast SM121a CUDA register-direct skinny kernel for M <= 32 (bitwise row-invariant!)
-    if M <= 32 and _have_sm121_e2m1():
+    # 1. Fast SM121a CUDA register-direct kernel (M <= 128 for both bf16 & true-f32 lm_head):
+    #    constant WK=16 contiguous K-split guarantees bitwise M=1 == M=K across M=1..128, and
+    #    L2-swizzled grid(M_tiles, N_tiles) keeps W hot in L2 across sibling M-tiles at C4/C8.
+    if M <= 128 and _have_sm121_e2m1():
         res = torch.empty((M, w.N), dtype=out_dt, device=x.device) if out is None else out
         ext = _cuda_ext()
         if f32:
@@ -1415,6 +1439,7 @@ def dflash_attn_packed(
     v_rings: torch.Tensor,
     p_starts: torch.Tensor,
     *,
+    ctx_floors: torch.Tensor | None = None,
     lane_ids: torch.Tensor | None = None,
     block_size: int = 16,
     window: int = 2048,
@@ -1428,9 +1453,10 @@ def dflash_attn_packed(
     if B == 0:
         return out
     lids = lane_ids if lane_ids is not None else torch.arange(B, dtype=torch.int32, device=q.device)
+    cfloors = ctx_floors if ctx_floors is not None else torch.zeros((B,), dtype=torch.long, device=q.device)
     scale_l2 = (D ** -0.5) * _LOG2E
     _dflash_attn_packed_kernel[(B, HK)](
-        q, k_blk, v_blk, k_rings, v_rings, lids, p_starts, out,
+        q, k_blk, v_blk, k_rings, v_rings, lids, p_starts, cfloors, out,
         q.stride(0), q.stride(1),
         k_blk.stride(0), k_blk.stride(1), v_blk.stride(0), v_blk.stride(1),
         k_rings.stride(0), k_rings.stride(1), k_rings.stride(2),

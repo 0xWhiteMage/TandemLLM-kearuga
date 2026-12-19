@@ -1,0 +1,15 @@
+{
+  "model": "muse-glimmer-1.5-30b",
+  "label": "Muse-Glimmer-1.5-30B",
+  "packs": ["muse-glimmer-1.5-30b-*"],
+  "context_limit": 1048576,
+  "max_output": 32768,
+  "effort_default": "xhigh",
+  "capabilities": {
+    "thinking": true,
+    "tools": true,
+    "vision": true,
+    "structured": true,
+    "parallel_tool_calls": true
+  }
+}
