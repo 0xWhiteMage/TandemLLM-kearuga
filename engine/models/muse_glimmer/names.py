@@ -460,15 +460,19 @@ def _pack_layer_weights(
             if blk is not None:
                 W[short + ".exl3"] = blk
 
-    # 3. Attention projections: q_proj, k_proj, v_proj, gate_proj, o_proj (strict W4A16 for NVFP4; QKV-3 + gate for EXL3).
+    # 3. Attention projections: q_proj, k_proj, v_proj, gate_proj, o_proj (strict W4A16 for NVFP4; 4-way qkv_gate for EXL3).
     if sa + "q_proj.exl3" in W:
+        from tools import k_muse_exl3_rows as KEX
         from tools.exl3_linear import EXL3Block
         q_e = W.pop(sa + "q_proj.exl3")
         k_e = W.pop(sa + "k_proj.exl3")
         v_e = W.pop(sa + "v_proj.exl3")
         g_e = W.pop(sa + "gate_proj.exl3")
-        # `EXL3Block.group` enforces G <= 3, so fuse QKV (3 members) and keep gate as second part.
-        if q_e.kb == k_e.kb == v_e.kb:
+        if q_e.kb == k_e.kb == v_e.kb == g_e.kb:
+            W[sa + "qkv_gate"] = KEX.MuseEXL3Group.from_blocks(
+                [q_e, k_e, v_e, g_e], ["q_proj", "k_proj", "v_proj", "gate_proj"]
+            )
+        elif q_e.kb == k_e.kb == v_e.kb:
             qkv_e = EXL3Block.group([q_e, k_e, v_e], ["q_proj", "k_proj", "v_proj"])
             W[sa + "qkv_gate"] = [qkv_e, g_e]
         else:
@@ -714,3 +718,24 @@ def load_muse_assistant_weights(
 
     kind = "nvfp4-w4a16" if isinstance(W["fc"], MuseNVFP4Weight) else "bf16"
     return LoadedMuseAssistant(cfg=acfg, W=W, notes=f"{kind} ({time.perf_counter() - t0:.2f}s)")
+
+
+def load_muse_draft_head_exl3(path: str, device: str = "cuda", *, out_fp32: bool = False):
+    """Load an optional standalone EXL3 `lm_head` file or checkpoint dir for DFlash-2 drafting (`MUSE_DRAFT_HEAD_EXL3`)."""
+    from tools.exl3_linear import read_block
+
+    p = os.path.expanduser(path)
+    if os.path.isfile(p):
+        with safe_open(p, framework="pt", device=str(device)) as sf:
+            keys = set(sf.keys())
+            for base in ("lm_head", "model.language_model.lm_head", "model.lm_head"):
+                if f"{base}.trellis" in keys:
+                    return read_block(sf, base, out_fp32=out_fp32)
+        raise KeyError(f"No EXL3 lm_head.trellis tensor found in {p}")
+    snap, wmap = _resolve_weight_map(p)
+    for base in ("lm_head", "model.language_model.lm_head", "model.lm_head"):
+        tkey = f"{base}.trellis"
+        if tkey in wmap:
+            with safe_open(os.path.join(snap, wmap[tkey]), framework="pt", device=str(device)) as sf:
+                return read_block(sf, base, out_fp32=out_fp32)
+    raise KeyError(f"No EXL3 lm_head.trellis tensor found in {snap}")

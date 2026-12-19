@@ -751,6 +751,105 @@ def test_muse_vision_15_and_image_rows():
     return "1.5 non-square ij pos-encoding, smart_resize, ViT forward, and Runtime ImageRows splicing verified"
 
 
+# ------------------------------------------------------------------ 8. DFlash-2 tree walker + MUSE_DRAFT_HEAD_EXL3
+def test_muse_dflash2_tree_and_draft_head_exl3():
+    import tempfile
+    from safetensors.torch import save_file
+    from engine.models.muse_glimmer import dflash2_tree as DT
+    from engine.models.muse_glimmer.names import load_muse_draft_head_exl3
+    from engine.sample import Sampler
+    from engine.tree import DraftTree
+
+    # 1. Every registered spec must pass strict DFS pre-order DraftTree.check()
+    assert len(DT.MUSE_TREE_SPECS) >= 25
+    for name, edges in DT.MUSE_TREE_SPECS.items():
+        parents = [-1] + [p for p, _ in edges]
+        DraftTree(tokens=list(range(len(edges) + 1)), parents=parents).check()
+
+    # 2. Multi-sibling greedy & sampled q walk (no duplicate siblings per parent, valid q sum == 1)
+    g = torch.Generator().manual_seed(19)
+    B, S, K = 2, 15, 16
+    cand = torch.arange(B * S * K, dtype=torch.long).view(B, S, K)
+    sc = torch.randn((B, S, K, K), generator=g, dtype=torch.float32)
+    for name in ("tree16_12_3", "tree16_8_3_2_d12", "tree8_6_1"):
+        E = len(DT.MUSE_TREE_SPECS[name])
+        u = torch.rand((B, E), generator=g, dtype=torch.float32)
+        toks, q, vq, pars, slots = DT.walk_tree_batch(cand, sc, name, inv_ts=[0.0, 1.0], uniforms=u)
+        assert toks.shape == (B, E) and q.shape == (B, E, K) and vq.shape == (B, E)
+        assert int(vq[0].sum()) == 0 and int(vq[1].sum()) == E
+        assert torch.allclose(q[1].sum(dim=-1), torch.ones(E), atol=1e-5)
+        for b in range(B):
+            seen: dict[int, set[int]] = {}
+            for e, p in enumerate(pars):
+                t = int(toks[b, e].item())
+                assert t not in seen.setdefault(p, set()), (name, b, p, t)
+                seen[p].add(t)
+
+    # 3. Adapter read_tree + read_q() is None + keyed_for coupled Philox
+    acfg = MuseAssistantConfig(
+        path="<mini_tree>", vocab_size=128, hidden_size=64, intermediate_size=128,
+        num_hidden_layers=1, num_attention_heads=4, num_key_value_heads=2, head_dim=16,
+        rms_norm_eps=1e-5, rope_theta=500000.0, sliding_window=16, block_size=16,
+        mask_token_id=0, conv_kernel_size=2, conv_group_size=16,
+        target_layer_ids=(0, 1, 2, 3, 4), selector_rank=16, selector_top_k=16,
+    )
+    H, I, V, K_num = acfg.hidden_size, acfg.intermediate_size, acfg.vocab_size, acfg.hidden_size // acfg.conv_group_size
+    qd, kvd = acfg.num_attention_heads * acfg.head_dim, acfg.num_key_value_heads * acfg.head_dim
+    W_a: dict = {
+        "fc": torch.randn(H, 5 * H, generator=g, dtype=torch.bfloat16) * 0.05,
+        "hidden_norm.weight": torch.ones(H, dtype=torch.bfloat16),
+        "norm.weight": torch.ones(H, dtype=torch.bfloat16),
+        "candidate_selector.hidden_projection.weight": torch.randn(acfg.selector_rank, H, generator=g, dtype=torch.bfloat16) * 0.05,
+        "candidate_selector.predecessor_codebook": torch.randn(V, acfg.selector_rank, generator=g, dtype=torch.bfloat16) * 0.05,
+        "candidate_selector.successor_codebook": torch.randn(V, acfg.selector_rank, generator=g, dtype=torch.bfloat16) * 0.05,
+        "layers.0.input_layernorm.weight": torch.ones(H, dtype=torch.bfloat16),
+        "layers.0.post_attention_layernorm.weight": torch.ones(H, dtype=torch.bfloat16),
+        "layers.0.self_attn.q_norm.weight": torch.ones(acfg.head_dim, dtype=torch.bfloat16),
+        "layers.0.self_attn.k_norm.weight": torch.ones(acfg.head_dim, dtype=torch.bfloat16),
+        "layers.0.attention_conv.base_kernel": torch.randn(2, 2, H, generator=g, dtype=torch.bfloat16) * 0.1,
+        "layers.0.attention_conv.kernel_projection.weight": torch.randn(4 * K_num, H, generator=g, dtype=torch.bfloat16) * 0.05,
+        "layers.0.mlp_conv.base_kernel": torch.randn(2, 2, H, generator=g, dtype=torch.bfloat16) * 0.1,
+        "layers.0.mlp_conv.kernel_projection.weight": torch.randn(4 * K_num, H, generator=g, dtype=torch.bfloat16) * 0.05,
+        "layers.0.self_attn.q_proj": torch.randn(qd, H, generator=g, dtype=torch.bfloat16) * 0.05,
+        "layers.0.self_attn.kv_proj": torch.randn(2 * kvd, H, generator=g, dtype=torch.bfloat16) * 0.05,
+        "layers.0.self_attn.o_proj": torch.randn(H, qd, generator=g, dtype=torch.bfloat16) * 0.05,
+        "layers.0.mlp.gate_up": torch.randn(2 * I, H, generator=g, dtype=torch.bfloat16) * 0.05,
+        "layers.0.mlp.down_proj": torch.randn(H, I, generator=g, dtype=torch.bfloat16) * 0.05,
+    }
+    emb = torch.randn(V, H, generator=g, dtype=torch.bfloat16) * 0.05
+    head_w = torch.randn(V, H, generator=g, dtype=torch.bfloat16) * 0.05
+    dhead = MuseDFlash2Head(LoadedMuseAssistant(acfg, W_a, "bf16"), emb, head_w, device="cpu", dtype=torch.bfloat16)
+    sink = TapSink(num_taps=5, hidden_size=64, cap=32, device="cpu", dtype=torch.bfloat16)
+    for ti in range(5):
+        sink.record_chunk(ti, 0, torch.randn(6, 64, generator=g, dtype=torch.bfloat16) * 0.1)
+    fake_srv = type("FakeSrv", (), {"st": type("S", (), {"tap_sink": sink, "length": 6})(), "restart": lambda self: None, "heads": {}})()
+    ad = MuseDFlash2MTPTreeAdapter(dhead, fake_srv)
+    sm_u = Sampler(temperature=1.0, top_p=0.95, top_k=64, seed=None)
+    ad.set_sampling(sm_u)
+    ad._pend = (7, 6)
+    MuseDFlash2MTPTreeAdapter.run_packed([ad])
+    tr = ad.read_tree(7, 16)
+    tr.check()
+    assert len(tr.tokens) == 16 and tr.q is not None and ad.read_q() is None
+    sm_c = Sampler(temperature=1.0, top_p=0.95, top_k=64, seed=42)
+    kd = ad.keyed_for(sm_c, 6)
+    assert kd is not None and len(kd[0]) == 15 and kd[1] > 0.0
+
+    # 4. load_muse_draft_head_exl3 single-file loader
+    from tools.exl3_linear import MUL1
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "draft_lm_head.safetensors")
+        save_file({
+            "lm_head.trellis": torch.zeros((128 // 16, 256 // 16, 16 * 3), dtype=torch.int16),
+            "lm_head.suh": torch.ones((128,), dtype=torch.float16),
+            "lm_head.svh": torch.ones((256,), dtype=torch.float16),
+            "lm_head.mul1": torch.tensor([MUL1], dtype=torch.uint32),
+        }, fp)
+        blk = load_muse_draft_head_exl3(fp, device="cpu", out_fp32=True)
+        assert blk.N == 256 and blk.K == 128 and blk.kb == 3
+    return "DFlash-2 DFS tree specs, multi-sibling GPU/CPU walk, read_tree/keyed_for, and MUSE_DRAFT_HEAD_EXL3 verified"
+
+
 if __name__ == "__main__":
     from scriptmode import run
     run(globals())

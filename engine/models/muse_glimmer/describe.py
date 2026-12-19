@@ -22,7 +22,6 @@ import torch.nn.functional as F
 
 from engine.methods.formats.base import Format, Product
 from engine.methods.formats.bf16_rows import row_invariant_bf16
-from engine.methods.formats.exl3 import Exl3
 from engine.methods.manifest import Manifest
 from engine.methods.ops.base import ROWS, Op, Props, Residual, Section, StateDecl, Step, View, check_regime, composite
 from engine.methods.ops.embed import lane_tokens
@@ -35,15 +34,19 @@ from engine.models.adapter import Capabilities
 from engine.models.muse_glimmer import knobs as _knobs  # noqa: F401
 from engine.models.muse_glimmer import vision as MV
 from engine.models.muse_glimmer.config import MuseGlimmerConfig, load_muse_glimmer_config
+from engine.models.muse_glimmer.exl3_format import MuseExl3Format
 from engine.models.muse_glimmer.names import (
     LoadedMuseGlimmer,
     MuseNVFP4Weight,
     load_muse_assistant_weights,
+    load_muse_draft_head_exl3,
     load_muse_glimmer_weights,
 )
 from engine.models.muse_glimmer.spec import SERVE_SPEC
 from engine.models.muse_glimmer.tokenizer import load_tokenizer
 from engine.settings import SETTINGS as _S
+from tools import k_muse_exl3_prefill as PFP8
+from tools import k_muse_exl3_rows as KEX
 from tools import k_muse_glimmer as KMG
 
 BLOCK_ROWS = 64
@@ -72,13 +75,18 @@ MODULES = (
     "engine/models/muse_glimmer/arch.py",
     "engine/models/muse_glimmer/config.py",
     "engine/models/muse_glimmer/describe.py",
+    "engine/models/muse_glimmer/dflash2_graph.py",
     "engine/models/muse_glimmer/dflash2_head.py",
+    "engine/models/muse_glimmer/dflash2_tree.py",
+    "engine/models/muse_glimmer/exl3_format.py",
     "engine/models/muse_glimmer/knobs.py",
     "engine/models/muse_glimmer/names.py",
     "engine/models/muse_glimmer/spec.py",
     "engine/models/muse_glimmer/tokenizer.py",
     "engine/models/muse_glimmer/vision.py",
     "engine/vision.py",
+    "tools/k_muse_exl3_prefill.py",
+    "tools/k_muse_exl3_rows.py",
     "tools/k_muse_glimmer.py",
 )
 
@@ -179,10 +187,26 @@ class MuseNVFP4Format(Format):
 
             launch_tag = "muse_nvfp4.fi_cutlass_w4a4"
         elif fast_w4a16:
-            def run(x2: torch.Tensor, out: torch.Tensor | None = None, f32: bool = False):
-                return KMG.nvfp4_w4a16(x2, w, out=out, f32=bool(f32 or w.out_fp32))
+            use_fp8_attn = bool(
+                regime == "chunk"
+                and not w.out_fp32
+                and w.N <= 16384
+                and os.environ.get("QWEN38_MUSE_NVFP4_FP8_ATTN", "1") != "0"
+            )
+            if use_fp8_attn:
+                PFP8.prepare_nvfp4_fp8_cache(w)
 
-            launch_tag = "muse_nvfp4.sm121_w4a16"
+                def run(x2: torch.Tensor, out: torch.Tensor | None = None, f32: bool = False):
+                    if not f32 and int(x2.shape[0]) >= 512:
+                        return PFP8.nvfp4_attn_prefill_fp8(x2, w, out=out)
+                    return KMG.nvfp4_w4a16(x2, w, out=out, f32=bool(f32 or w.out_fp32))
+
+                launch_tag = "muse_nvfp4.fp8_attn_prefill"
+            else:
+                def run(x2: torch.Tensor, out: torch.Tensor | None = None, f32: bool = False):
+                    return KMG.nvfp4_w4a16(x2, w, out=out, f32=bool(f32 or w.out_fp32))
+
+                launch_tag = "muse_nvfp4.sm121_w4a16"
         else:
             def run(x2: torch.Tensor, out: torch.Tensor | None = None, f32: bool = False):
                 y = w.matmul_ref(x2, mode=w.product, f32=bool(f32 or w.out_fp32))
@@ -372,6 +396,9 @@ class MuseTapCommitOp(MuseTapOp):
                     lanes="each", launches=("tap_commit",), scalars={"tap_idx": 0})
 
 
+_SHARED_MULTI_ATTN_BUFS: dict[str, dict] = {}
+
+
 class MuseAttnOp(Op):
     """Muse Glimmer 1.5 gated GQA (`32Q/2KV D=128`, `qk_norm * 3.87`, SWA-2048 ring or Global NoPE).
 
@@ -422,6 +449,7 @@ class MuseAttnOp(Op):
         self._max_len = 32768
         self._rope_cos: torch.Tensor | None = None
         self._rope_sin: torch.Tensor | None = None
+        self._multi_desc_cache: dict[tuple, tuple] = {}
 
     def ctx_class(self, rows: int, cap: int) -> int:
         return KMG.class_of(rows, cap)
@@ -650,7 +678,7 @@ class MuseAttnOp(Op):
             dim=0,
         )
 
-    def _attend_chunk_lane(self, p, qkvg_lane: torch.Tensor) -> torch.Tensor:
+    def _attend_chunk_lane(self, p, qkvg_lane: torch.Tensor, snap=None) -> torch.Tensor:
         d, st = p.d, p.state
         T = int(qkvg_lane.shape[0])
         start = getattr(p, "start", None)
@@ -678,6 +706,8 @@ class MuseAttnOp(Op):
                 st[self.k].index_copy_(1, tail_ring, k_new[:, T - keep:, :])
                 st[self.v].index_copy_(1, tail_ring, v_new[:, T - keep:, :])
                 st[self.wpos].index_copy_(0, tail_ring, tail_slot + 1)
+                if snap is not None:
+                    snap(p, (self.k, self.v, self.wpos), st)
                 return gated
             kc, vc = st[self.k], st[self.v]
             q = KMG.attn_prep_cuda(
@@ -746,6 +776,8 @@ class MuseAttnOp(Op):
             kr.index_copy_(1, tail_ring, k[T - keep:].transpose(0, 1))
             vr.index_copy_(1, tail_ring, v[T - keep:].transpose(0, 1))
             wpos.index_copy_(0, tail_ring, tail_slot + 1)
+            if snap is not None:
+                snap(p, (self.k, self.v, self.wpos), st)
         else:
             kc, vc = st[self.k], st[self.v]
             kc.index_copy_(1, slot, k.transpose(0, 1))
@@ -767,6 +799,92 @@ class MuseAttnOp(Op):
             dim=0,
         )
 
+    def _attend_rows_multi(self, parts: list, qkvg: torch.Tensor) -> torch.Tensor | None:
+        """Packed 3-launch multi-lane target attention (`1,248 -> 156` launches at C8, bit-identical)."""
+        if not (qkvg.is_cuda and KMG.HAVE_TRITON and qkvg.dtype == torch.bfloat16):
+            return None
+        dev = qkvg.device
+        has_blk = self.window is not None
+        D = self.D
+        na0 = int(parts[0].d["anc"].shape[1])
+        G = 8 if (self.hq // self.hk) >= 8 else 4
+        max_cap = 0
+        eff_ns = KMG.SWA_NS if has_blk else 1
+        sig_items = []
+        desc_rows = []
+        row_lanes = []
+        row_locals = []
+        rg_lanes = []
+        rg_r0s = []
+
+        for b, p in enumerate(parts):
+            d, st = p.d, p.state
+            kc, vc = st[self.k], st[self.v]
+            if has_blk:
+                sc = p.rb["scratch"]
+                kb, vb = sc[self.bk], sc[self.bv]
+                kdst, vdst = kb, vb
+            else:
+                kb, vb = kc, vc
+                kdst, vdst = kc, vc
+                ns_b = p.cls.get(self.cls_key) if getattr(p, "cls", None) else None
+                if ns_b is None:
+                    ns_b = KMG.class_of(st.length + p.M, st.cap)
+                if int(ns_b) > eff_ns:
+                    eff_ns = int(ns_b)
+            if (kc.stride(1) != D or kc.stride(2) != 1 or vc.stride(1) != D or vc.stride(2) != 1
+                    or kb.stride(1) != D or kb.stride(2) != 1 or vb.stride(1) != D or vb.stride(2) != 1
+                    or int(d["anc"].shape[1]) != na0):
+                return None
+            if st.cap > max_cap:
+                max_cap = int(st.cap)
+            row0 = int(p.sl.start)
+            M_b = int(p.M)
+            row_tup = (
+                row0, M_b,
+                int(d["pos"].data_ptr()), int(d["slot"].data_ptr()),
+                int(kc.data_ptr()), int(vc.data_ptr()),
+                int(kb.data_ptr()), int(vb.data_ptr()),
+                int(d["ctl"].data_ptr()), int(d["anc"].data_ptr()),
+                int(kc.stride(0)), int(vc.stride(0)),
+                int(kb.stride(0)), int(vb.stride(0)),
+                int(d["ctl"].stride(0)), int(d["anc"].stride(0)),
+                int(kdst.data_ptr()), int(vdst.data_ptr()),
+            )
+            sig_items.append(row_tup)
+            desc_rows.append(row_tup)
+            for r in range(M_b):
+                row_lanes.append(b)
+                row_locals.append(r)
+            for r0 in range(0, M_b, G):
+                rg_lanes.append(b)
+                rg_r0s.append(r0)
+
+        sig = tuple(sig_items)
+        cached = self._multi_desc_cache.get(sig)
+        if cached is None:
+            if torch.cuda.is_current_stream_capturing():
+                return None
+            cached = (
+                torch.tensor(row_lanes, dtype=torch.int32, device=dev),
+                torch.tensor(row_locals, dtype=torch.int32, device=dev),
+                torch.tensor(rg_lanes, dtype=torch.int32, device=dev),
+                torch.tensor(rg_r0s, dtype=torch.int32, device=dev),
+                torch.tensor(desc_rows, dtype=torch.int64, device=dev),
+            )
+            if len(self._multi_desc_cache) >= 256:
+                self._multi_desc_cache.pop(next(iter(self._multi_desc_cache)))
+            self._multi_desc_cache[sig] = cached
+        row_lane_t, row_local_t, rg_lane_t, rg_r0_t, desc_t = cached
+        cos, sin = self._get_rope(dev, max_cap + 64)
+        bufs = _SHARED_MULTI_ATTN_BUFS.setdefault(str(dev), {})
+        return KMG.attn_multi_rows_cuda(
+            qkvg, row_lane_t, row_local_t, rg_lane_t, rg_r0_t, desc_t,
+            hq=self.hq, hk=self.hk, d=D,
+            qk_eps=self.qk_eps, qk_scale=self.qk_scale,
+            cos=cos, sin=sin, window=self.window, ns=eff_ns, na=na0, bufs=bufs,
+        )
+
     def bind(self, regime: str, device=None, rows: int | None = None) -> list[Step]:
         check_regime(regime)
         qkvg_s = self.qkv_gate.bind(regime, device, rows)[0]
@@ -777,15 +895,19 @@ class MuseAttnOp(Op):
             if len(ctx.parts) == 1:
                 gated = self._attend_rows_lane(ctx.parts[0], qkvg, write=ctx.write)
             else:
-                gated = torch.cat([self._attend_rows_lane(p, qkvg[p.sl], write=ctx.write) for p in ctx.parts], dim=0)
+                gated = None if ctx.write else self._attend_rows_multi(ctx.parts, qkvg)
+                if gated is None:
+                    gated = torch.cat([self._attend_rows_lane(p, qkvg[p.sl], write=ctx.write) for p in ctx.parts], dim=0)
             return o_s(ctx, gated)
 
         def run_chunk(ctx, n):
             qkvg = qkvg_s(ctx, n)
             if len(ctx.parts) == 1:
-                gated = self._attend_chunk_lane(ctx.parts[0], qkvg)
+                gated = self._attend_chunk_lane(ctx.parts[0], qkvg, snap=ctx.snap)
             else:
-                gated = torch.cat([self._attend_chunk_lane(p, qkvg[p.sl]) for p in ctx.parts], dim=0)
+                gated = torch.empty((int(qkvg.shape[0]), self.hq * self.D), dtype=qkvg.dtype, device=qkvg.device)
+                for p in ctx.parts:
+                    gated[p.sl].copy_(self._attend_chunk_lane(p, qkvg[p.sl], snap=ctx.snap))
             return o_s(ctx, gated)
 
         core = Step(
@@ -822,7 +944,8 @@ class MuseMLPOp(Op):
         gu_s = self.gate_up.bind(regime, device, rows)[0]
         dn_s = self.down_proj.bind(regime, device, rows)[0]
         dev = torch.device(device) if device is not None else None
-        down_w = self.down_proj.w if getattr(self.down_proj, "parts", None) is None else None
+        gu_w = self.gate_up.w if not self.gate_up.parts else None
+        down_w = self.down_proj.w if not self.down_proj.parts else None
         use_fused_silu_fp4 = bool(
             dev is not None
             and dev.type == "cuda"
@@ -833,12 +956,59 @@ class MuseMLPOp(Op):
             and down_w.N % 128 == 0
             and KMG._have_flashinfer_silu_fp4()
         )
+        use_fused_silu_exl3 = bool(
+            not use_fused_silu_fp4
+            and dev is not None
+            and KEX._inline_ok(dev)
+            and KEX.is_muse_exl3_weight(down_w)
+            and down_w.suh.shape[0] == 1
+        )
         if use_fused_silu_fp4:
             KMG.warmup_nvfp4_weight(down_w)
+            if regime == "chunk":
+                def run(ctx, n):
+                    M = int(n.shape[0])
+                    if M <= CHUNK_ROWS:
+                        gu = gu_s(ctx, n)
+                        return KMG.nvfp4_swiglu_down(gu, down_w)
+                    # Strip multi-chunk windows at CHUNK_ROWS so NVFP4 gate_up stays on the 331 TF M=4096 tactic!
+                    out = torch.empty((M, down_w.N), dtype=n.dtype, device=n.device)
+                    for m0 in range(0, M, CHUNK_ROWS):
+                        m1 = min(M, m0 + CHUNK_ROWS)
+                        gu = gu_s(ctx, n[m0:m1])
+                        KMG.nvfp4_swiglu_down(gu, down_w, out=out[m0:m1])
+                    return out
+            else:
+                def run(ctx, n):
+                    gu = gu_s(ctx, n)
+                    return KMG.nvfp4_swiglu_down(gu, down_w)
+        elif use_fused_silu_exl3:
+            from tools import exl3_linear as _X
+            from tools import exl3_slab_gemm as _SG
+            use_fp8_down = bool(
+                regime == "chunk" and os.environ.get("QWEN38_MUSE_EXL3_FP8_PREFILL", "1") != "0"
+            )
+            use_fp8_bridge = bool(
+                use_fp8_down
+                and KEX.is_muse_exl3_weight(gu_w)
+                and gu_w.suh.shape[0] == 2
+                and gu_w.sizes == [down_w.K, down_w.K]
+            )
 
             def run(ctx, n):
+                M = int(n.shape[0])
+                if use_fp8_bridge and M >= 256:
+                    return PFP8.exl3_mlp_fused_prefill_fp8(n, gu_w, down_w)
                 gu = gu_s(ctx, n)
-                return KMG.nvfp4_swiglu_down(gu, down_w)
+                if M <= BLOCK_ROWS:
+                    xh = KEX.muse_swiglu_rot_in(gu, down_w)
+                    return KEX.muse_exl3_rows(None, down_w, xh=xh)
+                if use_fp8_down and M >= 256:
+                    return PFP8.exl3_swiglu_down_prefill_fp8(gu, down_w)
+                xh = KEX.muse_swiglu_rot_in(gu, down_w)
+                if _SG.HAVE_TRITON:
+                    return _SG.slab_matmul(None, down_w, xh=xh, M=M)
+                return _X.exl3_matmul(None, down_w, xh=xh, M=M, dev=xh.device)
         else:
             def run(ctx, n):
                 gu = gu_s(ctx, n)
@@ -846,7 +1016,8 @@ class MuseMLPOp(Op):
                 return dn_s(ctx, act)
 
         return [composite(self.name, f"{self.name}/{regime}", run, (gu_s, dn_s),
-                          scalars={"layer": self.layer, "fused_silu_fp4": use_fused_silu_fp4})]
+                          scalars={"layer": self.layer, "fused_silu_fp4": use_fused_silu_fp4,
+                                   "fused_silu_exl3": use_fused_silu_exl3})]
 
 
 class MuseHeadOp(Op):
@@ -893,11 +1064,26 @@ class MuseHeadOp(Op):
             and self.w.K % 128 == 0
             and KMG.HAVE_TRITON
         )
+        fused_exl3 = bool(
+            not fused_nvfp4
+            and dev is not None
+            and KEX._inline_ok(dev)
+            and KEX.is_muse_exl3_weight(self.w)
+            and self.w.N >= self.vocab_size
+        )
         if fused_nvfp4:
             w, mult, softcap = self.w, self.mult, self.softcap
 
             def run(ctx, n, out=None):
                 return KMG.nvfp4_w4a16(n, w, out=out, f32=True, mult=mult, softcap=softcap)
+        elif fused_exl3:
+            w, vcut, mult, softcap = self.w, self.vocab_size, self.mult, self.softcap
+
+            def run(ctx, n, out=None):
+                if n.is_cuda and n.dtype == torch.bfloat16 and int(n.shape[0]) <= BLOCK_ROWS:
+                    return KEX.muse_exl3_rows(n, w, out=out, f32=True, v_cut=vcut, mult=mult, softcap=softcap)
+                lg = self._transform(p(n, None, True))
+                return lg if out is None else out.copy_(lg)
         else:
             def run(ctx, n, out=None):
                 # Pass out=None so padded EXL3 heads (`w.N = 202112`) cut cleanly to `vocab_size = 202048`
@@ -908,7 +1094,8 @@ class MuseHeadOp(Op):
         return [Step(self.name, f"{self.name}/{regime}", run, p.props,
                      launches=p.launches + ("logit_softcap",),
                      scalars={"product": p.scalars, "mult": self.mult, "softcap": self.softcap,
-                              "vocab_size": self.vocab_size, "fused_nvfp4": fused_nvfp4})]
+                              "vocab_size": self.vocab_size, "fused_nvfp4": fused_nvfp4,
+                              "fused_exl3": fused_exl3})]
 
     def outputs(self, regime: str, device=None, rows: int | None = None) -> Step:
         step = self.bind(regime, device, rows)[0]
@@ -962,11 +1149,9 @@ def describe(
     W = loaded.W
     dt = torch.bfloat16
 
-    # Strict format ordering: EXL3 -> ModelOpt NVFP4 -> row-invariant BF16.
-    # `host="dequant"` guarantees padded EXL3 heads (`202112 -> 202048`) honor `_cut()` cleanly on CPU & CUDA.
+    # Strict format ordering: Muse-owned EXL3 (M=1..64 single launch) -> ModelOpt NVFP4 -> row-invariant BF16.
     fmts = (
-        Exl3(rows_max=BLOCK_ROWS, kernel="dense_rows", calls=32, small=("dense", 0, 1),
-             rates=(2, 3, 4, 5, 6, 7, 8), host="dequant", cuts=loaded.cuts or None, chunk="slab_rot"),
+        MuseExl3Format(rows_max=BLOCK_ROWS, cuts=loaded.cuts or None),
         MuseNVFP4Format(rows_max=BLOCK_ROWS),
         row_invariant_bf16(dev, BLOCK_ROWS),
     )
@@ -1098,15 +1283,21 @@ def _head_hook(srv):
     dhead = getattr(loaded, "_shared_dflash2_head", None)
     if dhead is None:
         aloaded = load_muse_assistant_weights(apath, device=dev)
+        draft_head_path = (_S.get("MUSE_DRAFT_HEAD_EXL3") or "").strip()
+        lm_head_w = (
+            load_muse_draft_head_exl3(draft_head_path, device=dev, out_fp32=False)
+            if draft_head_path else loaded.W["lm_head"]
+        )
         dhead = MuseDFlash2Head(
             aloaded,
             embed_weight=loaded.W["embed_tokens"],
-            lm_head_weight=loaded.W["lm_head"],
+            lm_head_weight=lm_head_w,
             device=dev,
             dtype=torch.bfloat16,
         )
         loaded._shared_dflash2_head = dhead
-        print(f"[muse_glimmer] loaded shared DFlash-2 assistant {apath}: {aloaded.notes}", flush=True)
+        dh_note = f", draft_head={draft_head_path}" if draft_head_path else ""
+        print(f"[muse_glimmer] loaded shared DFlash-2 assistant {apath}: {aloaded.notes}{dh_note}", flush=True)
     adapter = MuseDFlash2MTPTreeAdapter(dhead, srv)
     return "dflash2", adapter
 
@@ -1124,6 +1315,7 @@ FAMILY = build.Family(
     head=_head_hook,
     vision=MV.serve_hooks,
     weights_info={"kv_cache": "bf16_swa2048_global_nope"},
+    prefill_window=4,
 )
 
 

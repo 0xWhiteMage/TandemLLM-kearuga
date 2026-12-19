@@ -175,6 +175,73 @@ def _prepare_fi_static(w) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, tor
     return cached
 
 
+def _prepare_fi_dynamic(w):
+    """Pre-swizzle weight NVFP4 scales once at load time for dynamic W4A4 (`M > 24` assistant)."""
+    cached = getattr(w, "_fi_dyn_cache", None)
+    if cached is not None:
+        return cached
+    _ensure_toolchain_on_path()
+    import flashinfer
+    dev = w.w_q.device
+    w_sf_swiz = flashinfer.nvfp4_block_scale_interleave(w.w_sf.contiguous())
+    s2_over_2688 = (w.w_s2.to(device=dev, dtype=torch.float32).reshape(()) / 2688.0).contiguous()
+    wq_t = w.w_q.T
+    wsf_t = w_sf_swiz.T if w_sf_swiz.ndim == 2 else w_sf_swiz
+    cached = (wq_t, wsf_t, s2_over_2688, w_sf_swiz)
+    w._fi_dyn_cache = cached
+    return cached
+
+
+def warmup_nvfp4_dynamic(w) -> None:
+    """Pre-prepare FlashInfer swizzled scale tables for dynamic W4A4 (outside CUDA graph capture)."""
+    if not (w.w_q.is_cuda and _have_flashinfer_fp4()):
+        return
+    if w.w_s2.numel() == 1 and w.N % 128 == 0 and w.K % 128 == 0:
+        _prepare_fi_dynamic(w)
+
+
+def quantize_nvfp4_dynamic(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Graph-safe dynamic per-tensor FP4 activation quantization -> `(aq, asf, amax_f32)`."""
+    _ensure_toolchain_on_path()
+    import flashinfer
+    xc = x if (x.is_contiguous() and x.dtype == torch.bfloat16) else x.to(torch.bfloat16).contiguous()
+    am = xc.abs().amax().to(torch.float32).clamp_min(1e-6)
+    gs_inv = (2688.0 / am).reshape(1)
+    aq, asf = flashinfer.fp4_quantize(xc, gs_inv, sf_vec_size=16, is_sf_swizzled_layout=True)
+    return aq, asf, am
+
+
+def nvfp4_dynamic_mm_prequant(
+    aq: torch.Tensor,
+    asf: torch.Tensor,
+    am: torch.Tensor,
+    w,
+    *,
+    out: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Graph-safe SM121a CUTLASS `mm_fp4` using pre-quantized `(aq, asf, am)`."""
+    _ensure_toolchain_on_path()
+    import flashinfer
+    wq_t, wsf_t, s2_over_2688, _ = _prepare_fi_dynamic(w)
+    alpha = (am * s2_over_2688).reshape(1)
+    return flashinfer.mm_fp4(
+        aq, wq_t, asf, wsf_t, alpha,
+        out_dtype=torch.bfloat16, out=out, backend="cutlass", use_nvfp4=True,
+    )
+
+
+def nvfp4_dynamic_w4a4(x: torch.Tensor, w, *, out: torch.Tensor | None = None) -> torch.Tensor:
+    """Graph-safe dynamic W4A4 NVFP4 matmul (`2.8-3.0x` faster than W4A16 on assistant `M=64..128`)."""
+    assert x.is_cuda and x.dim() == 2
+    if int(x.shape[0]) == 0:
+        res = torch.empty((0, w.N), dtype=torch.bfloat16, device=x.device)
+        return res if out is None else out
+    if not (_have_flashinfer_fp4() and w.w_s2.numel() == 1 and w.N % 128 == 0 and w.K % 128 == 0):
+        return nvfp4_w4a16(x, w, out=out, f32=False)
+    aq, asf, am = quantize_nvfp4_dynamic(x)
+    return nvfp4_dynamic_mm_prequant(aq, asf, am, w, out=out)
+
+
 def warmup_nvfp4_weight(w) -> None:
     """Pre-prepare FlashInfer swizzled scale tables at model load (outside CUDA graph capture)."""
     if not (w.w_q.is_cuda and _have_flashinfer_fp4()):
@@ -558,13 +625,7 @@ prmt.b32 $3, t2, t3, 0x7632;
         slot = (r_idx * HQ + h_idx) * NS + s
 
         if s_start >= max_hi:
-            tl.store(PM + slot, -1e38, mask=q_valid)
             tl.store(PL + slot, 0.0, mask=q_valid)
-            tl.store(
-                PACC + slot[:, None] * D + d_offs[None, :],
-                tl.zeros([BM_Q, D], dtype=tl.float32),
-                mask=q_valid[:, None],
-            )
             return
 
         q_mat = tl.load(
@@ -1002,6 +1063,309 @@ prmt.b32 $3, t2, t3, 0x7632;
         out_mat = (acc / l_i[:, None]).to(tl.bfloat16)
         tl.store(OUT + m_idx[:, None] * s_om + h_idx[:, None] * D + d_offs[None, :], out_mat)
 
+    @triton.jit
+    def _dflash_kv_scatter_pool_kernel(
+        K_IN, V_IN, K_POOL, V_POOL, LANE_IDS, SLOTS, N_VALID,
+        s_km, s_kh, s_vm, s_vh,
+        s_kpb, s_kph, s_kpr, s_vpb, s_vph, s_vpr,
+        HK: tl.constexpr, D: tl.constexpr,
+    ):
+        """1-launch graph-safe scatter of `[N, HK, D]` KV rows into `[MAX_LANES, HK, W, D]` pool."""
+        m = tl.program_id(0).to(tl.int64)
+        hk = tl.program_id(1).to(tl.int64)
+        nv = tl.load(N_VALID).to(tl.int64)
+        if m >= nv:
+            return
+        lid = tl.load(LANE_IDS + m).to(tl.int64)
+        sl = tl.load(SLOTS + m).to(tl.int64)
+        d_offs = tl.arange(0, D).to(tl.int64)
+        kv = tl.load(K_IN + m * s_km + hk * s_kh + d_offs)
+        vv = tl.load(V_IN + m * s_vm + hk * s_vh + d_offs)
+        tl.store(K_POOL + lid * s_kpb + hk * s_kph + sl * s_kpr + d_offs, kv)
+        tl.store(V_POOL + lid * s_vpb + hk * s_vph + sl * s_vpr + d_offs, vv)
+
+    @triton.jit
+    def _muse_attn_prep_multi_kernel(
+        QKVG, ROW_LANE, ROW_LOCAL, DESC, COS, SIN, Q_OUT,
+        s_qkv, s_qo_m, s_qo_h, s_cs,
+        qk_eps, qk_scale,
+        HQ: tl.constexpr, HK: tl.constexpr, D: tl.constexpr, HALF_D: tl.constexpr,
+        HAS_ROPE: tl.constexpr, USE_SLOT: tl.constexpr,
+    ):
+        """Packed multi-lane QK-norm (`* qk_scale`) + NeoX RoPE + KV scatter (1 launch across B lanes)."""
+        m = tl.program_id(0).to(tl.int64)
+        h = tl.program_id(1).to(tl.int64)
+        b = tl.load(ROW_LANE + m).to(tl.int64)
+        rl = tl.load(ROW_LOCAL + m).to(tl.int64)
+        db = DESC + b * 18
+        lo = tl.arange(0, HALF_D).to(tl.int64)
+        hi = lo + HALF_D
+        row_ptr = QKVG + m * s_qkv
+
+        if HAS_ROPE:
+            pos_ptr = tl.load(db + 2).to(tl.pointer_type(tl.int64))
+            p = tl.load(pos_ptr + rl).to(tl.int64)
+            c_v = tl.load(COS + p * s_cs + lo)
+            s_v = tl.load(SIN + p * s_cs + lo)
+
+        if h < HQ:
+            base = h * D
+            x1 = tl.load(row_ptr + base + lo).to(tl.float32)
+            x2 = tl.load(row_ptr + base + hi).to(tl.float32)
+            var = (tl.sum(x1 * x1, axis=0) + tl.sum(x2 * x2, axis=0)) / D
+            inv = 1.0 / tl.sqrt(var + qk_eps)
+            x1 = ((x1 * inv).to(tl.bfloat16).to(tl.float32) * qk_scale).to(tl.bfloat16).to(tl.float32)
+            x2 = ((x2 * inv).to(tl.bfloat16).to(tl.float32) * qk_scale).to(tl.bfloat16).to(tl.float32)
+            if HAS_ROPE:
+                y1 = x1 * c_v - x2 * s_v
+                y2 = x2 * c_v + x1 * s_v
+                x1, x2 = y1, y2
+            q_ptr = Q_OUT + m * s_qo_m + h * s_qo_h
+            tl.store(q_ptr + lo, x1.to(tl.bfloat16))
+            tl.store(q_ptr + hi, x2.to(tl.bfloat16))
+        else:
+            kh = h - HQ
+            if USE_SLOT:
+                slot_ptr = tl.load(db + 3).to(tl.pointer_type(tl.int64))
+                dst_r = tl.load(slot_ptr + rl).to(tl.int64)
+                s_kd_h = tl.load(db + 10)
+                s_vd_h = tl.load(db + 11)
+            else:
+                dst_r = rl
+                s_kd_h = tl.load(db + 12)
+                s_vd_h = tl.load(db + 13)
+            k_dst = tl.load(db + 16).to(tl.pointer_type(tl.bfloat16))
+            v_dst = tl.load(db + 17).to(tl.pointer_type(tl.bfloat16))
+            k_base = (HQ + kh) * D
+            x1 = tl.load(row_ptr + k_base + lo).to(tl.float32)
+            x2 = tl.load(row_ptr + k_base + hi).to(tl.float32)
+            var = (tl.sum(x1 * x1, axis=0) + tl.sum(x2 * x2, axis=0)) / D
+            inv = 1.0 / tl.sqrt(var + qk_eps)
+            x1 = (x1 * inv).to(tl.bfloat16).to(tl.float32)
+            x2 = (x2 * inv).to(tl.bfloat16).to(tl.float32)
+            if HAS_ROPE:
+                y1 = x1 * c_v - x2 * s_v
+                y2 = x2 * c_v + x1 * s_v
+                x1, x2 = y1, y2
+            k_ptr = k_dst + kh * s_kd_h + dst_r * D
+            tl.store(k_ptr + lo, x1.to(tl.bfloat16))
+            tl.store(k_ptr + hi, x2.to(tl.bfloat16))
+
+            v_base = (HQ + HK + kh) * D
+            v1 = tl.load(row_ptr + v_base + lo)
+            v2 = tl.load(row_ptr + v_base + hi)
+            v_ptr = v_dst + kh * s_vd_h + dst_r * D
+            tl.store(v_ptr + lo, v1)
+            tl.store(v_ptr + hi, v2)
+
+    @triton.jit
+    def _muse_attn_rows_split_tc_multi(
+        Q, RG_LANE, RG_R0, DESC, PM, PL, PACC,
+        s_qm, s_qh,
+        SCALE_L2,
+        HQ: tl.constexpr, REP: tl.constexpr, D: tl.constexpr,
+        WINDOW: tl.constexpr, HAS_BLK: tl.constexpr,
+        NA: tl.constexpr, SPLIT: tl.constexpr, NS: tl.constexpr,
+        BM_Q: tl.constexpr, G: tl.constexpr, BN: tl.constexpr,
+    ):
+        """Packed multi-lane Tensor-Core split-K GQA attention (bit-identical to single-lane)."""
+        rg = tl.program_id(0).to(tl.int64)
+        hk = tl.program_id(1).to(tl.int64)
+        s = tl.program_id(2).to(tl.int64)
+
+        b = tl.load(RG_LANE + rg).to(tl.int64)
+        r0 = tl.load(RG_R0 + rg).to(tl.int64)
+        db = DESC + b * 18
+        row0 = tl.load(db + 0)
+        M = tl.load(db + 1)
+        KC = tl.load(db + 4).to(tl.pointer_type(tl.bfloat16))
+        VC = tl.load(db + 5).to(tl.pointer_type(tl.bfloat16))
+        KB = tl.load(db + 6).to(tl.pointer_type(tl.bfloat16))
+        VB = tl.load(db + 7).to(tl.pointer_type(tl.bfloat16))
+        CTL = tl.load(db + 8).to(tl.pointer_type(tl.int32))
+        ANC = tl.load(db + 9).to(tl.pointer_type(tl.int32))
+        s_kch = tl.load(db + 10)
+        s_vch = tl.load(db + 11)
+        s_kbh = tl.load(db + 12)
+        s_vbh = tl.load(db + 13)
+        s_ctl = tl.load(db + 14)
+        s_anc = tl.load(db + 15)
+
+        q_slots = tl.arange(0, BM_Q).to(tl.int64)
+        q_g = q_slots // REP
+        q_rep = q_slots % REP
+        q_valid = (q_slots < G * REP) & ((r0 + q_g) < M)
+        r_idx = tl.minimum(r0 + q_g, M - 1)
+        r_glob = row0 + r_idx
+        h_idx = hk * REP + q_rep
+        d_offs = tl.arange(0, D).to(tl.int64)
+
+        total_kv = tl.load(CTL + r_idx * s_ctl, mask=q_valid, other=0).to(tl.int64)
+        L = tl.load(CTL + r0 * s_ctl + 1).to(tl.int64)
+
+        if WINDOW > 0:
+            kv_lo = tl.maximum(tl.zeros([BM_Q], dtype=tl.int64), total_kv - WINDOW)
+            min_kv_lo = tl.min(tl.where(q_valid, kv_lo, 1 << 60), axis=0)
+            base = (min_kv_lo // SPLIT) * SPLIT
+            s_start = base + s * SPLIT
+            row_lo = tl.maximum(kv_lo, s_start)
+            row_hi = tl.minimum(total_kv, s_start + SPLIT)
+        else:
+            s_start = s * SPLIT
+            row_lo = tl.full([BM_Q], s_start, dtype=tl.int64)
+            row_hi = tl.minimum(total_kv, s_start + SPLIT)
+
+        max_hi = tl.max(tl.where(q_valid, row_hi, 0), axis=0)
+        slot = (r_glob * HQ + h_idx) * NS + s
+
+        if s_start >= max_hi:
+            tl.store(PL + slot, 0.0, mask=q_valid)
+            return
+
+        q_mat = tl.load(
+            Q + r_glob[:, None] * s_qm + h_idx[:, None] * s_qh + d_offs[None, :],
+            mask=q_valid[:, None],
+            other=0.0,
+        )
+
+        m_i = tl.full([BM_Q], -1e38, dtype=tl.float32)
+        l_i = tl.zeros([BM_Q], dtype=tl.float32)
+        acc = tl.zeros([BM_Q, D], dtype=tl.float32)
+        offs_n0 = tl.arange(0, BN).to(tl.int64)
+
+        for n0 in range(s_start, max_hi, BN):
+            offs_n = n0 + offs_n0
+            in_range_n = offs_n < max_hi
+            valid_tile = q_valid[:, None] & (offs_n[None, :] >= row_lo[:, None]) & (offs_n[None, :] < row_hi[:, None])
+            is_blk_n = offs_n >= L
+
+            n_diff = 0
+            if n0 + BN > L:
+                d_idx_n = tl.where(is_blk_n, offs_n - L, 0)
+                anc_slot = tl.load(
+                    ANC + r_idx[:, None] * s_anc + tl.minimum(d_idx_n[None, :], NA - 1),
+                    mask=valid_tile & is_blk_n[None, :],
+                    other=offs_n[None, :],
+                ).to(tl.int64)
+                n_diff = tl.sum((valid_tile & is_blk_n[None, :] & (anc_slot != offs_n[None, :])).to(tl.int32))
+
+            if n_diff == 0:
+                if n0 + BN <= L:
+                    slot_c = (offs_n % WINDOW) if HAS_BLK else offs_n
+                    k_t = tl.load(
+                        KC + hk * s_kch + slot_c[None, :] * D + d_offs[:, None],
+                        mask=in_range_n[None, :], other=0.0,
+                    )
+                    v_tile = tl.load(
+                        VC + hk * s_vch + slot_c[:, None] * D + d_offs[None, :],
+                        mask=in_range_n[:, None], other=0.0,
+                    )
+                elif HAS_BLK:
+                    ring_c = offs_n % WINDOW
+                    blk_c = tl.maximum(offs_n - L, 0)
+                    k_c = tl.load(
+                        KC + hk * s_kch + ring_c[None, :] * D + d_offs[:, None],
+                        mask=(in_range_n & (~is_blk_n))[None, :], other=0.0,
+                    )
+                    k_b = tl.load(
+                        KB + hk * s_kbh + blk_c[None, :] * D + d_offs[:, None],
+                        mask=(in_range_n & is_blk_n)[None, :], other=0.0,
+                    )
+                    k_t = tl.where(is_blk_n[None, :], k_b, k_c)
+                    v_c = tl.load(
+                        VC + hk * s_vch + ring_c[:, None] * D + d_offs[None, :],
+                        mask=(in_range_n & (~is_blk_n))[:, None], other=0.0,
+                    )
+                    v_b = tl.load(
+                        VB + hk * s_vbh + blk_c[:, None] * D + d_offs[None, :],
+                        mask=(in_range_n & is_blk_n)[:, None], other=0.0,
+                    )
+                    v_tile = tl.where(is_blk_n[:, None], v_b, v_c)
+                else:
+                    k_t = tl.load(
+                        KC + hk * s_kch + offs_n[None, :] * D + d_offs[:, None],
+                        mask=in_range_n[None, :], other=0.0,
+                    )
+                    v_tile = tl.load(
+                        VC + hk * s_vch + offs_n[:, None] * D + d_offs[None, :],
+                        mask=in_range_n[:, None], other=0.0,
+                    )
+
+                scores = tl.dot(q_mat, k_t).to(tl.float32) * SCALE_L2
+                scores = tl.where(valid_tile, scores, float("-inf"))
+                m_tile = tl.max(scores, axis=1)
+                row_has = m_tile > -1e30
+                m_new = tl.where(row_has, tl.maximum(m_i, m_tile), m_i)
+                safe_m = tl.where(m_new > -1e30, m_new, 0.0)
+                alpha = tl.where(row_has & (m_i > -1e30), tl.exp2(m_i - safe_m), tl.where(row_has, 0.0, 1.0))
+                p = tl.where(valid_tile, tl.exp2(scores - safe_m[:, None]), 0.0)
+                l_i = l_i * alpha + tl.sum(p, axis=1)
+                acc = acc * alpha[:, None] + tl.dot(p.to(v_tile.dtype), v_tile).to(tl.float32)
+                m_i = m_new
+            else:
+                d_idx_n = tl.where(is_blk_n, offs_n - L, 0)
+                for gi in range(G):
+                    rr = r0 + gi
+                    if rr < M:
+                        slot_mask = q_valid & (q_g == gi)
+                        rr_hi = tl.minimum(tl.load(CTL + rr * s_ctl).to(tl.int64), s_start + SPLIT)
+                        in_rr = offs_n < rr_hi
+                        anc_g = tl.load(
+                            ANC + rr * s_anc + tl.minimum(d_idx_n, NA - 1),
+                            mask=in_rr & is_blk_n, other=0,
+                        ).to(tl.int64)
+                        if HAS_BLK:
+                            ring_g = offs_n % WINDOW
+                            blk_g = tl.maximum(anc_g - L, 0)
+                            k_c = tl.load(
+                                KC + hk * s_kch + ring_g[None, :] * D + d_offs[:, None],
+                                mask=(in_rr & (~is_blk_n))[None, :], other=0.0,
+                            )
+                            k_b = tl.load(
+                                KB + hk * s_kbh + blk_g[None, :] * D + d_offs[:, None],
+                                mask=(in_rr & is_blk_n)[None, :], other=0.0,
+                            )
+                            k_tg = tl.where(is_blk_n[None, :], k_b, k_c)
+                            v_c = tl.load(
+                                VC + hk * s_vch + ring_g[:, None] * D + d_offs[None, :],
+                                mask=(in_rr & (~is_blk_n))[:, None], other=0.0,
+                            )
+                            v_b = tl.load(
+                                VB + hk * s_vbh + blk_g[:, None] * D + d_offs[None, :],
+                                mask=(in_rr & is_blk_n)[:, None], other=0.0,
+                            )
+                            v_tg = tl.where(is_blk_n[:, None], v_b, v_c)
+                        else:
+                            slot_g = tl.where(is_blk_n, anc_g, offs_n)
+                            k_tg = tl.load(
+                                KC + hk * s_kch + slot_g[None, :] * D + d_offs[:, None],
+                                mask=in_rr[None, :], other=0.0,
+                            )
+                            v_tg = tl.load(
+                                VC + hk * s_vch + slot_g[:, None] * D + d_offs[None, :],
+                                mask=in_rr[:, None], other=0.0,
+                            )
+
+                        scores_g = tl.dot(q_mat, k_tg).to(tl.float32) * SCALE_L2
+                        valid_g = valid_tile & slot_mask[:, None]
+                        scores_g = tl.where(valid_g, scores_g, float("-inf"))
+                        m_tile_g = tl.max(scores_g, axis=1)
+                        row_has_g = m_tile_g > -1e30
+                        m_new_g = tl.where(row_has_g, tl.maximum(m_i, m_tile_g), m_i)
+                        safe_m_g = tl.where(m_new_g > -1e30, m_new_g, 0.0)
+                        alpha_g = tl.where(row_has_g & (m_i > -1e30), tl.exp2(m_i - safe_m_g), tl.where(row_has_g, 0.0, 1.0))
+                        p_g = tl.where(valid_g, tl.exp2(scores_g - safe_m_g[:, None]), 0.0)
+                        l_new_g = l_i * alpha_g + tl.sum(p_g, axis=1)
+                        acc_new_g = acc * alpha_g[:, None] + tl.dot(p_g.to(v_tg.dtype), v_tg).to(tl.float32)
+
+                        m_i = tl.where(slot_mask, m_new_g, m_i)
+                        l_i = tl.where(slot_mask, l_new_g, l_i)
+                        acc = tl.where(slot_mask[:, None], acc_new_g, acc)
+
+        tl.store(PM + slot, m_i, mask=q_valid)
+        tl.store(PL + slot, l_i, mask=q_valid)
+        tl.store(PACC + slot[:, None] * D + d_offs[None, :], acc, mask=q_valid[:, None])
+
 
 # ------------------------------------------------------------------ Public Python Entry Points
 def nvfp4_w4a16(
@@ -1177,8 +1541,9 @@ def sigmoid_mul_bf16(o: torch.Tensor, gate: torch.Tensor) -> torch.Tensor:
     if not (o.is_cuda and HAVE_TRITON and o.dtype == torch.bfloat16 and o.dim() == 2):
         return (o.to(torch.float32) * torch.sigmoid(gate.to(torch.float32))).to(o.dtype)
     M, N = o.shape
-    oc, gc = o.contiguous(), gate.contiguous()
-    out = torch.empty_like(oc)
+    oc = o if o.stride(1) == 1 else o.contiguous()
+    gc = gate if gate.stride(1) == 1 else gate.contiguous()
+    out = torch.empty((M, N), dtype=oc.dtype, device=oc.device)
     if M == 0:
         return out
     _sigmoid_mul_kernel[(M, triton.cdiv(N, 512))](oc, gc, out, oc.stride(0), gc.stride(0), out.stride(0),
@@ -1296,11 +1661,87 @@ def attn_rows_cuda(
         NA=na, SPLIT=SPLIT_KV, NS=eff_ns, BM_Q=bm_q, G=G, BN=64,
         num_warps=nwarps, num_stages=2,
     )
-    gc = gate.contiguous()
+    gc = gate if (gate.dim() == 2 and gate.stride(1) == 1) else gate.contiguous()
     _muse_attn_rows_combine_gate[(M, HQ)](
         b["pm"], b["pl"], b["pacc"], gc, out,
         gc.stride(0), out.stride(0),
         HQ=HQ, D=D, NS=eff_ns, num_warps=2,
+    )
+    return out
+
+
+def attn_multi_rows_cuda(
+    qkvg: torch.Tensor,
+    row_lane: torch.Tensor,
+    row_local: torch.Tensor,
+    rg_lane: torch.Tensor,
+    rg_r0: torch.Tensor,
+    desc: torch.Tensor,
+    *,
+    hq: int,
+    hk: int,
+    d: int,
+    qk_eps: float,
+    qk_scale: float,
+    cos: torch.Tensor | None,
+    sin: torch.Tensor | None,
+    window: int | None,
+    ns: int,
+    na: int,
+    bufs: dict,
+    out: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Packed 3-launch multi-lane target attention (`prep` + `split_tc` + `combine_gate`)."""
+    M_tot = int(qkvg.shape[0])
+    RG_tot = int(rg_lane.shape[0])
+    REP = hq // hk
+    has_blk = window is not None
+    win = int(window) if has_blk else 0
+    eff_ns = SWA_NS if has_blk else int(ns)
+    G = 8 if REP >= 8 else 4
+    bm_q = max(16, G * REP)
+    nwarps = 8 if bm_q >= 128 else 4
+    use_slot = not has_blk
+
+    qkvgc = qkvg if (qkvg.stride(1) == 1) else qkvg.contiguous()
+    q_out = torch.empty((M_tot, hq, d), dtype=torch.bfloat16, device=qkvg.device)
+    has_rope = cos is not None and sin is not None
+    cs_dummy = cos if has_rope else q_out
+    sn_dummy = sin if has_rope else q_out
+
+    _muse_attn_prep_multi_kernel[(M_tot, hq + hk)](
+        qkvgc, row_lane, row_local, desc, cs_dummy, sn_dummy, q_out,
+        qkvgc.stride(0), q_out.stride(0), q_out.stride(1),
+        cos.stride(0) if has_rope else 0,
+        float(qk_eps), float(qk_scale),
+        HQ=hq, HK=hk, D=d, HALF_D=d // 2,
+        HAS_ROPE=has_rope, USE_SLOT=use_slot,
+        num_warps=2,
+    )
+
+    b = bufs.setdefault(("muse_attn_multi", eff_ns, M_tot, win), {})
+    if not b:
+        n_part = M_tot * hq * eff_ns
+        b["pm"] = torch.empty((n_part,), dtype=torch.float32, device=qkvg.device)
+        b["pl"] = torch.empty((n_part,), dtype=torch.float32, device=qkvg.device)
+        b["pacc"] = torch.empty((n_part, d), dtype=torch.float32, device=qkvg.device)
+    if out is None:
+        out = torch.empty((M_tot, hq * d), dtype=torch.bfloat16, device=qkvg.device)
+
+    scale_l2 = (d ** -0.5) * _LOG2E
+    _muse_attn_rows_split_tc_multi[(RG_tot, hk, eff_ns)](
+        q_out, rg_lane, rg_r0, desc, b["pm"], b["pl"], b["pacc"],
+        q_out.stride(0), q_out.stride(1),
+        scale_l2,
+        HQ=hq, REP=REP, D=d, WINDOW=win, HAS_BLK=has_blk,
+        NA=int(na), SPLIT=SPLIT_KV, NS=eff_ns, BM_Q=bm_q, G=G, BN=64,
+        num_warps=nwarps, num_stages=2,
+    )
+    gate = qkvgc[:, -(hq * d):]
+    _muse_attn_rows_combine_gate[(M_tot, hq)](
+        b["pm"], b["pl"], b["pacc"], gate, out,
+        gate.stride(0), out.stride(0),
+        HQ=hq, D=d, NS=eff_ns, num_warps=2,
     )
     return out
 
@@ -1323,7 +1764,7 @@ def attn_swa_chunk_cuda(
     out = torch.empty((T, HQ * D), dtype=torch.bfloat16, device=q.device)
     if T == 0:
         return out
-    gc = gate.contiguous()
+    gc = gate if (gate.dim() == 2 and gate.stride(1) == 1) else gate.contiguous()
     scale_l2 = (D ** -0.5) * _LOG2E
     bm = 64
     _muse_swa_chunk_kernel[(triton.cdiv(T, bm), HQ)](
@@ -1470,6 +1911,30 @@ def dflash_attn_packed(
     return out
 
 
+def dflash_kv_scatter_pool(
+    k: torch.Tensor,
+    v: torch.Tensor,
+    k_pool_l: torch.Tensor,
+    v_pool_l: torch.Tensor,
+    lane_ids: torch.Tensor,
+    slots: torch.Tensor,
+    n_valid: torch.Tensor,
+) -> None:
+    """1-launch graph-safe scatter of `[M, HK, D]` KV rows into `[MAX_LANES, HK, W, D]` pool."""
+    M, HK, D = k.shape
+    if M == 0:
+        return
+    kc = k if k.stride(2) == 1 else k.contiguous()
+    vc = v if v.stride(2) == 1 else v.contiguous()
+    _dflash_kv_scatter_pool_kernel[(M, HK)](
+        kc, vc, k_pool_l, v_pool_l, lane_ids, slots, n_valid,
+        kc.stride(0), kc.stride(1), vc.stride(0), vc.stride(1),
+        k_pool_l.stride(0), k_pool_l.stride(1), k_pool_l.stride(2),
+        v_pool_l.stride(0), v_pool_l.stride(1), v_pool_l.stride(2),
+        HK=HK, D=D, num_warps=2,
+    )
+
+
 __all__ = [
     "ANC_MAX",
     "DOWN_PREFILL_STRIP",
@@ -1477,24 +1942,30 @@ __all__ = [
     "SPLIT_KV",
     "SWA_NS",
     "attn_global_chunk_cuda",
+    "attn_multi_rows_cuda",
     "attn_prep_cuda",
     "attn_rows_cuda",
     "attn_swa_chunk_cuda",
     "class_of",
     "dflash_attn_packed",
     "dflash_grouped_conv2",
+    "dflash_kv_scatter_pool",
     "dflash_qk_norm_rope",
     "dflash_rms_qwen3",
+    "nvfp4_dynamic_mm_prequant",
+    "nvfp4_dynamic_w4a4",
     "nvfp4_embed_lookup",
     "nvfp4_static_w4a4",
     "nvfp4_swiglu_down",
     "nvfp4_w4a16",
     "postnorm_res_add",
+    "quantize_nvfp4_dynamic",
     "rms_centered_rsqrt",
     "rms_pow_weightless",
     "rms_uncentered_pow",
     "rope_tables_f32",
     "sigmoid_mul_bf16",
     "swiglu_bf16",
+    "warmup_nvfp4_dynamic",
     "warmup_nvfp4_weight",
 ]
