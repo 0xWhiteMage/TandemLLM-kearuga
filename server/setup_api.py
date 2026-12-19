@@ -46,6 +46,7 @@ chat request's path: server/app.py imports this module the first time a /v1/setu
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 from urllib.parse import unquote
@@ -60,6 +61,29 @@ NO_STORE = (("Cache-Control", "no-store"),)
 MAX_BODY = 512 * 1024
 # one setup job at a time: the check for a running job and the new job's folder under one lock
 _JOB_LOCK = threading.Lock()
+
+
+def _body_size(h, body) -> int:
+    """The actual setup body size, including a chunked request with no Content-Length.
+
+    The HTTP handler keeps the raw bytes in `_raw`; the serialized fallback also
+    covers handler-level callers that do not set it. A declared length is kept
+    as a lower bound so a false small header cannot hide a large body.
+    """
+    try:
+        declared = int(h.headers.get("Content-Length") or 0)
+    except (TypeError, ValueError):
+        declared = 0
+    declared = max(0, declared)
+    raw = getattr(h, "_raw", None)
+    if raw is not None:
+        return max(declared, len(raw))
+    if declared:
+        return declared
+    try:
+        return len(json.dumps(body, ensure_ascii=False).encode())
+    except (TypeError, ValueError):
+        return MAX_BODY + 1
 
 
 def _err(h, status: int, code: str, message: str, **extra) -> None:
@@ -144,11 +168,7 @@ def handle(h, app, method: str, path: str, body) -> None:
         bad = same_origin_json(h.headers)
         if bad is not None:
             return _err(h, *bad)
-        try:
-            n = int(h.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n > MAX_BODY:
+        if _body_size(h, body) > MAX_BODY:
             return _err(h, 413, "too_large", f"a setup request body is at most "
                                               f"{MAX_BODY // 1024} KiB")
     sub = path[len("/v1/setup"):].strip("/")
@@ -654,6 +674,12 @@ def reset_route(h, app, body) -> None:
         with _JOB_LOCK:
             if apply.running_job() is not None:
                 return _err(h, 409, "job_running", "a setup job runs; one at a time")
+            if busy(app):
+                inf = app.INFLIGHT
+                reset.audit({"level": 2, "dry_run": False, "freed_gb": 0, "result": "busy"})
+                return _err(h, 409, "busy", f"{inf.get('running', 0)} request(s) run and "
+                                            f"{inf.get('waiting', 0)} wait; reset when the engine is idle",
+                            running=inf.get("running", 0), waiting=inf.get("waiting", 0))
             wren_of(app).unload("reset")
             job = apply.new_job(m, p["selection"], p, setup_mode=setup_mode, kind="reset")
             apply.spawn(job["id"])
@@ -680,6 +706,12 @@ def reset_route(h, app, body) -> None:
             reset.audit({"level": n, "dry_run": False, "freed_gb": 0, "result": "job_running"})
             return _err(h, 409, "job_running", f"job {run['id']} runs; one setup job at a time",
                         job=run["id"])
+        if busy(app):
+            inf = app.INFLIGHT
+            reset.audit({"level": n, "dry_run": False, "freed_gb": 0, "result": "busy"})
+            return _err(h, 409, "busy", f"{inf.get('running', 0)} request(s) run and "
+                                        f"{inf.get('waiting', 0)} wait; reset when the engine is idle",
+                        running=inf.get("running", 0), waiting=inf.get("waiting", 0))
         out = reset.execute(n, app, clear_live=lambda what: clear_live(app, what))
     reset.audit({"level": n, "dry_run": False, "freed_gb": out["freed_gb"],
                  "result": "ok" if out["ok"] else f"{len(out['failed'])} failed"})

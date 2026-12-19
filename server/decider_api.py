@@ -133,12 +133,13 @@ def held(*, service_start: bool = False, hold_restart: bool = False, repo: str =
     if service_start:
         return False
     path = os.path.expanduser(lock_path or os.environ.get("BOX_LOCK") or "~/.qwen38-box.flock")
-    if not os.path.exists(path):
-        return False
     try:
         fd = os.open(path, os.O_RDONLY)
-    except OSError:
+    except FileNotFoundError:
         return False
+    except (OSError, ValueError):
+        # An existing but inaccessible lock is unknown, not free: fail closed.
+        return True
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         fcntl.flock(fd, fcntl.LOCK_UN)

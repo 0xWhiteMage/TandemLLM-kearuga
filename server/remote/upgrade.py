@@ -435,17 +435,29 @@ def act(r) -> int:
         target = up.get("commit") or commit_archive(tree, up["sha256"], keep)
     except UpgradeError as exc:
         return rollback(r, keep, prev, f"the archive did not become a commit: {exc}", installed=False)
-    up["to_commit"] = target
-    r.save(upgrade=up, phase="installing")
-    installer = os.path.join(keep, "install.sh")
-    with open(installer, "w") as fh:
-        fh.write(git(tree, "show", f"{target}:install.sh"))
-    r.log(f"upgrade: install.sh --update --no-fetch --ref {target[:12]} (the target's installer)")
-    rc = r.cmd(["bash", installer, "--dir", tree.install, "--ref", target, "--no-fetch", "--update", "--yes"],
-               INSTALL_TIMEOUT_S, dict(os.environ))
+    except Exception as exc:                                      # noqa: BLE001
+        return rollback(r, keep, prev,
+                        f"the archive did not become a commit ({type(exc).__name__}: {exc})",
+                        installed=False)
+    installed = False
+    try:
+        up["to_commit"] = target
+        r.save(upgrade=up, phase="installing")
+        installer = os.path.join(keep, "install.sh")
+        with open(installer, "w") as fh:
+            fh.write(git(tree, "show", f"{target}:install.sh"))
+        r.log(f"upgrade: install.sh --update --no-fetch --ref {target[:12]} (the target's installer)")
+        # The installer may have changed the tree or venv even when it raises.
+        installed = True
+        rc = r.cmd(["bash", installer, "--dir", tree.install, "--ref", target, "--no-fetch", "--update", "--yes"],
+                   INSTALL_TIMEOUT_S, dict(os.environ))
+        started = r.start() if rc == 0 else False
+    except Exception as exc:                                      # noqa: BLE001
+        return rollback(r, keep, prev,
+                        f"the upgrade failed ({type(exc).__name__}: {exc})", installed=installed)
     if rc != 0:
         return rollback(r, keep, prev, f"the installer exited {rc} (logs/launcher.log)", installed=True)
-    if r.start():
+    if started:
         return r.done(f"healthy on {up.get('version') or '?'} ({target[:12]}); the previous tree is {prev[:12]}")
     return rollback(r, keep, prev, "the engine did not reach /health on the new tree", installed=True)
 
