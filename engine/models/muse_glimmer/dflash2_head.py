@@ -345,6 +345,7 @@ class MuseDFlash2Head:
         device: str | torch.device = "cpu",
         dtype: torch.dtype = torch.bfloat16,
         max_pool_lanes: int = 8,
+        max_len: int = 262144,
     ):
         self.cfg: MuseAssistantConfig = loaded.cfg
         self.W = loaded.W
@@ -369,8 +370,9 @@ class MuseDFlash2Head:
                 dtype=self.dtype, device=self.device,
             )
             self._v_pool = torch.zeros_like(self._k_pool)
-            # Pre-allocate fixed 262k RoPE tables once so Graph A & Graph B pointers never move.
-            self._rope_cos, self._rope_sin = KMG.rope_tables_f32(262144, c.head_dim, c.rope_theta, self.device)
+            # Pre-allocate RoPE tables covering `max_len` (shared via `KMG._ROPE_CACHE`) so Graph A & B pointers never move.
+            rope_cap = max(262144, int(max_len) + 64)
+            self._rope_cos, self._rope_sin = KMG.rope_tables_f32(rope_cap, c.head_dim, c.rope_theta, self.device)
             # Pre-swizzle assistant NVFP4 weight scales once at load (never during CUDA graph capture).
             for v in self.W.values():
                 if isinstance(v, MuseNVFP4Weight):
@@ -542,6 +544,7 @@ class MuseDFlash2Head:
             and all(m[1].pool_idx >= 0 for m in meta)
         )
         if all_pooled:
+            self._ensure_rope(max(m[3] for m in meta) + 64)
             lane_ids_list = []
             for _i, state, _sink, _tl, a0, a1 in meta:
                 lane_ids_list.extend([state.pool_idx] * (a1 - a0))
@@ -592,11 +595,18 @@ class MuseDFlash2Head:
             sink.fed_to = target_len
         return results
 
-    def _get_rope(self, min_len: int) -> tuple[torch.Tensor, torch.Tensor]:
-        if self._rope_cos is None or self._rope_cos.shape[0] < min_len:
+    def _ensure_rope(self, min_len: int) -> None:
+        """Grow RoPE tables on demand (e.g., >262k up to 1M+) and drop captured graphs if pointers move."""
+        need = max(262144, int(min_len))
+        if self._rope_cos is None or self._rope_cos.shape[0] < need:
             self._rope_cos, self._rope_sin = KMG.rope_tables_f32(
-                max(262144, int(min_len)), self.cfg.head_dim, self.cfg.rope_theta, self.device
+                need + 64, self.cfg.head_dim, self.cfg.rope_theta, self.device
             )
+            if self._graphs is not None:
+                self._graphs.drop()
+
+    def _get_rope(self, min_len: int) -> tuple[torch.Tensor, torch.Tensor]:
+        self._ensure_rope(min_len)
         return self._rope_cos, self._rope_sin
 
     def _feed_body_pooled(
@@ -913,9 +923,12 @@ class MuseDFlash2Head:
         top_k = c.selector_top_k
         if not 1 <= slots <= c.block_size - 1:
             raise ValueError(f"proposal slots S={slots} outside [1, {c.block_size - 1}]")
+        if self.device.type == "cuda":
+            self._ensure_rope(max(start_positions, default=0) + c.block_size + 64)
         if (self._graphs is not None and self._k_pool is not None
                 and 1 <= B <= self._max_pool
                 and all(st.pool_idx >= 0 for st in states)
+                and self._rope_cos is not None
                 and max(start_positions, default=0) + c.block_size + 64 <= self._rope_cos.shape[0]):
             scores, cand_ids, _, _ = self._graphs.run_propose(
                 anchor_token_ids,
@@ -977,9 +990,12 @@ class MuseDFlash2Head:
         validate_tree_topology(block_size=c.block_size, slots=slots, parents=list(range(slots)), top_k=top_k)
 
         all_greedy = (greedy_mask is None)
+        if self.device.type == "cuda":
+            self._ensure_rope(max(start_positions, default=0) + c.block_size + 64)
         if (self._graphs is not None and self._k_pool is not None
                 and 1 <= B <= self._max_pool
                 and all(st.pool_idx >= 0 for st in states)
+                and self._rope_cos is not None
                 and max(start_positions, default=0) + c.block_size + 64 <= self._rope_cos.shape[0]):
             scores, cand_ids, tokens_g, q_g = self._graphs.run_propose(
                 anchor_token_ids,

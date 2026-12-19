@@ -1288,12 +1288,14 @@ def _head_hook(srv):
             load_muse_draft_head_exl3(draft_head_path, device=dev, out_fp32=False)
             if draft_head_path else loaded.W["lm_head"]
         )
+        slot_cap = max(262144, int(getattr(getattr(srv, "kv", None), "cap", 262144)))
         dhead = MuseDFlash2Head(
             aloaded,
             embed_weight=loaded.W["embed_tokens"],
             lm_head_weight=lm_head_w,
             device=dev,
             dtype=torch.bfloat16,
+            max_len=slot_cap,
         )
         loaded._shared_dflash2_head = dhead
         dh_note = f", draft_head={draft_head_path}" if draft_head_path else ""
@@ -1457,6 +1459,19 @@ def serve(a, ctx) -> dict:
         def _side_slot_muse(max_len: int, drafter0=None):
             e2, d2 = orig_side_slot(max_len, drafter0)
             e2.lane_plain = lane_plain_on
+            # Ensure target & DFlash-2 RoPE tables cover side slots that exceed slot 0's initial cap (up to 1M+).
+            need_rope = max(32768, int(max_len) + 128)
+            dev_t = getattr(getattr(e2, "fn", None), "device", None)
+            if dev_t is not None and dev_t.type == "cuda":
+                rt2 = getattr(e2, "fn", None)
+                if rt2 is not None and getattr(rt2, "model", None) is not None:
+                    for op in rt2.model.ops():
+                        if isinstance(op, MuseAttnOp) and op.rope_theta > 0.0:
+                            op._max_len = max(op._max_len, need_rope)
+                            op._get_rope(dev_t, op._max_len)
+                dhead = getattr(out.get("w"), "_shared_dflash2_head", None)
+                if dhead is not None:
+                    dhead._ensure_rope(int(max_len) + 64)
             if has_dflash2 and d2 is not None and getattr(d2, "cut", None) is not None:
                 d2.cut.frozen = True
             return e2, d2

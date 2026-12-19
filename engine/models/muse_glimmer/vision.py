@@ -568,11 +568,15 @@ class MuseGlimmerVisionTower:
                 self.n = int(_n)
                 self.spans = _spans
                 self.images = _imgs
+                self.tower = tower
+                self.merge = tower.cfg.spatial_merge_size
                 self.key_ids = _key_ids
                 self.delta = 0
                 self.pos_delta = 0
                 self.axes = ()
                 self.pos3 = torch.arange(self.n, dtype=torch.long).view(1, -1).expand(3, -1).contiguous()
+                self.cache = cache
+                self.on_encode = on_encode
                 self._cache = cache
                 self._on_encode = on_encode
                 self._emb: dict[int, torch.Tensor] = {}

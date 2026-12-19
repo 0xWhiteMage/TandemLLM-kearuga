@@ -1,7 +1,8 @@
 """CUDA Graph cache (Graph A: context feed, Graph B: packed proposal) for Muse DFlash-2 assistant.
 
 Both graphs operate strictly on static pooled KV rings (`_k_pool`, `_v_pool`) and pre-allocated
-RoPE tables (`262144` rows) so pointers never move across replays. Dynamic SWA context windows
+RoPE tables (sized to `max(262144, max_len + 64)` and shared via `KMG._ROPE_CACHE`; invalidated and
+recaptured cleanly via `_ensure_rope` if a sequence grows beyond the pre-allocated table). Dynamic SWA context windows
 (`[max(ctx_floor, p_start - 2047), p_start)`) execute natively on-device inside `dflash_attn_packed`
 with zero host syncs and zero padding to 2048.
 """

@@ -850,6 +850,104 @@ def test_muse_dflash2_tree_and_draft_head_exl3():
     return "DFlash-2 DFS tree specs, multi-sibling GPU/CPU walk, read_tree/keyed_for, and MUSE_DRAFT_HEAD_EXL3 verified"
 
 
+def test_muse_vision_mm_contract_and_suffix_add():
+    """Regression: `_MuseMMContext` exposes `.tower.cfg.image_token_id` and `_suffix_add` strips pad + 1D key_ids."""
+    from types import SimpleNamespace
+    from engine.models.muse_glimmer.config import MuseVisionConfig
+    from engine.models.muse_glimmer.vision import MuseGlimmerVisionTower
+    from engine.vision import Image as _EngineImage, key_id
+    from server import app as srv_app
+
+    vcfg = MuseVisionConfig(image_token_id=200092, patch_size=14, merge_size=2)
+    tower = MuseGlimmerVisionTower.__new__(MuseGlimmerVisionTower)
+    tower.cfg = vcfg
+    im = _EngineImage(
+        pixel_values=torch.zeros((4, vcfg.patch_dim), dtype=torch.float32),
+        grid=(1, 2, 2),
+        digest=b"\x01" * 16,
+        source="data",
+    )
+    full, mm = tower.context([10, 200092, 11], [im])
+    assert mm.tower is tower
+    assert mm.tower.cfg.image_token_id == 200092
+    assert mm.merge == 2
+    assert full == [10, 200092, 11]
+
+    class _FakeSuffix:
+        def __init__(self):
+            self.turns = []
+
+        def append_turn(self, p, o):
+            self.turns.append((list(p), list(o)))
+
+        def append(self, o):
+            self.turns.append((None, list(o)))
+
+    fake_suf = _FakeSuffix()
+    prev_eng = srv_app.STATE.get("engine")
+    prev_suf = srv_app.STATE.get("suffix_store")
+    prev_scope = srv_app.STATE.get("suffix_scope")
+    try:
+        srv_app.STATE["engine"] = SimpleNamespace(cfg=SimpleNamespace(vocab_size=202048))
+        srv_app.STATE["suffix_store"] = fake_suf
+        srv_app.STATE["suffix_scope"] = "all"
+        # 1. Vision turn with Muse `_MuseMMContext` (previously raised AttributeError on `mm.tower`).
+        srv_app._suffix_add([10, 200092, 200092, 11], [42], mm=mm, delta=0)
+        assert fake_suf.turns[-1] == ([10, 11], [42])
+        # 2. Compaction continuation on a 1D-position VLM (`mm=None, delta=0`) carrying >vocab `key_id`s.
+        kid = key_id(im.digest)
+        assert kid >= 202048
+        srv_app._suffix_add([10, kid, 11], [43], mm=None, delta=0)
+        assert fake_suf.turns[-1] == ([10, 11], [43])
+    finally:
+        if prev_eng is None:
+            srv_app.STATE.pop("engine", None)
+        else:
+            srv_app.STATE["engine"] = prev_eng
+        if prev_suf is None:
+            srv_app.STATE.pop("suffix_store", None)
+        else:
+            srv_app.STATE["suffix_store"] = prev_suf
+        if prev_scope is None:
+            srv_app.STATE.pop("suffix_scope", None)
+        else:
+            srv_app.STATE["suffix_scope"] = prev_scope
+    return "Muse vision MMContext.tower contract and 1D-VLM _suffix_add verified"
+
+
+def test_muse_1m_context_split_plan_and_dflash_rope():
+    """Regression: 1M context widens global split-K cleanly (`eff_ns <= 512`) and grows DFlash-2 RoPE + drops graphs."""
+    from engine.models.muse_glimmer.config import MuseAssistantConfig
+    from engine.models.muse_glimmer.dflash2_head import MuseDFlash2Head
+    from tools import k_muse_glimmer as KMG
+
+    # 1. Split-K plan: <=262k unchanged; 512k & 1M capped at eff_ns=512 with power-of-2 SPLIT multiples of BN=64.
+    for ns in (1, 2, 4, 8, 16, 32, 64, 128, 256, 512):
+        assert KMG._global_split_plan(ns) == (ns, 512)
+    assert KMG.class_of(524288, 1048576) == 1024
+    assert KMG.class_of(1048576, 1048576) == 2048
+    assert KMG._global_split_plan(1024) == (512, 1024)
+    assert KMG._global_split_plan(2048) == (512, 2048)
+    eff_ns, eff_split = KMG._global_split_plan(KMG.class_of(1048576, 1048576))
+    assert eff_ns <= 512 and eff_ns * eff_split >= 1048576 and eff_split % 64 == 0
+
+    # 2. DFlash-2 `_ensure_rope` grows table past 262k and invalidates captured graph cache.
+    head = MuseDFlash2Head.__new__(MuseDFlash2Head)
+    head.cfg = MuseAssistantConfig(head_dim=16, rope_theta=500000.0)
+    head.device = torch.device("cpu")
+    head._rope_cos = torch.empty((262144, 8), dtype=torch.float32)
+    head._rope_sin = torch.empty((262144, 8), dtype=torch.float32)
+    dropped = []
+    head._graphs = type("FakeGraphs", (), {"drop": lambda self: dropped.append(True)})()
+    # Within 262k: no grow, no drop.
+    head._ensure_rope(100000)
+    assert len(dropped) == 0 and head._rope_cos.shape[0] == 262144
+    # Past 262k (up to 1M): grows table and invalidates captured graphs.
+    head._ensure_rope(1048576)
+    assert len(dropped) == 1 and head._rope_cos.shape[0] >= 1048576 + 64
+    return "1M context split-K plan and DFlash-2 RoPE growth + graph invalidation verified"
+
+
 if __name__ == "__main__":
     from scriptmode import run
     run(globals())

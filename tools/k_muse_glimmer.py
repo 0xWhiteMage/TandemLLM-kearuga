@@ -44,8 +44,10 @@ except Exception:  # noqa: BLE001
 
 from tools import gpu as _gpu
 
-#: Fixed split-K chunk size (keys per split) for Global NoPE decode/verify attention.
+#: Fixed split-K chunk size (keys per split) for Global NoPE decode/verify attention up to 262k.
 SPLIT_KV = 512
+#: Cap split-K partitions at 512 so 512k/1M contexts widen `SPLIT` (1024/2048) instead of bloating `pacc` & combine.
+MAX_GLOBAL_NS = 512
 #: Fixed split count for SWA-2048 decode/verify (`6 * 512 = 3072 >= 2048 + 511 + 32`).
 SWA_NS = 6
 #: Max ancestor slots in `stage.STANDARD["anc"]` (width 33 for BLOCK_ROWS = 32).
@@ -1607,6 +1609,23 @@ def attn_prep_cuda(
     return q_out
 
 
+def _global_split_plan(ns: int, split_kv: int = SPLIT_KV) -> tuple[int, int]:
+    """Return `(eff_ns, eff_split)` covering `ns * split_kv` keys while capping `eff_ns <= MAX_GLOBAL_NS`.
+
+    For all `ns <= 512` (contexts up to 262,144), returns `(ns, 512)` unchanged.
+    For `ns = 1024` (512k) returns `(512, 1024)`; for `ns = 2048` (1M) returns `(512, 2048)`,
+    keeping `pacc` scratch <= 536 MB at M=64 and combine 4x faster with bitwise `M=1 == M=K` parity.
+    """
+    ns_i = max(1, int(ns))
+    if ns_i <= MAX_GLOBAL_NS:
+        return ns_i, int(split_kv)
+    mult = (ns_i + MAX_GLOBAL_NS - 1) // MAX_GLOBAL_NS
+    p = 1
+    while p < mult:
+        p *= 2
+    return MAX_GLOBAL_NS, int(split_kv) * p
+
+
 def attn_rows_cuda(
     q: torch.Tensor,
     gate: torch.Tensor,
@@ -1628,7 +1647,10 @@ def attn_rows_cuda(
     REP = HQ // HK
     has_blk = window is not None
     win = int(window) if has_blk else 0
-    eff_ns = SWA_NS if has_blk else int(ns)
+    if has_blk:
+        eff_ns, eff_split = SWA_NS, SPLIT_KV
+    else:
+        eff_ns, eff_split = _global_split_plan(ns)
     na = int(anc.shape[1])
 
     b = bufs.setdefault(("muse_attn", eff_ns, M, win), {})
@@ -1658,7 +1680,7 @@ def attn_rows_cuda(
         ctl.stride(0), anc.stride(0),
         M, scale_l2,
         HQ=HQ, REP=REP, D=D, WINDOW=win, HAS_BLK=has_blk,
-        NA=na, SPLIT=SPLIT_KV, NS=eff_ns, BM_Q=bm_q, G=G, BN=64,
+        NA=na, SPLIT=eff_split, NS=eff_ns, BM_Q=bm_q, G=G, BN=64,
         num_warps=nwarps, num_stages=2,
     )
     gc = gate if (gate.dim() == 2 and gate.stride(1) == 1) else gate.contiguous()
@@ -1697,7 +1719,10 @@ def attn_multi_rows_cuda(
     REP = hq // hk
     has_blk = window is not None
     win = int(window) if has_blk else 0
-    eff_ns = SWA_NS if has_blk else int(ns)
+    if has_blk:
+        eff_ns, eff_split = SWA_NS, SPLIT_KV
+    else:
+        eff_ns, eff_split = _global_split_plan(ns)
     G = 8 if REP >= 8 else 4
     bm_q = max(16, G * REP)
     nwarps = 8 if bm_q >= 128 else 4
@@ -1734,7 +1759,7 @@ def attn_multi_rows_cuda(
         q_out.stride(0), q_out.stride(1),
         scale_l2,
         HQ=hq, REP=REP, D=d, WINDOW=win, HAS_BLK=has_blk,
-        NA=int(na), SPLIT=SPLIT_KV, NS=eff_ns, BM_Q=bm_q, G=G, BN=64,
+        NA=int(na), SPLIT=eff_split, NS=eff_ns, BM_Q=bm_q, G=G, BN=64,
         num_warps=nwarps, num_stages=2,
     )
     gate = qkvgc[:, -(hq * d):]
