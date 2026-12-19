@@ -57,7 +57,11 @@ set -euo pipefail
 # Pinned versions
 # ---------------------------------------------------------------------------------------------
 
-# The engine release. v0.23.1 pins mistral-common==1.13.1 (and its transitive dependencies) in the
+# The engine release. v0.24.0 adds Meta's Muse-Glimmer-1.5-30B (52-layer 3:1 hybrid SWA-2048 +
+# Global-NoPE dense VLM, 50-layer ViT-G/14 vision, 5-layer DFlash-2 assistant, ATEM XML tool calls,
+# 8x 1M-token paged KV slots) with official NVFP4 and two standalone EXL3-SC packs (3.25-h5 and
+# 4.00-h6), SM121a EXL3/NVFP4 prefill and decode kernels, and dynamic W4A4 CUDA-graphed DFlash-2
+# trees; v0.23.1 pins mistral-common==1.13.1 (and its transitive dependencies) in the
 # installer venv lock for NemoChonk's Tekken v15 tokenizer and Pixtral vision preprocessor, restricts
 # multi-part EXL3 direct column-slice writes to CUDA slab_rot prefill, preserves drafter held state
 # across snapshots, guards ThinkBudget on constrained self-opening models, and restores fn_prefill_kernels
@@ -137,7 +141,7 @@ set -euo pipefail
 # engines. The raw path (X-Tandem: raw) decodes as in v0.3.0; v0.2.0-staircut is the StairCut paper's
 # version (merge c111fa7).
 # Any tag, branch or commit of the repository works here (TANDEM_REF=main for the newest code).
-TANDEM_REF="${TANDEM_REF:-v0.23.1}"
+TANDEM_REF="${TANDEM_REF:-v0.24.0}"
 TANDEM_REPO="${TANDEM_REPO:-https://github.com/TandemLLM/TandemEngine.git}"
 
 # The weights. The base checkpoint gives every tensor the NVFP4 overlays do not replace

@@ -439,6 +439,18 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `QWEN38_MM_END` | `on` | `server/app.py` |
 | `QWEN38_MODEL` | `none` | `engine/config.py` |
 | `QWEN38_MTP_BACKLOG_CAP` | `2048` | `engine/methods/mtp_drafter.py` |
+| `QWEN38_MUSE_ASSISTANT_CKPT` | `none` | `engine/models/muse_glimmer/describe.py` |
+| `QWEN38_MUSE_DFLASH` | `1` | `engine/models/muse_glimmer/describe.py` |
+| `QWEN38_MUSE_DRAFT_HEAD_EXL3` | `none` | `engine/models/muse_glimmer/names.py` |
+| `QWEN38_MUSE_EXACT_CHUNK` | `0` | `engine/models/muse_glimmer/describe.py` |
+| `QWEN38_MUSE_EXL3` | `none` | `engine/models/muse_glimmer/names.py` |
+| `QWEN38_MUSE_FOLD_QK_SCALE` | `0` | `engine/models/muse_glimmer/describe.py` |
+| `QWEN38_MUSE_GRAPHS` | `1` | `engine/models/muse_glimmer/describe.py` |
+| `QWEN38_MUSE_LANE_PLAIN` | `0` | `engine/models/muse_glimmer/describe.py` |
+| `QWEN38_MUSE_MAX_CHECKPOINTS` | `8` | `engine/models/muse_glimmer/describe.py` |
+| `QWEN38_MUSE_MLP_MODE` | `static_w4a4` | `engine/models/muse_glimmer/describe.py` |
+| `QWEN38_MUSE_VISION_MODE` | `reference_fp32` | `engine/models/muse_glimmer/vision.py` |
+| `QWEN38_MUSE_WIDTHS` | `none` | `engine/models/muse_glimmer/describe.py` |
 | `QWEN38_NARRATOR_DEVICE` | `auto` | `server/conductor/inproc.py` |
 | `QWEN38_NARRATOR_DIR` | `none` | `server/conductor/inproc.py` |
 | `QWEN38_NEMOCHONK_DRAFT_HEAD` | `none` | `engine/models/nemochonk/describe.py` |
@@ -605,7 +617,7 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `QSE_ADVERTISE` | `ops/serve.env, server/pairing/mdns.py, server/remote/overlay.py` |
 | `QSE_ALLOW_FROM` | `ops/serve.env, server/api/access.py, server/app.py` and 4 more |
 | `QSE_ANSWER_RESERVE` | `server/app.py` |
-| `QSE_ASSETS` | `engine/models/qwen3_5/community.py, ops/profiles/_flashnext.env, ops/profiles/_flint.env` and 32 more |
+| `QSE_ASSETS` | `engine/models/qwen3_5/community.py, ops/profiles/_flashnext.env, ops/profiles/_flint.env` and 33 more |
 | `QSE_BACKENDS` | `install.sh, ops/engines.sh, ops/serve.env` and 5 more |
 | `QSE_BARRIER_IDLE_OWNER` | `ops/serve.env, server/slots.py` |
 | `QSE_CAPTURE_GUARD_DEBUG` | `engine/capture_lock.py` |
@@ -631,9 +643,9 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `QSE_CORRECTOR_SHA256` | `engine/models/flashnext/corrector.py, ops/fetch_weights.py, ops/profiles/flashnext-3.05.env` and 1 more |
 | `QSE_DASHBOARD_LOGIN` | `ops/serve.env, ops/start.sh, server/api/auth.py` and 1 more |
 | `QSE_DISK_ADOPT_FROM` | `ops/serve.env, server/diskcache.py` |
-| `QSE_DISK_CACHE` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/engines.sh` and 23 more |
-| `QSE_ENGINE_ALLOC_CONF` | `engine/cache.py, ops/profiles/_flashnext.env, ops/profiles/_hy4.env` and 9 more |
-| `QSE_ENGINE_FLAGS` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/engines.sh` and 22 more |
+| `QSE_DISK_CACHE` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/engines.sh` and 24 more |
+| `QSE_ENGINE_ALLOC_CONF` | `engine/cache.py, ops/profiles/_flashnext.env, ops/profiles/_hy4.env` and 10 more |
+| `QSE_ENGINE_FLAGS` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/engines.sh` and 23 more |
 | `QSE_ENGINE_PORT` | `ops/engine_status.py` |
 | `QSE_EXL3_BPW` | `ops/profiles/_exl3.env, ops/profiles/exl3-2.5.env, ops/profiles/exl3-3.0.env` and 4 more |
 | `QSE_EXT` | `ops/serve.env, server/__init__.py, server/app.py` and 6 more |
@@ -652,7 +664,7 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `QSE_GRAPH_SET_MIN_IDLE_S` | `server/app.py` |
 | `QSE_GUARD_MARGIN_GB` | `server/app.py` |
 | `QSE_HANDLER_TIMEOUT_S` | `server/app.py` |
-| `QSE_HEALTH_TTL_MS` | `ops/profiles/_flashnext.env, ops/profiles/_hy4.env, ops/profiles/_inkling2.env` and 9 more |
+| `QSE_HEALTH_TTL_MS` | `ops/profiles/_flashnext.env, ops/profiles/_hy4.env, ops/profiles/_inkling2.env` and 10 more |
 | `QSE_HY4_BPW` | `ops/profiles/_hy4.env, ops/profiles/hy4-3.08.env, ops/profiles/hy4-3.56.env` |
 | `QSE_IDLE_EMPTY_S` | `server/app.py` |
 | `QSE_IMAGE_BACKEND` | `server/app.py` |
@@ -661,7 +673,7 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `QSE_KV_IDLE_TRIM_S` | `server/app.py` |
 | `QSE_KV_MARGIN_ROWS` | `server/app.py` |
 | `QSE_KV_OLDER_IDLE_S` | `server/app.py` |
-| `QSE_KV_POOL` | `engine/kvpool.py, ops/engines.sh, ops/profiles/_flashnext.env` and 16 more |
+| `QSE_KV_POOL` | `engine/kvpool.py, ops/engines.sh, ops/profiles/_flashnext.env` and 17 more |
 | `QSE_KV_POOL_MIN_ROWS` | `engine/kvpool.py` |
 | `QSE_KV_RECOMPUTE` | `ops/serve.env, server/app.py` |
 | `QSE_KV_TEST_REFUSE_AFTER` | `server/round_runner.py` |
@@ -676,7 +688,7 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `QSE_MANAGED_ENV` | `ops/serve.env, server/remote/overlay.py` |
 | `QSE_MAX_BODY_MB` | `server/api/http_body.py, server/app.py` |
 | `QSE_MEMINFO` | `ops/engines.sh` |
-| `QSE_MEM_NEED_GIB` | `ops/profiles/_inkling2.env, ops/profiles/_lightonocr.env, ops/profiles/_minicpm5.env` and 51 more |
+| `QSE_MEM_NEED_GIB` | `ops/profiles/_inkling2.env, ops/profiles/_lightonocr.env, ops/profiles/_minicpm5.env` and 55 more |
 | `QSE_MEM_WAIT_S` | `server/app.py` |
 | `QSE_METRICS_TOKEN` | `ops/make-secrets.sh, ops/start.sh, server/api/auth.py` |
 | `QSE_MODE` | `install.sh, ops/engines.sh, ops/serve.env` and 6 more |
@@ -698,9 +710,9 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `QSE_ORN_HEAD` | `ops/profiles/_ornith.env, ops/profiles/ornith-1.5-122b-exl3-4.0.env` |
 | `QSE_ORN_VARIANT` | `ops/profiles/_ornith.env, ops/profiles/ornith-1.5-122b-exl3-4.0.env` |
 | `QSE_PACK_VISION` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/serve.env` and 2 more |
-| `QSE_PAGE_CACHE_DROP` | `engine/models/nemotron_h/community.py, ops/profiles/_flashnext.env, ops/profiles/_flint.env` and 17 more |
+| `QSE_PAGE_CACHE_DROP` | `engine/models/nemotron_h/community.py, ops/profiles/_flashnext.env, ops/profiles/_flint.env` and 18 more |
 | `QSE_PAGE_CACHE_KEEP` | `ops/profiles/_flashnext.env, ops/serve.env, server/remote/overlay.py` |
-| `QSE_PARALLEL` | `ops/engines.sh, ops/profiles/_flashnext.env, ops/profiles/_flint.env` and 15 more |
+| `QSE_PARALLEL` | `ops/engines.sh, ops/profiles/_flashnext.env, ops/profiles/_flint.env` and 16 more |
 | `QSE_PARALLEL_AUTO_N` | `server/app.py, server/slots.py` |
 | `QSE_PARALLEL_BATCH` | `server/app.py` |
 | `QSE_PARALLEL_BUSY_WAIT_MS` | `server/slots.py` |
@@ -739,10 +751,10 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `QSE_ROLE_TICK_FAKE` | `server/app.py` |
 | `QSE_ROLE_TICK_S` | `server/rolemem.py` |
 | `QSE_ROLE_UNLOAD_LAYA` | `ops/serve.env, server/app.py, server/rolemem.py` |
-| `QSE_ROUND_RUNNER` | `ops/profiles/_lightonocr.env, ops/profiles/_minicpm5.env, ops/profiles/_paddleocr_vl.env` and 6 more |
+| `QSE_ROUND_RUNNER` | `ops/profiles/_lightonocr.env, ops/profiles/_minicpm5.env, ops/profiles/_muse_glimmer.env` and 7 more |
 | `QSE_ROUND_WALK` | `server/app.py` |
 | `QSE_RUNNER_BUSY_WORK` | `ops/profiles/_flashnext.env, ops/profiles/_hy4.env, ops/profiles/_inkling2.env` and 4 more |
-| `QSE_RUNNER_COMMIT_MULTI` | `ops/profiles/inkling2-mini-derisked-nvfp4.env, ops/profiles/inkling2-mini-nvfp4.env, server/round_runner.py` |
+| `QSE_RUNNER_COMMIT_MULTI` | `ops/profiles/_muse_glimmer.env, ops/profiles/inkling2-mini-derisked-nvfp4.env, ops/profiles/inkling2-mini-nvfp4.env` and 1 more |
 | `QSE_RUNNER_COUNTERS` | `engine/models/flashnext/serving.py, server/round_runner.py` |
 | `QSE_RUNNER_GC` | `engine/cache.py, ops/profiles/_flashnext.env, ops/profiles/_hy4.env` and 4 more |
 | `QSE_RUNNER_GC_FULL_ROUNDS` | `ops/profiles/_flashnext.env, ops/profiles/_hy4.env, ops/profiles/_inkling2.env` and 2 more |
@@ -750,14 +762,14 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `QSE_RUNNER_JOINT1` | `engine/model.py, engine/models/qwen3_5/joint_graphs.py, server/round_runner.py` |
 | `QSE_RUNNER_JOINT_PRICE` | `ops/profiles/_hy4.env, server/round_runner.py` |
 | `QSE_RUNNER_LANE_MARGIN` | `server/round_runner.py` |
-| `QSE_RUNNER_LANE_PLAIN` | `engine/models/nemotron_h/serving.py, ops/profiles/_lightonocr.env, ops/profiles/_minicpm5.env` and 5 more |
+| `QSE_RUNNER_LANE_PLAIN` | `engine/models/nemotron_h/serving.py, ops/profiles/_lightonocr.env, ops/profiles/_minicpm5.env` and 6 more |
 | `QSE_RUNNER_LANE_PROBE` | `server/round_runner.py` |
-| `QSE_RUNNER_MTP_PACK` | `ops/profiles/inkling2-mini-derisked-nvfp4.env, ops/profiles/inkling2-mini-nvfp4.env, server/round_runner.py` |
-| `QSE_RUNNER_PIPE` | `engine/models/flashnext/engine.py, engine/models/hy4_flash/dfly.py, engine/models/hy4_flash/serving.py` and 12 more |
+| `QSE_RUNNER_MTP_PACK` | `ops/profiles/_muse_glimmer.env, ops/profiles/inkling2-mini-derisked-nvfp4.env, ops/profiles/inkling2-mini-nvfp4.env` and 1 more |
+| `QSE_RUNNER_PIPE` | `engine/models/flashnext/engine.py, engine/models/hy4_flash/dfly.py, engine/models/hy4_flash/serving.py` and 14 more |
 | `QSE_RUNNER_PRICED_CUT` | `ops/profiles/_hy4.env, ops/profiles/hy4-3.56.env, server/round_runner.py` |
 | `QSE_RUNNER_PRICED_EXPLORE` | `ops/profiles/_hy4.env, server/round_runner.py` |
 | `QSE_RUNNER_ROWCAP` | `server/app.py` |
-| `QSE_RUNNER_ROWCOPY` | `engine/rowcopy.py, ops/profiles/inkling2-mini-derisked-nvfp4.env, ops/profiles/inkling2-mini-nvfp4.env` and 1 more |
+| `QSE_RUNNER_ROWCOPY` | `engine/rowcopy.py, ops/profiles/_muse_glimmer.env, ops/profiles/inkling2-mini-derisked-nvfp4.env` and 2 more |
 | `QSE_RUNNER_SUPERVISED` | `server/round_runner.py` |
 | `QSE_RUNNER_VERDICT_WAIT_MS` | `server/round_runner.py` |
 | `QSE_SECRETS` | `install.sh, ops/make-secrets.sh, ops/start.sh` and 3 more |
@@ -785,13 +797,13 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `QSE_USAGE_DEFAULT` | `server/app.py` |
 | `QSE_USAGE_LEDGER` | `install.sh, ops/engines.sh, ops/serve.env` and 4 more |
 | `QSE_VISION_ASKED` | `ops/serve.env, ops/start.sh, server/remote/overlay.py` |
-| `QSE_WEIGHTS` | `engine/models/flashnext/corrector.py, engine/models/flashnext/coupled.py, engine/models/flashnext/serving.py` and 46 more |
-| `QSE_WEIGHTS_ALSO` | `ops/profiles/_flashnext.env, ops/profiles/_hy4.env, ops/profiles/_inkling2.env` and 12 more |
-| `QSE_WEIGHTS_DIR` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/profiles/_exl3.env` and 35 more |
-| `QSE_WEIGHTS_FILES` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/profiles/_exl3.env` and 19 more |
-| `QSE_WEIGHTS_GB` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/profiles/_inkling2.env` and 59 more |
-| `QSE_WEIGHTS_HF` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/profiles/_exl3.env` and 51 more |
-| `QSE_WEIGHTS_REVISION` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/profiles/_flashnext.env` and 53 more |
+| `QSE_WEIGHTS` | `engine/models/flashnext/corrector.py, engine/models/flashnext/coupled.py, engine/models/flashnext/serving.py` and 51 more |
+| `QSE_WEIGHTS_ALSO` | `ops/profiles/_flashnext.env, ops/profiles/_hy4.env, ops/profiles/_inkling2.env` and 13 more |
+| `QSE_WEIGHTS_DIR` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/profiles/_exl3.env` and 39 more |
+| `QSE_WEIGHTS_FILES` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/profiles/_exl3.env` and 20 more |
+| `QSE_WEIGHTS_GB` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/profiles/_inkling2.env` and 63 more |
+| `QSE_WEIGHTS_HF` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/profiles/_exl3.env` and 55 more |
+| `QSE_WEIGHTS_REVISION` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/profiles/_flashnext.env` and 57 more |
 | `QSE_WREN_MODEL` | `server/setup/wren.py` |
 
 <!-- /generated -->

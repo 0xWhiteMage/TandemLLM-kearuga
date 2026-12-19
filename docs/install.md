@@ -44,7 +44,7 @@ Run one engine per board. Two engines loading side by side run the board out of 
 Since 0.8.1 a new DGX Spark needs two commands and no Hugging Face token. Every file a profile reads is public on Hugging Face: our own packs, the vendors' releases, and turboderp's Flash-Next packs ([Qwen3.8-Flash-Next](flash-next.md)).
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/TandemLLM/TandemEngine/v0.23.1/install.sh
+curl -fsSLO https://raw.githubusercontent.com/TandemLLM/TandemEngine/v0.24.0/install.sh
 bash install.sh --setup --yes
 ```
 
@@ -96,7 +96,7 @@ bash ~/TandemLLM/run/ops/use-profile.sh flashnext-3.05
 Without `--setup`, one command sets up the NVFP4 profile, StairCut included:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/TandemLLM/TandemEngine/v0.23.1/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/TandemLLM/TandemEngine/v0.24.0/install.sh | bash
 ```
 
 The installer works in seven steps, and each step is skipped when it is already done, so running it again updates an install and resumes a download that stopped.
