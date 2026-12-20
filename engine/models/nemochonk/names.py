@@ -16,6 +16,7 @@ eliminating 57,344 individual CUDA allocations and preventing Linux page-cache t
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import struct
@@ -223,8 +224,30 @@ def _fadvise(fd: int, offset: int, length: int, advice: int) -> None:
             pass
 
 
+def _remaining_bytes(f) -> int:
+    return os.fstat(f.fileno()).st_size - f.tell()
+
+
+def _read_bounded(f, n: int, what: str) -> bytes:
+    if n < 0 or n > _remaining_bytes(f):
+        raise ValueError(f"{what} length {n} exceeds the remaining shard bytes")
+    data = f.read(n)
+    if len(data) != n:
+        raise EOFError(f"Unexpected EOF reading {what} ({len(data)}/{n} bytes)")
+    return data
+
+
+def _read_safetensors_header(f, path: str) -> tuple[int, dict]:
+    raw = _read_bounded(f, 8, f"{path} header length")
+    hdr_len = struct.unpack("<Q", raw)[0]
+    hdr_raw = _read_bounded(f, hdr_len, f"{path} header")
+    return hdr_len, json.loads(hdr_raw)
+
+
 def _read_exact_into(f, dst_u8: memoryview) -> None:
     n = len(dst_u8)
+    if n > _remaining_bytes(f):
+        raise EOFError(f"Unexpected EOF reading safetensors shard ({_remaining_bytes(f)}/{n} bytes)")
     pos = 0
     while pos < n:
         r = f.readinto(dst_u8[pos:])
@@ -234,9 +257,18 @@ def _read_exact_into(f, dst_u8: memoryview) -> None:
 
 
 def _tensor_from_bytes(f, nbytes: int, shape: list[int], dtype: torch.dtype) -> torch.Tensor:
+    dims = tuple(int(d) for d in shape)
+    if nbytes < 0 or any(d < 0 for d in dims):
+        raise ValueError(f"Invalid safetensors tensor byte count {nbytes} or shape {shape}")
+    element_size = torch.empty(0, dtype=dtype).element_size()
+    expected = math.prod(dims) * element_size
+    if nbytes != expected:
+        raise ValueError(f"Safetensors tensor byte count {nbytes} != shape {shape} * dtype size {element_size}")
+    if nbytes > _remaining_bytes(f):
+        raise ValueError(f"Safetensors tensor needs {nbytes} bytes, only {_remaining_bytes(f)} remain")
     buf = torch.empty(nbytes, dtype=torch.uint8)
     _read_exact_into(f, memoryview(buf.numpy()))
-    return buf.view(dtype).reshape(shape)
+    return buf.view(dtype).reshape(dims)
 
 
 def _load_exl3_overlays(overlay_spec: str, cfg: NemoChonkConfig, dev: torch.device, log=print):
@@ -305,8 +337,7 @@ def _load_exl3_expert_banks(manifest_path: str, cfg: NemoChonkConfig, dev: torch
         with open(sh_path, "rb") as sf_f:
             fd = sf_f.fileno()
             _fadvise(fd, 0, 0, getattr(os, "POSIX_FADV_SEQUENTIAL", 2))
-            hdr_len = struct.unpack("<Q", sf_f.read(8))[0]
-            hdr = json.loads(sf_f.read(hdr_len))
+            hdr_len, hdr = _read_safetensors_header(sf_f, sh_path)
             data_base = 8 + hdr_len
             want = [k for k in ("mul1", "up.trellis", "up.suh", "up.svh", "dn.trellis", "dn.suh", "dn.svh") if k in hdr]
             ordered = sorted(want, key=lambda k: hdr[k]["data_offsets"][0])
@@ -482,8 +513,7 @@ def load_nemochonk_weights(
         with open(sh_path, "rb") as f:
             fd = f.fileno()
             _fadvise(fd, 0, 0, getattr(os, "POSIX_FADV_SEQUENTIAL", 2))
-            hdr_len = struct.unpack("<Q", f.read(8))[0]
-            header = json.loads(f.read(hdr_len))
+            hdr_len, header = _read_safetensors_header(f, sh_path)
             data_base = 8 + hdr_len
             # Strict ascending byte-offset order -> pure sequential disk streaming!
             ordered = sorted(keys, key=lambda k: header[k]["data_offsets"][0])

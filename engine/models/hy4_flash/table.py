@@ -399,8 +399,17 @@ class EngramTable:
     def __init__(self, path: str, layer: int):
         self.path, self.layer = path, layer
         with open(path, "rb") as f:
-            n = struct.unpack("<Q", f.read(8))[0]
-            hdr = json.loads(f.read(n))
+            size = os.fstat(f.fileno()).st_size
+            raw = f.read(8)
+            if len(raw) != 8:
+                raise ValueError(f"{path}: truncated safetensors header length")
+            n = struct.unpack("<Q", raw)[0]
+            if n > size - 8:
+                raise ValueError(f"{path}: safetensors header length {n} exceeds file size {size}")
+            hdr_raw = f.read(n)
+            if len(hdr_raw) != n:
+                raise ValueError(f"{path}: truncated safetensors header")
+            hdr = json.loads(hdr_raw)
         self.meta = hdr.pop("__metadata__", None) or {}
         self._start, self._hdr, p = 8 + n, hdr, PREFIX.format(layer)
         self.prefix = p
@@ -436,10 +445,15 @@ class EngramTable:
         t = self._hdr.get(self.prefix + name)
         if t is None:
             raise ValueError(f"{self.path}: missing {self.prefix}{name}")
-        b0, b1 = t["data_offsets"]
+        b0, b1 = (int(x) for x in t["data_offsets"])
         with open(self.path, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            if b0 < 0 or b1 < b0 or self._start + b1 > size:
+                raise ValueError(f"{self.path}: tensor {self.prefix + name} data offsets [{b0}, {b1}] exceed file size {size}")
             f.seek(self._start + b0)
             raw = bytearray(f.read(b1 - b0))
+            if len(raw) != b1 - b0:
+                raise ValueError(f"{self.path}: truncated data for tensor {self.prefix + name}")
         return torch.frombuffer(raw, dtype=_DT[t["dtype"]]).reshape(t["shape"]).clone()
 
     def check(self, hashing) -> None:

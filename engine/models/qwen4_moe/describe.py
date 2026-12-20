@@ -2183,7 +2183,12 @@ class Qwen4MoEOp(Op):
 
     def _route(self, logits: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         probs = F.softmax(logits.float(), dim=-1)
-        wts, ids = torch.topk(probs, self.k, dim=-1)
+        if logits.is_cuda:
+            wts, ids = torch.topk(probs, self.k, dim=-1)
+        else:
+            # Keep the CPU router's tie break identical to the cascade fallback and Triton.
+            wts, ids = torch.sort(probs, dim=-1, descending=True, stable=True)
+            wts, ids = wts[..., :self.k], ids[..., :self.k]
         if self.norm_topk:
             wts = wts / wts.sum(dim=-1, keepdim=True)
         return ids.to(torch.int32), wts.to(logits.dtype).float()

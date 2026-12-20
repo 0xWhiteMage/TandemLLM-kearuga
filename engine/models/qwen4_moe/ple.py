@@ -37,6 +37,20 @@ _PRIME_1 = 10007
 _MUL1 = 0x83DCD12D
 
 
+def _read_safetensors_header(fh, path: str) -> tuple[int, dict]:
+    size = os.fstat(fh.fileno()).st_size
+    raw = fh.read(8)
+    if len(raw) != 8:
+        raise ValueError(f"{path}: truncated safetensors header length")
+    hlen = struct.unpack("<Q", raw)[0]
+    if hlen > size - 8:
+        raise ValueError(f"{path}: safetensors header length {hlen} exceeds file size {size}")
+    hdr_raw = fh.read(hlen)
+    if len(hdr_raw) != hlen:
+        raise ValueError(f"{path}: truncated safetensors header")
+    return hlen, json.loads(hdr_raw.decode("utf-8"))
+
+
 def _splitmix64(v: int) -> int:
     v = (v + _GAMMA) & _MASK64
     v = ((v ^ (v >> 30)) * _M1) & _MASK64
@@ -351,8 +365,7 @@ class ShardedSafetensorsNGramTable:
                 file_to_idx[fpath] = len(file_list)
                 file_list.append(fpath)
                 with open(fpath, "rb") as fh:
-                    hlen = struct.unpack("<Q", fh.read(8))[0]
-                    hdr = json.loads(fh.read(hlen).decode("utf-8"))
+                    hlen, hdr = _read_safetensors_header(fh, fpath)
                 file_headers[fpath] = (8 + hlen, hdr)
 
         self.files = file_list
@@ -615,8 +628,7 @@ class EXL3NGramTable:
         self.row_bytes = self.words_per_row * 2
 
         with open(path, "rb") as fh:
-            hlen = struct.unpack("<Q", fh.read(8))[0]
-            hdr = json.loads(fh.read(hlen).decode("utf-8"))
+            hlen, hdr = _read_safetensors_header(fh, path)
         data_base = 8 + hlen
         info = hdr[tensor_key]
         self.total_rows = int(info["shape"][0])
