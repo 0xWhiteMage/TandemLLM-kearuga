@@ -618,6 +618,27 @@ def test_bracket_args_live_streaming_truncation_hides_raw_markup():
     bpu, cpu, lpu, dpu = _drain_bracket_args(prose_unclosed, 5, names=["read_file"], eos=False, live=True)
     assert cpu + lpu == prose_unclosed and bpu.calls == [] and dpu == [], (cpu + lpu, dpu)
 
+    # Prose mentioning [TOOL_CALLS] before a real call must preserve prose and still parse the real call
+    prose_marker_call = 'Use [TOOL_CALLS] to call tools.\n[TOOL_CALLS]ping[ARGS]{}'
+    for size in (1, 5, len(prose_marker_call)):
+        for live in (True, False):
+            bm, cm, lm, _ = _drain_bracket_args(prose_marker_call, size, names=["ping"], eos=True, live=live)
+            assert cm + lm == "Use [TOOL_CALLS] to call tools.\n", (size, live, cm + lm)
+            assert [(c["function"]["name"], json.loads(c["function"]["arguments"])) for c in bm.calls] == [("ping", {})]
+
+    # Invalid headers and literal prose `<tool_call>...[ARGS] not json</tool_call>` must stay verbatim
+    for verbatim in (
+        '[TOOL_CALLS]line1\nline2[ARGS]{"a": 1}',
+        '[TOOL_CALLS]{bad}[ARGS]{"a": 1}',
+        '[TOOL_CALLS]<bad>[ARGS]{"a": 1}',
+        '[TOOL_CALLS]fn<tool_call>[ARGS]{"a": 1}',
+        'Doc: <tool_call>hello [ARGS] not json</tool_call>',
+    ):
+        for size in (1, 5, len(verbatim)):
+            for live in (True, False):
+                bv, cv, lv, dv = _drain_bracket_args(verbatim, size, names=["ping"], eos=True, live=live)
+                assert cv + lv == verbatim and bv.calls == [] and dv == [], (verbatim, size, live, cv + lv)
+
     # Unclosed bracket_args call ending at EOS must not emit a spurious "{}" delta via _close_function
     eos_cut = '[TOOL_CALLS]write_file[ARGS]{"path": "a.py"'
     for size in (1, 7, len(eos_cut)):

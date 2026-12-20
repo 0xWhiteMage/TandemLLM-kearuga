@@ -41,7 +41,10 @@ def _parse_header(hdr: str) -> str | None:
 
 
 def _valid_header(hdr: str) -> str | None:
-    if OPEN in hdr or CLOSE in hdr or "\n" in hdr or "\r" in hdr:
+    if OPEN in hdr or CLOSE in hdr or CALL_OPEN in hdr or "\n" in hdr or "\r" in hdr:
+        return None
+    stripped = hdr.lstrip()
+    if not stripped or stripped[0] in "<{[":
         return None
     return _parse_header(hdr)
 
@@ -114,11 +117,17 @@ class BracketArgsCalls:
             if self._state == "header":
                 idx = self._buf.find(ARGS_TAG)
                 if idx < 0:
+                    s = self._buf.lstrip()
+                    if ("\n" in self._buf or "\r" in self._buf or OPEN in self._buf
+                            or CLOSE in self._buf or CALL_OPEN in self._buf
+                            or (s and s[0] in "<{[")):
+                        out.append(CALL_OPEN)
+                        self._state = "idle"
+                        continue
                     return "".join(out)
-                name = _parse_header(self._buf[:idx])
+                name = _valid_header(self._buf[:idx])
                 if not name:
-                    out.append(CALL_OPEN + self._buf[:idx + len(ARGS_TAG)])
-                    self._buf = self._buf[idx + len(ARGS_TAG):]
+                    out.append(CALL_OPEN)
                     self._state = "idle"
                     self.bad += 1
                     continue
@@ -300,12 +309,18 @@ class BracketArgsStream:
             if self._state == "header":
                 idx = self._buf.find(ARGS_TAG)
                 if idx < 0:
+                    s = self._buf.lstrip()
+                    if ("\n" in self._buf or "\r" in self._buf or OPEN in self._buf
+                            or CLOSE in self._buf or CALL_OPEN in self._buf
+                            or (s and s[0] in "<{[")):
+                        out.append(CALL_OPEN)
+                        self._state = "idle"
+                        continue
                     return "".join(out)
                 raw_hdr = self._buf[:idx]
-                name = _parse_header(raw_hdr)
+                name = _valid_header(raw_hdr)
                 if not name:
-                    out.append(CALL_OPEN + raw_hdr + ARGS_TAG)
-                    self._buf = self._buf[idx + len(ARGS_TAG):]
+                    out.append(CALL_OPEN)
                     self._state = "idle"
                     self.bad += 1
                     continue
@@ -481,7 +496,10 @@ class BracketArgsReader(BlockReader):
         idx = inner.find(ARGS_TAG)
         if idx <= 0:
             return False
-        return _valid_header(inner[:idx]) is not None and inner.lstrip()[:1] not in ("<", "{", "[")
+        return (
+            _valid_header(inner[:idx]) is not None
+            and inner[idx + len(ARGS_TAG):].lstrip().startswith("{")
+        )
 
     def raw_block(self, inner: str, closed: bool) -> str:
         return CALL_OPEN + inner
