@@ -60,7 +60,7 @@ def test_the_ci_runs_the_engine_only():
     with open(os.path.join(WF, "tests.yml")) as f:
         text = f.read()
     for gone in (r"\bapp/tests", "dashboard-dist", "download-artifact", "npm ", "TandemApp.git",
-                 "TANDEMAPP_SRC", "headless"):
+                 "TANDEMAPP_SRC", r"(?<!opencv-python-)headless"):
         assert not re.search(gone, text), gone
     return "cpu only"
 

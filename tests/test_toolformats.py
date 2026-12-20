@@ -755,6 +755,20 @@ def test_bracket_args_malformed_json_does_not_close_corrupt_call():
             assert bn.calls == [] and dn == []
             assert cn + ln == text and "<tool_call>" not in (cn + ln), (text, size, cn + ln)
 
+    # Non-JSON bodies opening with `{` stay literal on EOS (`malformed-kept-literal` contract)
+    for lit in (
+        "Broken [TOOL_CALLS]write_file[ARGS]{not json",
+        "Broken [TOOL_CALLS]write_file[ARGS]{not json}",
+    ):
+        for size in (1, 5, len(lit)):
+            bl, cl, ll, dl = _drain_bracket_args(lit, size, names=["write_file"], eos=True, live=True)
+            assert cl + ll == lit and bl.calls == [] and dl == [] and not bl.cut_live, (lit, size, cl + ll, dl)
+
+    # Opening `{` cut by max_tokens (`eos=False`) still suppresses raw markup under live=True
+    for size in (1, 5, 40):
+        bc, cc, lc, dc = _drain_bracket_args("Note.[TOOL_CALLS]write_file[ARGS]{", size, names=["write_file"], eos=False, live=True)
+        assert cc + lc == "Note." and bc.calls == [] and dc == [] and bc.cut_live is True and bc.discarded == 1
+
     for inner in ('write_file[ARGS]{bad', '[ARGS]{}', 'write_file[ARGS][1, 2]', 'write_file[ARGS]   '):
         msg = diagnose(inner, "bracket_args")
         assert msg and "NAME" not in msg and "KEY" not in msg, (inner, msg)

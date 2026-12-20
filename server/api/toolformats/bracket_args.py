@@ -625,6 +625,14 @@ class BracketArgsReader(BlockReader):
             if raw[k] != "{":
                 buf._done_params = True
                 return
+            m = k + 1
+            while m < limit and raw[m].isspace():
+                m += 1
+            if m >= limit:
+                return
+            if raw[m] not in ('"', "}"):
+                buf._done_params = True
+                return
             if not buf._start_function(name):
                 return
             self._header_done = True
