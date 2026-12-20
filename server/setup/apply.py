@@ -1004,7 +1004,11 @@ class Runner:
         if script not in SCRIPTS:
             raise ValueError(f"{script} is not one of the setup job's scripts")
         for a in args:
-            if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", a):
+            ordinary = re.fullmatch(r"[A-Za-z0-9._-]{1,64}", a)
+            community = a.startswith(registry.COMMUNITY_PREFIX) and \
+                len(a) <= len(registry.COMMUNITY_PREFIX) + 80 and \
+                re.fullmatch(registry.COMMUNITY_SLUG, a[len(registry.COMMUNITY_PREFIX):])
+            if not ordinary and not community:
                 raise ValueError(f"argument {a!r} is not an id or a number")
         return ["bash", os.path.join(self.ops, script), *args]
 
@@ -1393,9 +1397,15 @@ class Runner:
         shown = None
         while True:
             try:
-                n = requests_in(self.http(f"http://127.0.0.1:{port}/health", timeout=5))
-            except Exception:                                    # noqa: BLE001
-                return True                 # no engine answers: there is nothing to drain
+                health = self.http(f"http://127.0.0.1:{port}/health", timeout=5)
+                if not isinstance(health, dict):
+                    raise ValueError("the /health response is not a JSON object")
+                n = requests_in(health)
+            except Exception as exc:                                  # noqa: BLE001
+                # An unreadable health answer does not prove the engine is
+                # idle. Refuse the stop rather than draining blind.
+                return self._fail(sid, f"could not read /health ({type(exc).__name__}: {exc}); "
+                                       "nothing changed")
             if n == 0:
                 return True
             if n != shown:

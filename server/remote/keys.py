@@ -27,6 +27,7 @@ import pwd
 import re
 import stat
 import tempfile
+from contextlib import contextmanager
 
 from server.remote.grammar import EXIT_REFUSED, Refusal
 
@@ -106,6 +107,23 @@ def _ours(cmd: str | None, control: str) -> bool:
     return len(words) >= 2 and os.path.realpath(words[0]) == os.path.realpath(control) and words[1] == "remote"
 
 
+@contextmanager
+def _locked(path: str):
+    """Hold the stable lock shared by authorized_keys install and unpair.
+
+    Both operations replace the authorized_keys inode, so the lock must not be
+    taken on that inode itself: a writer that opened the old inode could
+    otherwise append after the replacement and lose its line.
+    """
+    fd = os.open(path + ".lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0) |
+                 getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)                 # closing also releases the flock
+
+
 def unpair(control: str, key_id: str | None, user_auth: str | None, path: str | None = None) -> dict:
     """Remove the one line of the call's key; a Refusal when the key is not known or not one line."""
     path = path or os.path.expanduser("~/.ssh/authorized_keys")
@@ -114,6 +132,15 @@ def unpair(control: str, key_id: str | None, user_auth: str | None, path: str | 
         raise Refusal("key_unknown", "this call's key is not known: its forced command names no "
                                      "--key-id and sshd gives no SSH_USER_AUTH (ExposeAuthInfo); "
                                      "nothing was removed", EXIT_REFUSED)
+    try:
+        with _locked(path):
+            return _unpair_locked(control, key_id, blob, path)
+    except FileNotFoundError:
+        raise Refusal("key_unknown", f"{path} does not exist: nothing was removed", EXIT_REFUSED) from None
+
+
+def _unpair_locked(control: str, key_id: str | None, blob: tuple[str, str] | None, path: str) -> dict:
+    """The unpair read/modify/replace, with the stable lock already held."""
     try:
         with open(path, "rb") as fh:
             raw = fh.read()
@@ -210,39 +237,39 @@ def install(control: str, key_id: str, key_type: str, key_b64: str, path: str | 
             os.chmod(d, 0o700)
         except OSError as exc:
             raise Unsafe("ssh_dir_create", f"{d} cannot be created ({exc.strerror})") from None
-    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-    created = not os.path.lexists(path)
-    try:
-        fd = os.open(path, flags, 0o600)
-    except OSError as exc:
-        raise Unsafe("authorized_keys_open", f"{path} cannot be opened ({exc.strerror})") from None
-    try:
-        st = os.fstat(fd)
-        _check(st, path, uid, "authorized_keys")            # the file opened, not a name checked earlier
-        if created:
-            os.fchmod(fd, 0o600)
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        raw, chunk = b"", os.read(fd, 1 << 16)
-        while chunk:
-            raw += chunk
-            chunk = os.read(fd, 1 << 16)
-        line = key_line(control, key_id, key_type, key_b64)
-        for ln in raw.decode("utf-8", "surrogateescape").split("\n"):
-            p = split_line(ln)
-            if not p:
-                continue
-            cmd = forced_command(p[0])
-            ours = _ours(cmd, control)
-            if (p[1], p[2]) == (key_type, key_b64):
+    with _locked(path):
+        flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        created = not os.path.lexists(path)
+        try:
+            fd = os.open(path, flags, 0o600)
+        except OSError as exc:
+            raise Unsafe("authorized_keys_open", f"{path} cannot be opened ({exc.strerror})") from None
+        try:
+            st = os.fstat(fd)
+            _check(st, path, uid, "authorized_keys")            # the file opened, not a name checked earlier
+            if created:
+                os.fchmod(fd, 0o600)
+            raw, chunk = b"", os.read(fd, 1 << 16)
+            while chunk:
+                raw += chunk
+                chunk = os.read(fd, 1 << 16)
+            line = key_line(control, key_id, key_type, key_b64)
+            for ln in raw.decode("utf-8", "surrogateescape").split("\n"):
+                p = split_line(ln)
+                if not p:
+                    continue
+                cmd = forced_command(p[0])
+                ours = _ours(cmd, control)
+                if (p[1], p[2]) == (key_type, key_b64):
+                    if ours and _matches_id(cmd, key_id):
+                        return {"added": False, "created": False, "line": line}
+                    raise Unsafe("key_present", "this key already has a line of its own in authorized_keys: "
+                                                "nothing was added")
                 if ours and _matches_id(cmd, key_id):
-                    return {"added": False, "created": False, "line": line}
-                raise Unsafe("key_present", "this key already has a line of its own in authorized_keys: "
-                                            "nothing was added")
-            if ours and _matches_id(cmd, key_id):
-                raise Unsafe("key_id_taken", f"another key holds the id {key_id}: nothing was added")
-        data = (b"\n" if raw and not raw.endswith(b"\n") else b"") + line.encode() + b"\n"
-        os.write(fd, data)
-        os.fsync(fd)
-        return {"added": True, "created": created, "line": line}
-    finally:
-        os.close(fd)
+                    raise Unsafe("key_id_taken", f"another key holds the id {key_id}: nothing was added")
+            data = (b"\n" if raw and not raw.endswith(b"\n") else b"") + line.encode() + b"\n"
+            os.write(fd, data)
+            os.fsync(fd)
+            return {"added": True, "created": created, "line": line}
+        finally:
+            os.close(fd)

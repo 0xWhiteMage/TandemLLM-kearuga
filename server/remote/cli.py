@@ -175,10 +175,10 @@ def _job_answer(job: dict) -> tuple[dict, int]:
 
 
 def _create(tree: Tree, kind: str, call, target: dict | None = None, note: str | None = None,
-            extra: dict | None = None):
+            extra: dict | None = None, spawn: bool = True):
     try:
         return _job_answer(lifecycle.create(tree, kind, call.opts.get("--when"), call.opts.get("--deadline"),
-                                            target=target, note=note, extra=extra))
+                                            target=target, note=note, extra=extra, spawn=spawn))
     except lifecycle.Busy as b:
         raise Refusal("busy", "another lifecycle job is acting; tandem remote status shows it", EXIT_BUSY,
                       job=b.job) from None
@@ -198,14 +198,15 @@ def v_restart(tree, call):
     return _create(tree, "restart", call)
 
 
-def _apply(tree: Tree, call, kind: str, new: dict, note: str, need_confirm: bool = True):
+def _apply(tree: Tree, call, kind: str, new: dict, note: str, need_confirm: bool = True,
+           spawn: bool = True):
     p = overlay.plan(tree, new)
     if need_confirm or "confirm_fingerprint" in p:
         overlay.check_confirm(p, call.opts.get("--confirm") or (None if need_confirm else p["confirm"]),
                               call.opts.get("--confirm-fingerprint"))
     if "--when" not in call.opts:
         call.opts["--when"] = {"mode": "idle"}
-    body, rc = _create(tree, kind, call, target=new, note=note)
+    body, rc = _create(tree, kind, call, target=new, note=note, spawn=spawn)
     body["plan"] = p
     return body, rc
 
@@ -294,11 +295,17 @@ def v_doctor(tree, call):
 
 def v_unpair(tree, call, info, env):
     control = tree.control or os.path.join(tree.base, "bin", "tandem")
-    body = keys.unpair(control, info.get("key"), env.get("SSH_USER_AUTH"))
     if info.get("key"):
-        # SEC-10: the key's own HTTP token goes with its line (the last one leaves the lock)
+        # Revoke the HTTP token before removing the SSH key. If the token file
+        # cannot be read or updated, leave the key in place and refuse the call.
         from server.api import access
-        access.drop(tree.http_token, info["key"])
+        try:
+            access.drop(tree.http_token, info["key"])
+        except (OSError, ValueError) as exc:
+            raise Refusal("token_drop_failed",
+                          f"the key's HTTP token could not be removed ({type(exc).__name__}: {exc}); "
+                          "the authorized key was not removed", EXIT_REFUSED) from None
+    body = keys.unpair(control, info.get("key"), env.get("SSH_USER_AUTH"))
     return body, EXIT_OK
 
 
@@ -316,12 +323,33 @@ def _not_busy(tree: Tree, call) -> None:
                           job=lifecycle.brief(cur))
 
 
+def _cancel_reserved(tree: Tree, body: dict | None) -> None:
+    """Cancel a job reserved with spawn=False when its extension change did not finish."""
+    if not body or not (body.get("job") or {}).get("id"):
+        return
+    job = lifecycle.read_job(tree, body["job"]["id"])
+    if job is not None and job.get("state") == "waiting":
+        job.update(state="cancelled", ended_at=lifecycle.utc(),
+                   message="the extension change failed; the job was not started")
+        lifecycle.write_job(tree, job)
+
+
 def v_ext_install(tree, call):
     _not_busy(tree, call)
-    body = ext.ext_install(tree, call.opts["--sha256"], call.opts["--name"], call.opts.get("--module"))
+    reserved = None
     if "--when" in call.opts:
-        job, _ = _create(tree, "restart", call)
-        body.update(job)
+        # Reserve the lifecycle job before touching the wheel, venv or registry.
+        # It is spawned only after the change, so its runner cannot restart in
+        # the middle of the install.
+        reserved, _ = _create(tree, "restart", call, spawn=False)
+    try:
+        body = ext.ext_install(tree, call.opts["--sha256"], call.opts["--name"], call.opts.get("--module"))
+        if reserved is not None:
+            lifecycle._spawn(tree, reserved["job"]["id"])
+            body.update(reserved)
+    except Exception:
+        _cancel_reserved(tree, reserved)
+        raise
     return body, EXIT_OK
 
 
@@ -330,16 +358,22 @@ def v_ext_remove(tree, call):
     _not_busy(tree, call)
     info = ext.ext_remove(tree, dist, call.opts.get("--and-mode"))
     body: dict = {"removed": info, "restart_needed": True}
-    if info["in_use"]:
-        # engine mode first, through the overlay as `mode set engine` writes it; a busy job refuses
-        # here, before anything is uninstalled
-        job, _ = _apply(tree, call, "mode", _engine_mode(tree), f"mode engine (ext remove {dist})",
-                        need_confirm=False)
-        body.update(job)
-    body["removed"].update(ext.uninstall(tree, dist))
-    if not info["in_use"] and "--when" in call.opts:
-        job, _ = _create(tree, "restart", call)
-        body.update(job)
+    reserved = None
+    try:
+        if info["in_use"]:
+            # Reserve the mode job before uninstalling; spawn it afterwards.
+            reserved, _ = _apply(tree, call, "mode", _engine_mode(tree), f"mode engine (ext remove {dist})",
+                                 need_confirm=False, spawn=False)
+            body.update(reserved)
+        elif "--when" in call.opts:
+            reserved, _ = _create(tree, "restart", call, spawn=False)
+            body.update(reserved)
+        body["removed"].update(ext.uninstall(tree, dist))
+        if reserved is not None:
+            lifecycle._spawn(tree, reserved["job"]["id"])
+    except Exception:
+        _cancel_reserved(tree, reserved)
+        raise
     return body, EXIT_OK
 
 

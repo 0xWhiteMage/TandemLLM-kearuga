@@ -294,7 +294,15 @@ class Runner:
             if self.cancelled():
                 return False
             code, h = self.health()
-            n = requests_in(h) if code == 200 else 0
+            if code != 200:
+                self.fail(f"/health returned HTTP {code}; the engine's request count is unknown, "
+                          "nothing changed")
+                return False
+            try:
+                n = requests_in(h)
+            except (AttributeError, TypeError, ValueError) as exc:
+                self.fail(f"/health did not return a readable request count ({exc}); nothing changed")
+                return False
             if n == 0:
                 return True
             if n != shown:
@@ -472,7 +480,7 @@ class Runner:
         # back to the version the engine last ran with
         m = overlay.manifest(self.tree)
         back = target["from"] if target else m.get("good")
-        if back is None or back == m["current"]:
+        if back is None:
             self.fail("the engine did not reach /health (logs/engine.log, logs/launcher.log)")
             return 1
         self.save(phase="restoring")

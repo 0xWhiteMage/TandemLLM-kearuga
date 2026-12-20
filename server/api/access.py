@@ -47,6 +47,7 @@ Standard library only.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import hmac
 import ipaddress
@@ -56,6 +57,7 @@ import secrets
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 
 from server.api.auth import LOOPBACK
 
@@ -139,23 +141,43 @@ def _write(path: str, lines: list[tuple[str, str | None]]) -> None:
     os.replace(tmp, path)
 
 
+@contextmanager
+def _update_lock(path: str):
+    """Serialize token-file updates across processes.
+
+    The lock lives beside the token file, not on its inode: `_write` atomically
+    replaces that inode, so locking the token file itself would not exclude the
+    next writer.
+    """
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    fd = os.open(path + ".lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0) |
+                 getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)                 # closing also releases the flock
+
+
 def rotate(path: str, key_id: str | None = None) -> tuple[str, bool]:
     """A new token: its hash written to `path` (600, atomically), the token returned once.
     (the token, whether one was there before). Without `key_id` the file holds this token alone;
     with it, the key's line (and the install's lock) is replaced and every other line kept."""
     token = secrets.token_urlsafe(TOKEN_BYTES)
-    before = os.path.exists(path)
-    if key_id is None:
-        _write(path, [(token_hash(token), None)])
+    with _update_lock(path):
+        before = os.path.exists(path)
+        if key_id is None:
+            _write(path, [(token_hash(token), None)])
+            return token, before
+        try:
+            old = read_lines(path) or []
+        except ValueError:
+            old = []                                   # a file that does not read: this token alone
+        keep = [(h, o) for h, o in old if o not in (key_id, LOCK)]
+        before = any(o == key_id for _h, o in old)
+        _write(path, keep + [(token_hash(token), key_id)])
         return token, before
-    try:
-        old = read_lines(path) or []
-    except ValueError:
-        old = []                                   # a file that does not read: this token alone
-    keep = [(h, o) for h, o in old if o not in (key_id, LOCK)]
-    before = any(o == key_id for _h, o in old)
-    _write(path, keep + [(token_hash(token), key_id)])
-    return token, before
 
 
 def issue(path: str, key_id: str) -> str:
@@ -165,23 +187,27 @@ def issue(path: str, key_id: str) -> str:
 
 def lock(path: str) -> bool:
     """The install's lock: the hash of a token nobody holds, when no token file exists. True when written."""
-    if os.path.exists(path):
-        return False
-    _write(path, [(token_hash(secrets.token_urlsafe(TOKEN_BYTES)), LOCK)])
-    return True
+    with _update_lock(path):
+        if os.path.exists(path):
+            return False
+        _write(path, [(token_hash(secrets.token_urlsafe(TOKEN_BYTES)), LOCK)])
+        return True
 
 
 def drop(path: str, key_id: str) -> bool:
-    """`key_id`'s line out (unpair). The last line going leaves the lock, never an open network."""
-    try:
+    """`key_id`'s line out (unpair). The last line going leaves the lock, never an open network.
+
+    False means there was no matching line (or no token file). A malformed or
+    unreadable file raises: callers must not remove the corresponding SSH key
+    while leaving its HTTP token in an unknown state.
+    """
+    with _update_lock(path):
         old = read_lines(path)
-    except ValueError:
-        return False
-    if not old or not any(o == key_id for _h, o in old):
-        return False
-    keep = [(h, o) for h, o in old if o != key_id]
-    _write(path, keep or [(token_hash(secrets.token_urlsafe(TOKEN_BYTES)), LOCK)])
-    return True
+        if not old or not any(o == key_id for _h, o in old):
+            return False
+        keep = [(h, o) for h, o in old if o != key_id]
+        _write(path, keep or [(token_hash(secrets.token_urlsafe(TOKEN_BYTES)), LOCK)])
+        return True
 
 
 class Gate:
@@ -224,10 +250,19 @@ class Gate:
             if now < self._next:
                 return self._hash
             self._next = now + RECHECK_S
-            try:
-                st = os.stat(self.token_file) if self.token_file else None
-            except OSError:
+            if not self.token_file:
                 st = None
+            else:
+                try:
+                    st = os.stat(self.token_file)
+                except FileNotFoundError:
+                    st = None
+                except (OSError, ValueError):
+                    # An inaccessible token file is not the same as no token
+                    # file: fail closed rather than disabling the HTTP gate.
+                    self._seen = ("unreadable",)
+                    self._hash = ""
+                    return self._hash
             seen = "none" if st is None else (st.st_ino, st.st_size, st.st_mtime_ns)
             if seen != self._seen:
                 self._seen = seen
@@ -236,7 +271,9 @@ class Gate:
                 else:
                     try:
                         got = read_lines(self.token_file)
-                        self._hash = tuple(h for h, _o in got) if got else None
+                        # If the file vanished between stat and read, do not
+                        # turn that race into an open gate either.
+                        self._hash = tuple(h for h, _o in got) if got is not None else ""
                     except (OSError, ValueError):
                         self._hash = ""
             return self._hash
