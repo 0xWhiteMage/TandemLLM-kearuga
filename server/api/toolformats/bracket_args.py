@@ -7,8 +7,8 @@ Models in this format emit one or more calls as:
 
 Multiple calls appear back-to-back before end-of-turn (`</s>`), with no separate closing tag between calls.
 Rewrites complete blocks into `server/api/toolcall.py`'s `<tool_call>[{"name": ..., "arguments": {...}}]</tool_call>`
-JSON tier in both batch (`rewrite`) and streaming (`stream_rewriter`) paths, preserving malformed or incomplete blocks
-as literal text.
+JSON tier on the batch (`rewrite`) path, and streams `{fn}[ARGS]{json}` blocks live through `ToolCallBuffer` via
+`BracketArgsStream` + `BracketArgsReader` so `max_tokens` cuts never dump raw `[TOOL_CALLS]` markup as content.
 """
 
 from __future__ import annotations
@@ -16,8 +16,9 @@ from __future__ import annotations
 import json
 import re
 
-from server.api.toolcall import CLOSE, OPEN
-from server.api.toolformats import ToolFormat, register
+from server.api import callrepair
+from server.api.toolcall import CLOSE, OPEN, _call, _kinds_of, _typed, convert
+from server.api.toolformats import BlockReader, ToolFormat, register
 
 CALL_OPEN = "[TOOL_CALLS]"
 CALL_ID_TAG = "[CALL_ID]"
@@ -237,6 +238,567 @@ def rewrite_bracket_args(text: str, eos: bool = False) -> str:
     return p.feed(text) + p.finish(eos=eos)
 
 
+class BracketArgsStream:
+    """Streaming framer for `[TOOL_CALLS]{fn}([CALL_ID]{id})?[ARGS]{json}` into `ToolCallBuffer`.
+
+    Once `[TOOL_CALLS]{fn}[ARGS]{` opens a JSON-object call, frames it immediately as
+    `<tool_call>{fn}[ARGS]{...}</tool_call>` so `BracketArgsReader` can stream arguments live
+    through `ToolCallBuffer` and `ToolCallBuffer.finish(eos=False)` handles `max_tokens` cuts
+    via `_cut_live()` / `cut_block` without dumping raw `[TOOL_CALLS]` markup as assistant content.
+    Malformed bodies that do not open with `{` stay outside `<tool_call>` as raw fallback text.
+    """
+
+    def __init__(self):
+        self._buf = ""
+        self._state = "idle"      # "idle" | "header" | "body_lead" | "body_obj" | "body_raw"
+        self._raw_header = ""
+        self._name = ""
+        self._scan = 0
+        self._depth = 0
+        self._in_str = False
+        self._esc = False
+        self.blocks = 0
+        self.bad = 0
+
+    def _reset_body(self) -> None:
+        self._raw_header = ""
+        self._name = ""
+        self._scan = 0
+        self._depth = 0
+        self._in_str = False
+        self._esc = False
+
+    def feed(self, piece: str) -> str:
+        self._buf += piece
+        out: list[str] = []
+        while True:
+            if self._state == "idle":
+                i = self._buf.find(CALL_OPEN)
+                if i < 0:
+                    k = len(self._buf) - _pending_prefix_len(self._buf, CALL_OPEN)
+                    if k > 0:
+                        out.append(self._buf[:k])
+                        self._buf = self._buf[k:]
+                    return "".join(out)
+                if i > 0:
+                    out.append(self._buf[:i])
+                self._buf = self._buf[i + len(CALL_OPEN):]
+                self._state = "header"
+                continue
+
+            if self._state == "header":
+                idx = self._buf.find(ARGS_TAG)
+                if idx < 0:
+                    return "".join(out)
+                raw_hdr = self._buf[:idx]
+                name = _parse_header(raw_hdr)
+                if not name:
+                    out.append(CALL_OPEN + raw_hdr + ARGS_TAG)
+                    self._buf = self._buf[idx + len(ARGS_TAG):]
+                    self._state = "idle"
+                    self.bad += 1
+                    continue
+                self._reset_body()
+                self._raw_header = raw_hdr
+                self._name = name
+                self._buf = self._buf[idx + len(ARGS_TAG):]
+                self._state = "body_lead"
+                continue
+
+            if self._state == "body_lead":
+                n = len(self._buf)
+                while self._scan < n and self._buf[self._scan].isspace():
+                    self._scan += 1
+                if self._scan >= n:
+                    return "".join(out)
+                if self._buf[self._scan] == "{":
+                    out.append(OPEN + self._raw_header + ARGS_TAG + "{")
+                    self._buf = self._buf[self._scan + 1:]
+                    self._scan = 0
+                    self._depth = 1
+                    self._in_str = False
+                    self._esc = False
+                    self._state = "body_obj"
+                    continue
+                self._scan = 0
+                self._state = "body_raw"
+                continue
+
+            if self._state == "body_obj":
+                buf = self._buf
+                n = len(buf)
+                i = 0
+                in_str = self._in_str
+                esc = self._esc
+                depth = self._depth
+                closed_at = -1
+                while i < n:
+                    ch = buf[i]
+                    if in_str:
+                        if esc:
+                            esc = False
+                        elif ch == "\\":
+                            esc = True
+                        elif ch == '"':
+                            in_str = False
+                    else:
+                        if ch == '"':
+                            in_str = True
+                        elif ch == "{":
+                            depth += 1
+                        elif ch == "}":
+                            depth -= 1
+                            if depth == 0:
+                                closed_at = i + 1
+                                break
+                    i += 1
+                self._in_str = in_str
+                self._esc = esc
+                self._depth = depth
+                if closed_at < 0:
+                    if buf:
+                        out.append(buf)
+                        self._buf = ""
+                    return "".join(out)
+                out.append(buf[:closed_at] + CLOSE)
+                self._buf = buf[closed_at:]
+                self._reset_body()
+                self._state = "idle"
+                self.blocks += 1
+                continue
+
+            # Raw fallback (body did not start with `{`): close at next `[TOOL_CALLS]` or `finish()`
+            nxt = self._buf.find(CALL_OPEN, self._scan)
+            if nxt < 0:
+                self._scan = max(0, len(self._buf) - (len(CALL_OPEN) - 1))
+                return "".join(out)
+            got = _bracket_args_block(self._name, self._buf[:nxt])
+            if got is None:
+                self.bad += 1
+                out.append(CALL_OPEN + self._raw_header + ARGS_TAG + self._buf[:nxt])
+            else:
+                self.blocks += 1
+                out.append(got)
+            self._buf = self._buf[nxt + len(CALL_OPEN):]
+            self._reset_body()
+            self._state = "header"
+
+    def open_len(self) -> int | None:
+        if self._state in ("body_lead", "body_raw"):
+            return len(self._name) + len(ARGS_TAG) + len(self._buf)
+        return None
+
+    def open_text(self) -> str | None:
+        if self._state in ("body_lead", "body_raw"):
+            return self._name + ARGS_TAG + self._buf
+        return None
+
+    def drop_open(self) -> bool:
+        if self._state not in ("body_lead", "body_obj", "body_raw"):
+            return False
+        self._buf = ""
+        self._reset_body()
+        self._state = "idle"
+        return True
+
+    def cut(self) -> None:
+        self._buf = ""
+        self._reset_body()
+        self._state = "idle"
+
+    def finish(self, eos: bool = False) -> str:
+        buf, state, raw_hdr, name = self._buf, self._state, self._raw_header, self._name
+        self._buf = ""
+        self._reset_body()
+        self._state = "idle"
+        if state == "idle":
+            return buf
+        if state == "header":
+            return CALL_OPEN + buf
+        if state == "body_lead":
+            self.bad += 1
+            return CALL_OPEN + raw_hdr + ARGS_TAG + buf
+        if state == "body_obj":
+            # `<tool_call>{name}[ARGS]{...` is already open inside ToolCallBuffer; let
+            # ToolCallBuffer.finish(eos=eos) handle live cut / hold / raw fallback cleanly.
+            return buf
+        got = _bracket_args_block(name, buf)
+        if got is not None:
+            self.blocks += 1
+            return got
+        self.bad += 1
+        return CALL_OPEN + raw_hdr + ARGS_TAG + buf
+
+
+class BracketArgsReader(BlockReader):
+    """Streaming `BlockReader` for `{name}[ARGS]{json}` blocks inside `ToolCallBuffer`.
+
+    Streams JSON arguments incrementally as OpenAI `tool_calls` deltas (with depth-1 key
+    renaming via `callrepair.rename_key` and optional quoted-scalar typed coercion) while
+    tracking JSON string/brace depth in `find_close` so embedded `</tool_call>` strings never
+    terminate a call early.
+    """
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self) -> None:
+        self._header_done = False
+        self._name: str | None = None
+        self._obj_start = -1
+        self._fc_scan = 0
+        self._fc_depth = 0
+        self._fc_in_str = False
+        self._fc_esc = False
+        self._fc_done = False
+        self._jstate = "expect_first_key_or_end"
+        self._jstack: list[str] = []
+        self._jin_str = False
+        self._jesc = False
+        self._key_buf = ""
+        self._key_esc = False
+        self._val_buf = ""
+        self._val_esc = False
+        self._cur_kinds = None
+
+    def takes(self, head: str) -> bool:
+        return head[0] not in "<{["
+
+    def owns_block(self, inner: str) -> bool:
+        return ARGS_TAG in inner and inner.lstrip()[:1] not in ("<", "{", "[")
+
+    def raw_block(self, inner: str, closed: bool) -> str:
+        return CALL_OPEN + inner
+
+    def find_close(self, buf) -> int:
+        raw = buf._buf
+        head = raw.lstrip()
+        if not head or head[0] in "<{[":
+            return raw.find(CLOSE, buf._close_scan)
+        if self._obj_start < 0:
+            idx = raw.find(ARGS_TAG)
+            if idx < 0:
+                return -1
+            k = idx + len(ARGS_TAG)
+            n = len(raw)
+            while k < n and raw[k].isspace():
+                k += 1
+            if k >= n:
+                return -1
+            if raw[k] != "{":
+                return raw.find(CLOSE, buf._close_scan)
+            self._obj_start = k
+            self._fc_scan = k + 1
+            self._fc_depth = 1
+            self._fc_in_str = False
+            self._fc_esc = False
+            self._fc_done = False
+        if not self._fc_done:
+            i = self._fc_scan
+            n = len(raw)
+            in_str = self._fc_in_str
+            esc = self._fc_esc
+            depth = self._fc_depth
+            while i < n:
+                ch = raw[i]
+                if in_str:
+                    if esc:
+                        esc = False
+                    elif ch == "\\":
+                        esc = True
+                    elif ch == '"':
+                        in_str = False
+                else:
+                    if ch == '"':
+                        in_str = True
+                    elif ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth == 0:
+                            i += 1
+                            self._fc_done = True
+                            break
+                i += 1
+            self._fc_scan = i
+            self._fc_in_str = in_str
+            self._fc_esc = esc
+            self._fc_depth = depth
+        if not self._fc_done:
+            return -1
+        return raw.find(CLOSE, self._fc_scan)
+
+    def parse(self, inner: str, types: dict | None) -> list[dict] | None:
+        if inner.lstrip()[:1] in ("<", "{", "["):
+            return None
+        idx = inner.find(ARGS_TAG)
+        if idx < 0:
+            return None
+        name = _parse_header(inner[:idx])
+        body = inner[idx + len(ARGS_TAG):].strip()
+        if not name or not body:
+            return None
+        try:
+            args = json.loads(body)
+        except ValueError:
+            return None
+        if not isinstance(args, dict):
+            return None
+        return [_call(name, _typed(name, args, types))]
+
+    def _corrupt(self, buf) -> None:
+        buf._hold = True
+        if buf._block_streamed and not buf._corrupt_live:
+            buf._corrupt_live = True
+            buf.cut_live = True
+            buf.discarded += 1
+
+    def stream(self, buf, limit: int) -> None:
+        if buf._hold or buf._done_params:
+            return
+        raw = buf._buf
+        if not self._header_done:
+            rel = raw.find(ARGS_TAG, buf._pos, limit)
+            if rel < 0:
+                return
+            name = _parse_header(raw[buf._pos:rel])
+            if not name:
+                buf._done_params = True
+                return
+            k = rel + len(ARGS_TAG)
+            while k < limit and raw[k].isspace():
+                k += 1
+            if k >= limit:
+                return
+            if raw[k] != "{":
+                buf._done_params = True
+                return
+            if not buf._start_function(name):
+                return
+            self._header_done = True
+            self._name = name
+            buf._pos = k + 1
+            buf._delta_args("{")
+            self._jstate = "expect_first_key_or_end"
+            self._jstack = []
+
+        while buf._pos < limit and not buf._hold and not buf._done_params:
+            st = self._jstate
+            if st in ("expect_first_key_or_end", "expect_key"):
+                ch = raw[buf._pos]
+                if ch.isspace():
+                    buf._delta_args(ch)
+                    buf._pos += 1
+                    continue
+                if ch == "}" and st == "expect_first_key_or_end":
+                    buf._delta_args("}")
+                    buf._pos += 1
+                    buf._end_function()
+                    buf._done_params = True
+                    self._jstate = "done"
+                    return
+                if ch == '"':
+                    self._key_buf = '"'
+                    self._key_esc = False
+                    buf._pos += 1
+                    self._jstate = "in_key"
+                    continue
+                self._corrupt(buf)
+                return
+
+            if st == "in_key":
+                start = buf._pos
+                i = start
+                esc = self._key_esc
+                closed = -1
+                while i < limit:
+                    ch = raw[i]
+                    if esc:
+                        esc = False
+                    elif ch == "\\":
+                        esc = True
+                    elif ch == '"':
+                        closed = i + 1
+                        break
+                    i += 1
+                self._key_esc = esc
+                if closed < 0:
+                    self._key_buf += raw[start:limit]
+                    buf._pos = limit
+                    return
+                self._key_buf += raw[start:closed]
+                buf._pos = closed
+                try:
+                    key = json.loads(self._key_buf)
+                except ValueError:
+                    self._corrupt(buf)
+                    return
+                self._key_buf = ""
+                if buf.schemas:
+                    to = callrepair.rename_key(key, buf.schemas.get(self._name), buf._used)
+                    if to is not None:
+                        buf.repairs.append({"kind": "argument", "tool": self._name, "from": key, "to": to})
+                        key = to
+                buf._used.add(key)
+                self._cur_kinds = _kinds_of(buf.types, self._name).get(key)
+                buf._delta_args(json.dumps(key, ensure_ascii=False))
+                self._jstate = "after_key"
+                continue
+
+            if st == "after_key":
+                ch = raw[buf._pos]
+                if ch.isspace():
+                    buf._delta_args(ch)
+                    buf._pos += 1
+                    continue
+                if ch == ":":
+                    buf._delta_args(":")
+                    buf._pos += 1
+                    self._jstate = "expect_val"
+                    continue
+                self._corrupt(buf)
+                return
+
+            if st == "expect_val":
+                ch = raw[buf._pos]
+                if ch.isspace():
+                    buf._delta_args(ch)
+                    buf._pos += 1
+                    continue
+                if ch in (",", "}", "]"):
+                    self._corrupt(buf)
+                    return
+                if ch == '"' and self._cur_kinds is not None:
+                    self._val_buf = '"'
+                    self._val_esc = False
+                    buf._pos += 1
+                    self._jstate = "in_typed_str"
+                    continue
+                self._jin_str = False
+                self._jesc = False
+                self._jstack = []
+                self._jstate = "in_val"
+                continue
+
+            if st == "in_typed_str":
+                start = buf._pos
+                i = start
+                esc = self._val_esc
+                closed = -1
+                while i < limit:
+                    ch = raw[i]
+                    if esc:
+                        esc = False
+                    elif ch == "\\":
+                        esc = True
+                    elif ch == '"':
+                        closed = i + 1
+                        break
+                    i += 1
+                self._val_esc = esc
+                if closed < 0:
+                    self._val_buf += raw[start:limit]
+                    buf._pos = limit
+                    return
+                self._val_buf += raw[start:closed]
+                buf._pos = closed
+                try:
+                    raw_s = json.loads(self._val_buf)
+                except ValueError:
+                    self._corrupt(buf)
+                    return
+                self._val_buf = ""
+                buf._delta_args(json.dumps(convert(raw_s, self._cur_kinds), ensure_ascii=False))
+                self._cur_kinds = None
+                self._jstate = "after_val"
+                continue
+
+            if st == "in_val":
+                start = buf._pos
+                i = start
+                in_str = self._jin_str
+                esc = self._jesc
+                stack = self._jstack
+                ended = None
+                corrupt = False
+                while i < limit:
+                    ch = raw[i]
+                    if in_str:
+                        if esc:
+                            esc = False
+                        elif ch == "\\":
+                            esc = True
+                        elif ch == '"':
+                            in_str = False
+                    else:
+                        if ch == '"':
+                            in_str = True
+                        elif ch == "{":
+                            stack.append("}")
+                        elif ch == "[":
+                            stack.append("]")
+                        elif ch in ("}", "]"):
+                            if not stack:
+                                if ch == "}":
+                                    ended = "}"
+                                    break
+                                corrupt = True
+                                break
+                            if stack[-1] != ch:
+                                corrupt = True
+                                break
+                            stack.pop()
+                        elif ch == "," and not stack:
+                            ended = ","
+                            break
+                    i += 1
+                self._jin_str = in_str
+                self._jesc = esc
+                if corrupt:
+                    self._corrupt(buf)
+                    return
+                if ended is None:
+                    if i > start:
+                        buf._delta_args(raw[start:i])
+                        buf._pos = i
+                    return
+                if i > start:
+                    buf._delta_args(raw[start:i])
+                if ended == ",":
+                    buf._delta_args(",")
+                    buf._pos = i + 1
+                    self._cur_kinds = None
+                    self._jstate = "expect_key"
+                    continue
+                buf._delta_args("}")
+                buf._pos = i + 1
+                buf._end_function()
+                buf._done_params = True
+                self._jstate = "done"
+                return
+
+            if st == "after_val":
+                ch = raw[buf._pos]
+                if ch.isspace():
+                    buf._delta_args(ch)
+                    buf._pos += 1
+                    continue
+                if ch == ",":
+                    buf._delta_args(",")
+                    buf._pos += 1
+                    self._jstate = "expect_key"
+                    continue
+                if ch == "}":
+                    buf._delta_args("}")
+                    buf._pos += 1
+                    buf._end_function()
+                    buf._done_params = True
+                    self._jstate = "done"
+                    return
+                self._corrupt(buf)
+                return
+
+
 class BracketArgsFormat(ToolFormat):
     name = "bracket_args"
     markers = MARKERS
@@ -246,7 +808,28 @@ class BracketArgsFormat(ToolFormat):
         return rewrite_bracket_args(text, eos=eos)
 
     def stream_rewriter(self):
-        return BracketArgsCalls()
+        return BracketArgsStream()
+
+    def buffer_reader(self) -> BlockReader:
+        return BracketArgsReader()
+
+    def diagnose(self, inner: str) -> str | None:
+        if ARGS_TAG not in inner:
+            return None
+        idx = inner.find(ARGS_TAG)
+        name = _parse_header(inner[:idx])
+        if not name:
+            return "the tool call has no tool name before [ARGS]"
+        body = inner[idx + len(ARGS_TAG):].strip()
+        if not body:
+            return "the tool call arguments after [ARGS] are empty"
+        try:
+            obj = json.loads(body)
+        except ValueError as exc:
+            return f"the JSON after [ARGS] does not parse ({exc})"
+        if not isinstance(obj, dict):
+            return "the JSON after [ARGS] must be an object"
+        return None
 
     def render(self, name: str, args: dict) -> str:
         payload = json.dumps(args, ensure_ascii=False)

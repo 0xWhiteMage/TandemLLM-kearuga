@@ -4377,7 +4377,7 @@ def _sp3(sup, tbuf, stopped: bool = False) -> str:
         for c in calls or ():
             tbuf.release(c)
     if cut is not None:
-        text += TOOL_OPEN + cut
+        text += tbuf._raw_block(cut, False)
     return text
 
 

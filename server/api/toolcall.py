@@ -796,10 +796,17 @@ class ToolCallBuffer:
         """A held call that is not emitted: no id, no index, nothing on the wire."""
         self.discarded += 1
 
-    @staticmethod
-    def fallback(item: dict) -> str:
+    def _raw_block(self, inner: str, closed: bool) -> str:
+        raw = getattr(self._reader, "raw_block", None)
+        if raw is not None:
+            owns = getattr(self._reader, "owns_block", None)
+            if self._native or (owns is not None and owns(inner)):
+                return raw(inner, closed)
+        return OPEN + inner + (CLOSE if closed else "")
+
+    def fallback(self, item: dict) -> str:
         """A held block that does not parse, as the content it is without the checks."""
-        return OPEN + item["bad"] + (CLOSE if item.get("closed", True) else "")
+        return self._raw_block(item["bad"], item.get("closed", True))
 
     def cut(self) -> int:
         """The model writes this answer's calls again: everything held is dropped, an open block
@@ -1237,7 +1244,7 @@ class ToolCallBuffer:
             elif self.hold:
                 self.held.append({"bad": inner, "closed": True})   # the checks decide
             elif not self._block_streamed:
-                out.append(OPEN + inner + CLOSE)     # honest fallback
+                out.append(self._raw_block(inner, True))     # honest fallback
             elif not self._corrupt_live:
                 self.discarded += 1
                 self.cut_live = True
@@ -1272,7 +1279,7 @@ class ToolCallBuffer:
 
     def flush(self) -> str:
         """At the end of a generation: anything still held goes out as content."""
-        s = (OPEN + self._buf) if self._open else self._buf
+        s = self._raw_block(self._buf, False) if self._open else self._buf
         self._buf, self._open, self._close_scan = "", False, 0
         return s
 

@@ -524,6 +524,181 @@ def test_xml_orphan_arg_tail_guard():
     return f"{len(corrupt_cases)} corrupt <arg>-tail cases rejected across all modes; {len(ok_cases)} valid cases preserved"
 
 
+def _drain_bracket_args(text: str, size: int, *, names=None, types=None, schemas=None,
+                        eos: bool = True, live: bool = True, hold: bool = False):
+    fmt = toolformats.get("bracket_args")
+    rw = fmt.stream_rewriter()
+    buf = ToolCallBuffer(names=names, types=types, schemas=schemas, live=live, hold=hold, fmt=fmt)
+    content = ""
+    deltas = []
+    for i in range(0, len(text), size):
+        content += "".join(buf.feed(rw.feed(text[i:i + size])))
+        deltas.extend(buf.drain_deltas())
+    content += "".join(buf.feed(rw.finish(eos=eos)))
+    deltas.extend(buf.drain_deltas())
+    left, tail = buf.finish(eos=eos)
+    deltas.extend(tail)
+    return buf, content, left, deltas
+
+
+def _assemble_deltas(deltas: list[dict]) -> list[tuple[str, str]]:
+    by_idx: dict[int, list[str]] = {}
+    for d in deltas:
+        idx = d["index"]
+        fn = d["function"]
+        if "name" in fn:
+            by_idx[idx] = [fn["name"], fn.get("arguments", "")]
+        else:
+            by_idx[idx][1] += fn.get("arguments", "")
+    assert list(sorted(by_idx)) == list(range(len(by_idx))), by_idx
+    return [(v[0], v[1]) for _, v in sorted(by_idx.items())]
+
+
+def test_bracket_args_live_streaming_truncation_hides_raw_markup():
+    """Issue #186: a `bracket_args` call cut by `max_tokens` (`eos=False`) streams live and suppresses
+    raw `[TOOL_CALLS]` markup from assistant `content`; `hold=True` captures `cut_block`, and
+    `live=False` restores literal `[TOOL_CALLS]` without leaking `<tool_call>`."""
+    prose = "I've read all four artifacts. Now I'll patch the regression suite."
+    cut_call = (
+        '[TOOL_CALLS]patch_artifact[ARGS]{"path": "tests/test_regression.py", '
+        '"old_text": "def test_a():\\n    pass", "new_text": "def test_a():\\n    assert True\\n# cut'
+    )
+    text = prose + cut_call
+    for size in (1, 5, 37, len(text)):
+        # 1) live=True (default streaming): clean prose only, partial tool_calls delta, cut_live=True
+        buf, content, left, deltas = _drain_bracket_args(text, size, names=["patch_artifact"], eos=False, live=True)
+        assert content == prose and left == "", (size, content, left)
+        assert "[TOOL_CALLS]" not in (content + left) and "<tool_call>" not in (content + left)
+        assert buf.calls == [] and buf.cut_live is True and buf.discarded == 1, (size, buf.cut_live, buf.discarded)
+        streamed = _assemble_deltas(deltas)
+        assert len(streamed) == 1 and streamed[0][0] == "patch_artifact", (size, streamed)
+        assert streamed[0][1].startswith('{"path": "tests/test_regression.py"'), (size, streamed)
+
+        # 2) hold=True: prose emitted, cut call captured in cut_block, raw_block restores [TOOL_CALLS]
+        bh, ch, lh, dh = _drain_bracket_args(text, size, names=["patch_artifact"], eos=False, hold=True)
+        assert ch == prose and lh == "" and dh == [] and bh.calls == [], (size, ch, lh, dh)
+        assert bh.cut_block is not None and bh.cut_block.startswith("patch_artifact[ARGS]{")
+        assert bh._raw_block(bh.cut_block, False) == cut_call
+
+        # 3) live=False (stop-strings mode): zero deltas, literal [TOOL_CALLS] restored, no <tool_call>
+        bn, cn, ln, dn = _drain_bracket_args(text, size, names=["patch_artifact"], eos=False, live=False)
+        assert dn == [] and bn.calls == [] and not bn.cut_live and bn.discarded == 0
+        assert cn + ln == text and "<tool_call>" not in (cn + ln), (size, cn + ln)
+
+    # [CALL_ID] header is preserved verbatim on live=False fallback
+    with_id = 'Note.[TOOL_CALLS]patch_artifact[CALL_ID]call_abc123[ARGS]{"path": "a.py", "new_text": "cut'
+    bn2, cn2, ln2, dn2 = _drain_bracket_args(with_id, 7, names=["patch_artifact"], eos=False, live=False)
+    assert dn2 == [] and cn2 + ln2 == with_id, cn2 + ln2
+    return "truncated bracket_args call handled cleanly across live, hold, and non-live modes"
+
+
+def test_bracket_args_live_streaming_parallel_embedded_tags_and_repairs():
+    """Verify `bracket_args` live streaming across parallel same-name calls, embedded `</tool_call>`
+    and `[TOOL_CALLS]` strings, `[CALL_ID]` headers, empty `{}`, schema key repairs, typed coercion,
+    call-1-complete + call-2-cut, and ArgLoopGuard open-text inspection."""
+    fmt = toolformats.get("bracket_args")
+
+    # 1) 4 parallel same-name calls back-to-back (repeat-name calls delivered cleanly at finish sweep)
+    parallel = (
+        "Reading files."
+        '[TOOL_CALLS]read_artifact[ARGS]{"path": "SPEC.md"}'
+        '[TOOL_CALLS]read_artifact[ARGS]{"path": "pkg/scheduler.py"}'
+        '[TOOL_CALLS]read_artifact[ARGS]{"path": "tests/test_regression.py"}'
+        '[TOOL_CALLS]read_artifact[ARGS]{"path": "pkg/__init__.py"}'
+    )
+    want_paths = ["SPEC.md", "pkg/scheduler.py", "tests/test_regression.py", "pkg/__init__.py"]
+    for size in (1, 3, 19, len(parallel)):
+        buf, content, left, deltas = _drain_bracket_args(parallel, size, names=["read_artifact"], eos=True)
+        assert content + left == "Reading files.", (size, content + left)
+        assert [json.loads(c["function"]["arguments"])["path"] for c in buf.calls] == want_paths, (size, buf.calls)
+        streamed = _assemble_deltas(deltas)
+        assert [(n, json.loads(a)["path"]) for n, a in streamed] == [("read_artifact", p) for p in want_paths]
+
+    # 2) Embedded </tool_call> and [TOOL_CALLS], [CALL_ID], empty {}, nested objects/arrays,
+    #    schema key repair (`file_path` -> `path`), and quoted-scalar typed conversion (`"7"` -> `7`)
+    schemas = {"write_file": TOOLS[0]["function"]["parameters"], "ping": {"type": "object", "properties": {}}}
+    tricky_args = {
+        "file_path": "/tmp/x.py",
+        "content": 'a = "</tool_call>"\nb = "[TOOL_CALLS]fake[ARGS]{}"\nc = {"k": [1, 2, "}]"]}',
+        "n": "7",
+    }
+    tricky = (
+        "Start."
+        + f"[TOOL_CALLS]write_file[CALL_ID]id_001[ARGS]{json.dumps(tricky_args)}"
+        + "[TOOL_CALLS]ping[ARGS]{}"
+        + "End."
+    )
+    want_write = {"path": "/tmp/x.py", "content": tricky_args["content"], "n": 7}
+    for size in (1, 4, 23, len(tricky)):
+        buf, content, left, deltas = _drain_bracket_args(
+            tricky, size, names=["write_file", "ping"], types=TYPES, schemas=schemas, eos=True,
+        )
+        assert content + left == "Start.End.", (size, content + left)
+        assert [(c["function"]["name"], json.loads(c["function"]["arguments"])) for c in buf.calls] == [
+            ("write_file", want_write),
+            ("ping", {}),
+        ], (size, buf.calls)
+        streamed = _assemble_deltas(deltas)
+        assert [(n, json.loads(a)) for n, a in streamed] == [("write_file", want_write), ("ping", {})]
+        assert any(r["from"] == "file_path" and r["to"] == "path" for r in buf.repairs), buf.repairs
+
+    # 3) Complete call #1 followed by truncated call #2: call #1 stays intact, call #2 suppresses raw markup
+    mixed = (
+        'Step 1.[TOOL_CALLS]read_artifact[ARGS]{"path": "SPEC.md"}'
+        '[TOOL_CALLS]patch_artifact[ARGS]{"path": "tests/test_regression.py", "new_text": "partial'
+    )
+    buf_m, cm, lm, dm = _drain_bracket_args(mixed, 11, names=["read_artifact", "patch_artifact"], eos=False)
+    assert cm + lm == "Step 1." and buf_m.cut_live is True and buf_m.discarded == 1
+    assert len(buf_m.calls) == 1 and buf_m.calls[0]["function"]["name"] == "read_artifact"
+    streamed_m = _assemble_deltas(dm)
+    assert [n for n, _ in streamed_m] == ["read_artifact", "patch_artifact"]
+    assert json.loads(streamed_m[0][1]) == {"path": "SPEC.md"}
+
+    # 4) ArgLoopGuard open_text + drop_open across BracketArgsStream and ToolCallBuffer
+    rw = fmt.stream_rewriter()
+    b_loop = ToolCallBuffer(names=["patch_artifact"], fmt=fmt)
+    b_loop.feed(rw.feed('[TOOL_CALLS]patch_artifact[ARGS]{"path": "a.py", "new_text": "repeat'))
+    assert b_loop.open_text() is not None
+    assert fmt.open_call_name(b_loop.open_text()) == "patch_artifact"
+    assert b_loop.drop_open() is True and rw.drop_open() is True
+    assert b_loop.open_text() is None and rw.open_text() is None
+    assert rw.finish(eos=False) == ""
+    return "parallel calls, embedded tags, schema/type repairs, mixed cut, and argloop drop verified"
+
+
+def test_bracket_args_malformed_json_does_not_close_corrupt_call():
+    """Malformed `bracket_args` JSON bodies never emit valid closed tool calls, never leak
+    `<tool_call>` under `live=False`, and produce placeholder-free diagnostics."""
+    bad_cases = [
+        '[TOOL_CALLS]write_file[ARGS]{"path": "a.py", }',
+        '[TOOL_CALLS]write_file[ARGS]{"path": [1}}',
+        '[TOOL_CALLS]write_file[ARGS]{"path": ]}',
+        '[TOOL_CALLS]write_file[ARGS]{"path": }',
+        '[TOOL_CALLS]write_file[ARGS]{"path": "unterminated',
+        '[TOOL_CALLS]write_file[ARGS][1, 2]',
+        '[TOOL_CALLS][ARGS]{"path": "a.py"}',
+    ]
+    for text in bad_cases:
+        for size in (1, 3, len(text)):
+            bl, _, _, dl = _drain_bracket_args(text, size, names=["write_file"], eos=True, live=True)
+            assert bl.calls == [], (text, size, bl.calls)
+            for _, arg_s in _assemble_deltas(dl):
+                try:
+                    json.loads(arg_s)
+                    raise AssertionError(f"corrupt bracket_args closed into valid JSON: {text!r} -> {arg_s!r}")
+                except ValueError:
+                    pass
+
+            bn, cn, ln, dn = _drain_bracket_args(text, size, names=["write_file"], eos=True, live=False)
+            assert bn.calls == [] and dn == []
+            assert cn + ln == text and "<tool_call>" not in (cn + ln), (text, size, cn + ln)
+
+    for inner in ('write_file[ARGS]{bad', '[ARGS]{}', 'write_file[ARGS][1, 2]', 'write_file[ARGS]   '):
+        msg = diagnose(inner, "bracket_args")
+        assert msg and "NAME" not in msg and "KEY" not in msg, (inner, msg)
+    return f"{len(bad_cases)} malformed bracket_args cases rejected cleanly across live and non-live modes"
+
+
 if __name__ == "__main__":
     from scriptmode import run
     run(globals())
