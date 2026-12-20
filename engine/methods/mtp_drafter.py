@@ -163,6 +163,7 @@ class MTPTreeDrafter:
         q = self.req
         ti = q.get("turn_in") or {}
         ti = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in ti.items()}
+        draft_ms = c.draft.get(self.cls)
         return (f"mtp request: turn={q['turn']} turn_in={ti} rounds={q['rounds']} plain={q['plain']} wall_ms={q['wall_ms']:.0f} "
                 f"draft_ms={q['draft_ms']:.0f} verify_ms={q['verify_ms']:.0f} ({q['verify_rows']} rows) "
                 f"prime_ms={q['prime_ms']:.0f} ({q['prime_rows']} rows, {q['primes']} calls) commit_ms={q['commit_ms']:.0f} "
@@ -171,10 +172,10 @@ class MTPTreeDrafter:
                 f"mtp rounds={self.stats['rounds']} fed={self.stats['fed_rows']} looked={self.stats['looked']} "
                 f"skipped={self.stats['skipped']} plain={self.stats['plain']} class={self.cls} "
                 f"plain_ms={round(c.plain[self.cls], 2) if self.cls in c.plain else None} "
-                f"draft_ms={c.draft_ms if c.draft_ms is None else round(c.draft_ms, 2)} delta={round(delta, 2)} "
+                f"draft_ms={draft_ms if draft_ms is None else round(draft_ms, 2)} delta={round(delta, 2)} "
                 f"V={ {r: round(v, 1) for r, v in sorted(V.items())} } "
                 f"spine_cal={[round(c.cal.q('spine', (b + 0.5) / 10), 2) for b in range(10)]}"
-                + f" mismatch={c.mismatch}"
+                + (f" mismatch={c.mismatch}" if c.mismatch else "")
                 + (f" look_skips={self.stats.get('look_skips', 0)}" if self.mtp_look_backoff else "")
                 + self._head_stale())
 
@@ -224,6 +225,7 @@ class MTPTreeDrafter:
         self.pending = None
         self.held, self.queue, self.round, self.verify_ms = None, [], None, None
         self._t_prev, self._obs, self._plain = None, None, None
+        self.cut.drop_last()
         if self.req["tokens"] and not self.freeze:
             self.answer = 0.8 * self.answer + 0.2 * max(32, self.req["tokens"])
         self.req = self._req()
@@ -328,7 +330,9 @@ class MTPTreeDrafter:
                 else:
                     if self.cut.last is not None:
                         self.cut.observe(self._obs[1], ms - self._obs[2], self._obs[2])
-                    self.cut.observe_spec(ms, self._cls_prev, self._obs[3])
+                    if self._obs[3] > 0:
+                        self.cut.observe_spec(ms, self._cls_prev, self._obs[3])
+        self.cut.drop_last()
         self._obs, self._t_prev, self._captured, self._drafted = None, t0, False, False
         self._prime_ms = 0.0
         self.cls = self.s.price_class(len(context)) if hasattr(self.s, "price_class") else 0
@@ -393,10 +397,10 @@ class MTPTreeDrafter:
         host = time.perf_counter() - t0
         yield                               # the loop streams the last block while the draft runs
         t1 = time.perf_counter()
+        tok = None
         if hasattr(self.head, "read_tree") and self.head.depth:
             tree = self.head.read_tree(int(context[-1]), int(k) + 1)
             toks = tree.tokens
-            self._remember_round(tree, None)
         elif fixed_w is not None and self.head.depth:
             tok, prob = self.head.read()
             d_keep = min(len(tok), max(0, int(fixed_w) - 1))
@@ -404,7 +408,6 @@ class MTPTreeDrafter:
             parents = list(range(-1, d_keep))
             sc = [1.0] + [float(prob[i][0]) for i in range(d_keep)]
             tree = DraftTree(tokens=toks, parents=parents, scores=sc).truncate(int(k) + 1)
-            self._remember_round(tree, prob)
         else:
             if self.head.depth:
                 look = self._mtp_look(context)
@@ -426,7 +429,7 @@ class MTPTreeDrafter:
             sc = getattr(self.cut, "last_scores", None)
             tree = DraftTree(tokens=toks, parents=parents,
                              scores=list(sc) if sc is not None and len(sc) == len(toks) else []).truncate(int(k) + 1)
-        if tree.q is None and hasattr(self.head, "read_q"):
+        if tree.q is None and tok is not None and hasattr(self.head, "read_q"):
             q_spine = self.head.read_q()
             if q_spine:
                 q_list = [None] * len(tree.tokens)
@@ -467,16 +470,6 @@ class MTPTreeDrafter:
         self.req["rounds"] += 1
         self.req["draft_ms"] += ms
         return tree
-
-    def _remember_round(self, tree, prob) -> None:
-        """fixed_w and read_tree do not call cut, so `last` would stay on the previous
-        block. A pure spine with the draft's own probabilities is recorded. A tree
-        without those probabilities is forgotten: labeling it would teach a wrong cut."""
-        n = len(tree.tokens) - 1
-        if list(tree.parents) == [-1] + list(range(n)) and prob is not None and n <= len(prob):
-            self.cut.note_chain(prob, n, self.cls)
-        else:
-            self.cut.drop_last()
 
     def _cut(self, ci, anchor: int, tok: list, prob: list, look):
         """The round's cut; with the head's own inputs `ci` (SPD-249: calibration, prices, draft ms, a depth-1
@@ -654,6 +647,7 @@ class MTPTreeDrafter:
         self.pending, self.queue, self.round, self.verify_ms = None, [], None, None
         self._ml_tree = None
         self._t_prev, self._obs, self._plain = None, None, None
+        self.cut.drop_last()
         self.held = ([0], self.s.last_streams().clone()) if n > 0 else None
 
     def state_snapshot(self) -> dict:
@@ -674,6 +668,7 @@ class MTPTreeDrafter:
         self.pending, self.queue, self.round, self.verify_ms = None, [], None, None
         self._ml_tree = None
         self._t_prev, self._obs, self._plain = None, None, None
+        self.cut.drop_last()
         ref = self.s.last_streams()
         held = snap.get("held")
         if held is not None:

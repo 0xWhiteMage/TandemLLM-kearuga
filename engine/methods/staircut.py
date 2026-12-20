@@ -328,7 +328,8 @@ class StairCut:
         self.age, self.returned = {}, {}   # context class -> its ageing rate; its last turn came back by ageing
         self.cls = 0
         self.last = None
-        self.mismatch = 0       # observe refused a block that was not this round's
+        self.last_scores = None
+        self.mismatch = 0       # observe refused a path or metadata violating the cut contract
         self.frozen = False
         # SPD-249: this cut may keep the head's second token at depth 1 (a child of the anchor) where its
         # probability is above 0, with or without `siblings` (the drafter sets it around a cut, `_cut`)
@@ -389,7 +390,7 @@ class StairCut:
         (from the prior's, `SEED_TOKENS` tokens a round), so a round of one token and one of four weigh
         by what they committed: the EMA of each round's own ms a token sat 30 % above the request's
         ms a token on 2026-10-12 (26.5 against 19.4 at 1k) and sent a drafting class to the plain step."""
-        if self.frozen:
+        if self.frozen or tokens <= 0:
             return
         m = self.rounds.get(ctx_class)
         if m is None:
@@ -590,36 +591,91 @@ class StairCut:
         self.last_scores = scores
         return tokens, parents
 
-    def note_chain(self, prob: list, n_spine: int, ctx_class: int = 0) -> None:
-        """A round emitted a pure spine and did not call cut. `last` is that spine, so the
-        next observe teaches this round. Depths past `prob` are not claimed."""
-        n = max(0, min(int(n_spine), len(prob)))
-        self.cls = ctx_class
-        self.last = ([None] + [("spine", i) for i in range(n)], prob, n + 1, self.cls)
-        self.last_scores = [1.0] + [float(prob[i][0]) for i in range(n)]
-
     def drop_last(self) -> None:
-        """This round has no honest spine probabilities. Forget the previous block so
-        observe cannot pair it."""
+        """Forget the previous block's metadata so observe cannot pair it with another round."""
         self.last = None
         self.last_scores = None
+
+    @staticmethod
+    def _valid_obs(kind, parents, prob, rows, path, *, merged: bool) -> bool:
+        """Check metadata and accepted row path before any calibration or price mutation."""
+        if (not isinstance(rows, int) or isinstance(rows, bool) or rows < 1
+                or not isinstance(kind, (list, tuple)) or len(kind) < rows or kind[0] is not None
+                or not isinstance(prob, (list, tuple))):
+            return False
+        if not path or type(path[0]) is not int or path[0] != 0 or len(path) > rows:
+            return False
+        seen = {0}
+        for r in path[1:]:
+            if type(r) is not int or r <= 0 or r >= rows or r in seen:
+                return False
+            seen.add(r)
+        if merged:
+            if not isinstance(parents, (list, tuple)) or len(parents) < rows or parents[0] != -1:
+                return False
+            for r in range(1, rows):
+                p = parents[r]
+                if type(p) is not int or p < 0 or p >= r:
+                    return False
+                entry = kind[r]
+                if not isinstance(entry, tuple) or len(entry) != 2:
+                    return False
+                t, k = entry
+                if t not in ("spine", "look", "both") or type(k) is not int or k < 0:
+                    return False
+                if t in ("spine", "both") and (k >= len(prob) or len(prob[k]) < 1):
+                    return False
+            for prev_r, r in zip(path, path[1:]):
+                if parents[r] != prev_r:
+                    return False
+            return True
+        parent_of = [-1] * rows
+        spine_at: dict[int, int] = {}
+        for r in range(1, rows):
+            entry = kind[r]
+            if not isinstance(entry, tuple) or len(entry) != 2:
+                return False
+            t, k = entry
+            if t not in ("spine", "sib") or type(k) is not int or k < 0 or k >= len(prob):
+                return False
+            if len(prob[k]) < (2 if t == "sib" else 1):
+                return False
+            par = 0 if k == 0 else spine_at.get(k - 1, -1)
+            if par < 0:
+                return False
+            parent_of[r] = par
+            if t == "spine":
+                spine_at[k] = r
+        for prev_r, r in zip(path, path[1:]):
+            if parent_of[r] != prev_r:
+                return False
+        return True
 
     def observe(self, path: list[int], round_ms: float, draft_ms: float) -> None:
         """The last block's accepted path (its rows), what its verify and commit cost and what the draft
         cost: the calibration learns from every node the walk reached, the prices from the round."""
-        if self.frozen:
+        if self.frozen or self.last is None:
             return
-        if self.last[0] == "merged":
+        if isinstance(self.last, tuple) and self.last and self.last[0] == "merged":
+            if len(self.last) != 7:
+                self.mismatch += 1
+                self.drop_last()
+                return
+            _, kind, prob, rows, conf, parents, cls = self.last
+            if not self._valid_obs(kind, parents, prob, rows, path, merged=True):
+                self.mismatch += 1
+                self.drop_last()
+                return
             self._observe_merged(path, round_ms, draft_ms)
             return
-        kind, prob, rows, cls = self.last
-        if len(path) > rows or len(kind) < rows:
-            # `path` indexes the block of the round that committed it. A fixed-width or
-            # read_tree round that left `last` behind, or another request in between,
-            # would teach that block's kinds (and past its end this is an IndexError
-            # that kills the round). Count it and skip the lesson.
+        if not isinstance(self.last, tuple) or len(self.last) != 4:
             self.mismatch += 1
-            print(f"staircut-mismatch {self.mismatch}", flush=True)
+            self.drop_last()
+            return
+        kind, prob, rows, cls = self.last
+        if not self._valid_obs(kind, None, prob, rows, path, merged=False):
+            self.mismatch += 1
+            self.drop_last()
             return
         on = {kind[r] for r in path[1:]}
         for r in range(1, rows):
