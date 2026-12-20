@@ -371,10 +371,10 @@ def _graphs_enabled() -> bool:
 def _profile_of(path: str) -> str:
     raw = os.path.basename(os.path.normpath(path)).lower()
     full = os.path.normpath(path).lower()
+    if any(tok in full for tok in ("k6mix", "exl3-k6", "exl3-6.", "exl3_6.")):
+        return "cascade3-exl3-k6mix-h8"
     if raw.startswith("cascade3-"):
         return raw
-    if "k6mix" in raw or "exl3-k6" in raw or "exl3-6." in raw or "k6mix" in full:
-        return "cascade3-exl3-k6mix-h8"
     if "exl3" in raw or "exl3" in full:
         return "cascade3-exl3"
     if "bf16" in raw or "bf16" in full:

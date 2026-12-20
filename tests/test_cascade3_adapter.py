@@ -2499,6 +2499,22 @@ def test_lazy_graph_gate_decode_plain_multi_validation_and_dup_commit_tree_multi
     assert srv0.st.length == 6 and srv0.st.block is None
 
 
+def test_profile_of_maps_k6mix_hf_snapshots_and_aliases():
+    from engine.models.cascade3.describe import _profile_of
+
+    for path in (
+        "/models/nemotron-labs-cascade-3-30b-a3b-exl3-k6mix-h8",
+        "/models/cascade3-exl3-k6mix-h8",
+        "/models/cascade3-k6mix-h8-mul1",
+        "/cache/hub/models--0xBakeer--TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-6.0/snapshots/abcdef0123456789",
+        "/models/nemotron-exl3_6.0",
+    ):
+        assert _profile_of(path) == "cascade3-exl3-k6mix-h8", path
+    assert _profile_of("/models/nemotron-labs-cascade-3-30b-a3b-exl3") == "cascade3-exl3"
+    assert _profile_of("/models/cascade3-exl3") == "cascade3-exl3"
+    assert _profile_of("/models/cascade3-bf16") == "cascade3-bf16"
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
 
