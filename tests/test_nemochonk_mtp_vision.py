@@ -614,6 +614,91 @@ def test_standalone_pack_auto_detection_and_profile(tmp_path, monkeypatch):
     assert _profile_of(str(tmp_path)) == "nemochonk-exl3-h2-mxfp4"
 
 
+def test_nemochonk_vision_and_tokenizer_fall_back_when_cv2_missing(tmp_path, monkeypatch):
+    """When mistral_common's ImageEncoder raises NameError/ImportError (missing OpenCV), both
+    NemoChonkPreprocessor and NemoChonkTokenizer fall back cleanly instead of returning HTTP 400 NameError."""
+    import sys
+    import types
+    from PIL import Image as PILImage
+    from engine.models.nemochonk.vision import NemoChonkPreprocessor
+    from engine.models.nemochonk.tokenizer import _TokenOnlyImageEncoder, _guard_image_encoder
+
+    class _FakeImageChunk:
+        def __init__(self, image):
+            self.image = image
+
+    class _FakeImageEncoding:
+        def __init__(self, tokens, image):
+            self.tokens = tokens
+            self.image = image
+
+    class _BrokenEnc:
+        image_config = types.SimpleNamespace(max_image_size=1540, image_patch_size=14, spatial_merge_size=2)
+        special_ids = types.SimpleNamespace(img=10, img_break=12, img_end=13)
+        image_token = 10
+
+        def _image_to_num_tokens(self, img):
+            return 1, 1
+
+        def __call__(self, chunk):
+            raise NameError("name 'cv2' is not defined")
+
+    class _FakeMistralTokenizer:
+        def __init__(self):
+            self.instruct_tokenizer = types.SimpleNamespace(image_encoder=_BrokenEnc())
+
+        @classmethod
+        def from_file(cls, path):
+            return cls()
+
+    fake_mc = types.ModuleType("mistral_common")
+    fake_proto = types.ModuleType("mistral_common.protocol")
+    fake_inst = types.ModuleType("mistral_common.protocol.instruct")
+    fake_chunk = types.ModuleType("mistral_common.protocol.instruct.chunk")
+    fake_chunk.ImageChunk = _FakeImageChunk
+    fake_tokens = types.ModuleType("mistral_common.tokens")
+    fake_toks = types.ModuleType("mistral_common.tokens.tokenizers")
+    fake_mistral = types.ModuleType("mistral_common.tokens.tokenizers.mistral")
+    fake_mistral.MistralTokenizer = _FakeMistralTokenizer
+    fake_img = types.ModuleType("mistral_common.tokens.tokenizers.image")
+    fake_img.ImageEncoding = _FakeImageEncoding
+    fake_img.image_from_chunk = lambda c: c.image
+
+    for name, mod in (
+        ("mistral_common", fake_mc),
+        ("mistral_common.protocol", fake_proto),
+        ("mistral_common.protocol.instruct", fake_inst),
+        ("mistral_common.protocol.instruct.chunk", fake_chunk),
+        ("mistral_common.tokens", fake_tokens),
+        ("mistral_common.tokens.tokenizers", fake_toks),
+        ("mistral_common.tokens.tokenizers.mistral", fake_mistral),
+        ("mistral_common.tokens.tokenizers.image", fake_img),
+    ):
+        monkeypatch.setitem(sys.modules, name, mod)
+
+    (tmp_path / "tekken.json").write_text("{}")
+
+    # 1) Init-time probe detects NameError('cv2') and switches to PIL fallback
+    pre = NemoChonkPreprocessor(str(tmp_path))
+    assert pre.backend == "pil" and pre._mc_enc is None
+    img = pre(PILImage.new("RGB", (56, 28), (12, 34, 56)), source="test")
+    assert img.grid == (1, 2, 4) and img.pixel_values.shape == (8, 3, 14, 14)
+
+    # 2) Runtime safety net also recovers if a broken encoder is attached later
+    pre._mc_enc = _BrokenEnc()
+    pre.backend = "mistral_common"
+    img2 = pre(PILImage.new("RGB", (56, 28), (12, 34, 56)), source="test2")
+    assert pre.backend == "pil" and pre._mc_enc is None
+    assert img2.grid == (1, 2, 4)
+
+    # 3) Tokenizer guard wraps the broken image_encoder into _TokenOnlyImageEncoder
+    mtok = _FakeMistralTokenizer()
+    _guard_image_encoder(mtok)
+    assert isinstance(mtok.instruct_tokenizer.image_encoder, _TokenOnlyImageEncoder)
+    enc_out = mtok.instruct_tokenizer.image_encoder(_FakeImageChunk(PILImage.new("RGB", (28, 28))))
+    assert enc_out.tokens == [10, 13]
+
+
 if __name__ == "__main__":
     from scriptmode import run
     run(globals())

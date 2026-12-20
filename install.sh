@@ -917,11 +917,12 @@ else
 fi
 if [ "$DRY" != 1 ]; then
     "$PY" - <<'EOF' || die "the Python environment does not see the GPU (see above)"
-import torch, triton, transformers, PIL, torchvision, mistral_common
+import torch, triton, transformers, PIL, torchvision, mistral_common, cv2
 assert torch.cuda.is_available(), "torch.cuda.is_available() is False"
 cc = ".".join(map(str, torch.cuda.get_device_capability(0)))
 print(f"    ok torch {torch.__version__} (CUDA {torch.version.cuda}), triton {triton.__version__}, "
-      f"transformers {transformers.__version__}, mistral-common {mistral_common.__version__}; "
+      f"transformers {transformers.__version__}, mistral-common {mistral_common.__version__}, "
+      f"opencv {cv2.__version__}; "
       f"{torch.cuda.get_device_name(0)} sm_{cc.replace('.', '')}")
 # the image path: what server/images.py decodes with and the processor class the engine's
 # pinned backend (torchvision) resolves to for Qwen3.8 (model type qwen3_5)

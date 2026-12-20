@@ -264,26 +264,51 @@ class NemoChonkPreprocessor:
             tek = os.path.join(snapshot, "tekken.json")
             if os.path.isfile(tek):
                 try:
+                    from PIL import Image as PILImage
+                    from mistral_common.protocol.instruct.chunk import ImageChunk
                     from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 
                     mtok = MistralTokenizer.from_file(tek)
                     enc = getattr(mtok.instruct_tokenizer, "image_encoder", None)
                     if enc is not None and int(enc.image_config.max_image_size) == self.longest_edge:
+                        # Probe mistral_common's ImageEncoder now: without a working OpenCV (cv2)
+                        # install, from_file succeeds and the first request image fails with
+                        # NameError/ImportError inside transform_image.
+                        probe_side = max(1, self.patch_size * self.merge)
+                        enc(ImageChunk(image=PILImage.new("RGB", (probe_side, probe_side), (0, 0, 0))))
                         self._mc_enc = enc
-                except Exception:
+                except Exception as exc:
+                    print(
+                        f"[nemochonk-vision] mistral_common ImageEncoder unavailable "
+                        f"({type(exc).__name__}: {exc}); falling back to PIL Pixtral preprocessor "
+                        "(install opencv-python-headless for exact mistral_common parity)",
+                        flush=True,
+                    )
                     self._mc_enc = None
         self.proc = self._mc_enc
         self.backend = "mistral_common" if self._mc_enc is not None else "pil"
 
     def __call__(self, pil, source: str = "") -> NemoChonkImage:
         rgb = pil.convert("RGB")
+        pv_chw = None
         if self._mc_enc is not None:
-            from mistral_common.protocol.instruct.chunk import ImageChunk
+            try:
+                from mistral_common.protocol.instruct.chunk import ImageChunk
 
-            res = self._mc_enc(ImageChunk(image=rgb))
-            arr = np.ascontiguousarray(res.image, dtype=np.float32)  # [3, H, W]
-            pv_chw = torch.from_numpy(arr).unsqueeze(0)
-        else:
+                res = self._mc_enc(ImageChunk(image=rgb))
+                arr = np.ascontiguousarray(res.image, dtype=np.float32)  # [3, H, W]
+                pv_chw = torch.from_numpy(arr).unsqueeze(0)
+            except (ImportError, NameError) as exc:
+                print(
+                    f"[nemochonk-vision] mistral_common ImageEncoder failed "
+                    f"({type(exc).__name__}: {exc}); switching to PIL Pixtral preprocessor "
+                    "(install opencv-python-headless for exact mistral_common parity)",
+                    flush=True,
+                )
+                self._mc_enc = None
+                self.proc = None
+                self.backend = "pil"
+        if pv_chw is None:
             from PIL import Image as PILImage
 
             w0, h0 = rgb.size

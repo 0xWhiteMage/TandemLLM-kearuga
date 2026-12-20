@@ -40,6 +40,55 @@ class _Encoding(dict):
         return out
 
 
+class _TokenOnlyImageEncoder:
+    """Fallback wrapper when mistral_common's ImageEncoder cannot import cv2.
+
+    `NemoChonkTokenizer.apply_chat_template` only passes a 28x28 dummy image to obtain the
+    exact `[IMG, IMG_END]` placeholder tokens and discards the resized pixel array.
+    """
+
+    def __init__(self, inner):
+        self._inner = inner
+        self.image_config = inner.image_config
+        self.special_ids = inner.special_ids
+
+    @property
+    def image_token(self) -> int:
+        return self._inner.image_token
+
+    @property
+    def mm_config(self):
+        return self._inner.image_config
+
+    def __call__(self, content):
+        import numpy as np
+        from mistral_common.tokens.tokenizers.image import ImageEncoding, image_from_chunk
+
+        img = image_from_chunk(content)
+        w, h = self._inner._image_to_num_tokens(img)
+        tokens = ([self.special_ids.img] * w + [self.special_ids.img_break]) * h
+        tokens[-1] = self.special_ids.img_end
+        side_h = h * self.image_config.image_patch_size * self.image_config.spatial_merge_size
+        side_w = w * self.image_config.image_patch_size * self.image_config.spatial_merge_size
+        return ImageEncoding(tokens=tokens, image=np.zeros((3, side_h, side_w), dtype=np.float32))
+
+
+def _guard_image_encoder(mtok) -> None:
+    """Ensure `mtok.instruct_tokenizer.image_encoder` works even if OpenCV (cv2) is missing."""
+    inst = getattr(mtok, "instruct_tokenizer", None)
+    enc = getattr(inst, "image_encoder", None)
+    if enc is None:
+        return
+    try:
+        from PIL import Image as PILImage
+        from mistral_common.protocol.instruct.chunk import ImageChunk
+
+        side = int(enc.image_config.image_patch_size) * int(enc.image_config.spatial_merge_size)
+        enc(ImageChunk(image=PILImage.new("RGB", (max(1, side), max(1, side)), (0, 0, 0))))
+    except (ImportError, NameError, OSError):
+        inst.image_encoder = _TokenOnlyImageEncoder(enc)
+
+
 class NemoChonkTokenizer:
     """HuggingFace-compatible wrapper over Mistral v15 `tekken.json` via `mistral_common`."""
 
@@ -50,13 +99,14 @@ class NemoChonkTokenizer:
             raise ModuleNotFoundError(
                 "mistral-common is required for NemoChonk models (tekken.json tokenizer). "
                 "Update the engine environment with `bash install.sh --update` (or install "
-                "`mistral-common==1.13.1` into the engine venv)."
+                "`mistral-common==1.13.1` and `opencv-python-headless==5.1.0.95` into the engine venv)."
             ) from exc
 
         tekken_path = os.path.join(path, "tekken.json") if os.path.isdir(path) else path
         if not os.path.isfile(tekken_path):
             raise FileNotFoundError(f"tekken.json not found at {tekken_path}")
         self._mtok = MistralTokenizer.from_file(tekken_path)
+        _guard_image_encoder(self._mtok)
         self._tek = self._mtok.instruct_tokenizer.tokenizer
         self.vocab_size = int(self._tek.n_words)
         self.bos_token_id = int(self._tek.bos_id)

@@ -132,7 +132,13 @@ def test_refusals_name_the_field():
     off = I.Limits(https=False)
     _refused(lambda: I.collect(m(_img("https://example.com/a.png")), off, pre), "content[1]",
              "disabled")
-    return "15 refusals, each a 400 naming its part"
+    class BrokenPre:
+        merge = 2
+        def __call__(self, pil, source=""):
+            raise NameError("name 'cv2' is not defined")
+    _refused(lambda: I.collect(m(_img(_data(_png()))), LIM, BrokenPre()), "content[1]",
+             "NameError: name 'cv2' is not defined")
+    return "16 refusals, each a 400 naming its part"
 
 
 def test_admission_refuses_an_image_too_big_to_encode():

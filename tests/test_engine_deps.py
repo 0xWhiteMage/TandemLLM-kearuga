@@ -102,9 +102,9 @@ def test_readme_names_the_image_packages():
 
 def test_install_check_imports_the_image_packages():
     src = open(os.path.join(ROOT, "install.sh")).read()
-    assert "import torch, triton, transformers, PIL, torchvision" in src
+    assert "import torch, triton, transformers, PIL, torchvision, mistral_common, cv2" in src
     assert "image processor {name} (torchvision backend)" in src
-    return "the post-install check imports PIL and torchvision and prints the processor class"
+    return "the post-install check imports PIL, torchvision, mistral_common and cv2"
 
 
 def test_images_py_static_imports_are_locked():
