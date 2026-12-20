@@ -119,12 +119,18 @@ def quantize_weight_to_mxfp8(
         raise ValueError(f"weight shape {tuple(weight.shape)} not divisible by scale shape {(m, n)}")
     if scale.dtype == torch.uint8:
         e8m0 = scale.contiguous()
-        scale_f32 = (e8m0.to(torch.int32) << 23).view(torch.float32)
+        # UE8M0 is an exponent byte, not an FP32 bit pattern: byte 0 is 2**-127 and
+        # byte 255 is the sentinel decoded as a zero scale by the dequantizer.
+        exp = e8m0.to(torch.int32) - 127
+        scale_f32 = torch.ldexp(torch.ones_like(exp, dtype=torch.float32), exp)
+        scale_f32 = torch.where(e8m0 == 255, torch.zeros_like(scale_f32), scale_f32)
     else:
         scale_f32 = scale.float().contiguous()
         e8m0 = mxfp8_scale_exponents(scale_f32)
+    # A zero/sentinel scale quantizes to zero rather than dividing by zero.
+    inv_scale = torch.where(scale_f32 == 0, torch.zeros_like(scale_f32), scale_f32.reciprocal())
     bm, bn = weight.shape[0] // m, weight.shape[1] // n
-    scaled = (weight.float().view(m, bm, n, bn) / scale_f32.view(m, 1, n, 1)).reshape_as(weight)
+    scaled = (weight.float().view(m, bm, n, bn) * inv_scale.view(m, 1, n, 1)).reshape_as(weight)
     finfo = torch.finfo(torch.float8_e4m3fn)
     qweight = scaled.clamp(finfo.min, finfo.max).to(torch.float8_e4m3fn).contiguous()
     return qweight, e8m0

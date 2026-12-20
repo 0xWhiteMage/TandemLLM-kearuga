@@ -236,9 +236,11 @@ def test_last_streams_matches_runtime_device_and_dtype_through_drafter_resume():
     z = s.last_streams()
     assert z.shape == (1, H) and z.dtype == dt and z.device == dev
     d.state_restore(snap)
-    assert d.held is not None and d.held[1].dtype == dt and d.held[1].device == dev
+    # The snapshot flushed every row and has no held entry: restore must not invent one.
+    assert d.held is None
     s.forward(torch.tensor(PROMPT[:4]), 0)
     d.sync(PROMPT[:4], s.hidden_post_norm[0], 0)
+    assert d._feed(4) is True
     d._flush()
     assert len(primed) >= 2 and all(p[1] == dt and p[2] == dev for p in primed), primed
     return f"last_streams matches ({dev}, {dt}) and meta; drafter resume/restore + sync + feed/flush clean"

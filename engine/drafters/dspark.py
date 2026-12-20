@@ -252,7 +252,14 @@ class DSparkDrafter(DFlash2Drafter):
             latent = m.markov_latent(prev)
             # `latent` is the checkpoint's dtype and `logits` may be fp32 off the fp8 head, so
             # the bias is computed in the weight's dtype and promoted, never the other way.
-            biased = logits.float() + m.markov_bias(latent).float()
+            bias = m.markov_bias(latent).float()
+            if self.head_index is not None:
+                # A reduced head has one logit per row in `head_index`; gather the matching
+                # full-vocabulary Markov bias before adding it to those reduced logits.
+                bias = bias.index_select(-1, self.head_index)
+            elif bias.shape[-1] != logits.shape[-1]:
+                raise ValueError("a reduced DSpark head needs its row-to-token index for Markov bias")
+            biased = logits.float() + bias
             ids = biased.argmax(-1)
             if self.head_index is not None:
                 ids = self.head_index[ids]

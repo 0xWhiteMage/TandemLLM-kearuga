@@ -7,7 +7,36 @@
 
 // blob: [1 + (L-1)*k + L*k] int64 -- the first slot's argmax, every later slot's argmax a predecessor, the
 // candidates [L][k] (dflash2 `_blob`)
+static void check_blob(const torch::Tensor& blob, int64_t L, int64_t k) {
+    TORCH_CHECK(L > 0 && k > 0, "L and k must be positive");
+    TORCH_CHECK(blob.is_cpu(), "blob must be a CPU tensor");
+    TORCH_CHECK(blob.is_contiguous(), "blob must be contiguous");
+    TORCH_CHECK(blob.scalar_type() == torch::kInt64, "blob must be int64");
+    TORCH_CHECK(blob.dim() == 1, "blob must be one-dimensional");
+    // Use a wide intermediate so corrupt L/k values cannot overflow the length calculation.
+    __int128 need = 1 + static_cast<__int128>(L - 1) * k + static_cast<__int128>(L) * k;
+    TORCH_CHECK(need == static_cast<__int128>(blob.numel()),
+                "blob has the wrong length for L and k");
+    const int64_t* b = blob.data_ptr<int64_t>();
+    TORCH_CHECK(b[0] >= 0 && b[0] < k, "blob initial index is out of range");
+    // The length check above proves this multiplication fits in int64_t.
+    const int64_t local_n = (L - 1) * k;
+    for (int64_t i = 0; i < local_n; ++i) {
+        TORCH_CHECK(b[1 + i] >= 0 && b[1 + i] < k,
+                    "blob predecessor index is out of range");
+    }
+}
+
+static void check_logp(const torch::Tensor& logp, int64_t L, int64_t k) {
+    TORCH_CHECK(logp.is_cpu(), "logp must be a CPU tensor");
+    TORCH_CHECK(logp.is_contiguous(), "logp must be contiguous");
+    TORCH_CHECK(logp.scalar_type() == torch::kFloat32, "logp must be float32");
+    TORCH_CHECK(logp.dim() == 3 && logp.size(0) == L && logp.size(1) == k && logp.size(2) == k,
+                "logp must have shape [L, k, k]");
+}
+
 std::vector<int64_t> walk(torch::Tensor blob, int64_t L, int64_t k) {
+    check_blob(blob, L, k);
     const int64_t* b = blob.data_ptr<int64_t>();
     const int64_t* local = b + 1;
     const int64_t* cand = b + 1 + (L - 1) * k;
@@ -70,6 +99,9 @@ static void dfs(const Builder& b, int64_t old, int64_t parent_new, std::vector<i
 std::tuple<std::vector<int64_t>, std::vector<int64_t>, std::vector<double>, std::vector<int64_t>>
 lattice(torch::Tensor blob, torch::Tensor logp, int64_t L, int64_t k, int64_t anchor,
         std::vector<int64_t> chain, int64_t budget) {
+    check_blob(blob, L, k);
+    check_logp(logp, L, k);
+    TORCH_CHECK(budget >= 0, "budget must be non-negative");
     const int64_t* cand = blob.data_ptr<int64_t>() + 1 + (L - 1) * k;
     const float* lp3 = logp.data_ptr<float>();
     auto LP = [&](int64_t slot, int64_t row, int64_t c) { return (double)lp3[(slot * k + row) * k + c]; };

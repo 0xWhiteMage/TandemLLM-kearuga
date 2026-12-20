@@ -332,7 +332,9 @@ class Registry:
         """Drop `name`: the questions already queued are answered first, then its tensors and its
         pool go. False when it was not loaded."""
         with self._lock:
-            if self.state[name] not in ("loaded", "warming", "failed"):
+            # A load in progress (including warm-up) cannot be unloaded: its thread would
+            # otherwise publish the loaded state after _drop has released the model.
+            if self.state[name] not in ("loaded", "failed"):
                 return False
             self.state[name] = "unloading"
         self._drop(name)

@@ -437,20 +437,20 @@ def load_weights(snapshot: str, device: str = "cuda",
     The tensors are read-only here, so sharing them is safe; what is per-drafter is the KV buffer
     and the tap state.
     """
-    key = (snapshot, str(device), dtype)
-    if key in _WEIGHTS:
-        return _WEIGHTS[key]
+    cache_key = (snapshot, str(device), dtype)
+    if cache_key in _WEIGHTS:
+        return _WEIGHTS[cache_key]
     out: dict[str, torch.Tensor] = {}
     for path in sorted(glob.glob(os.path.join(snapshot, "*.safetensors"))):
         with safe_open(path, framework="pt", device="cpu") as f:
-            for key in f.keys():
-                t = f.get_tensor(key)
+            for name in f.keys():
+                t = f.get_tensor(name)
                 if t.is_floating_point() and t.dtype != dtype:
                     t = t.to(dtype)
-                out[key] = t.to(device) if device != "cpu" else t
+                out[name] = t.to(device) if device != "cpu" else t
     if not out:
         raise FileNotFoundError(f"no safetensors under {snapshot}")
-    _WEIGHTS[key] = out
+    _WEIGHTS[cache_key] = out
     return out
 
 

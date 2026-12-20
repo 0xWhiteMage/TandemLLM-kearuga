@@ -667,11 +667,14 @@ class MTPTreeDrafter:
             ht, hs = held
             self.held = (list(ht), hs.to(device=ref.device, dtype=ref.dtype).clone())
         else:
+            # Older snapshots stored the one waiting row as `last_hidden`; a snapshot with
+            # neither field has no waiting row.  Do not invent token 0 and feed it with the
+            # next anchor on the following _feed.
             lh = snap.get("last_hidden")
             if lh is not None:
                 self.held = ([0], lh.to(device=ref.device, dtype=ref.dtype).clone())
             else:
-                self.held = ([0], ref.clone())
+                self.held = None
 
     # --- internals -------------------------------------------------------------------------------
     def _flush(self) -> None:
