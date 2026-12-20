@@ -92,7 +92,7 @@ class NoHead:
 class MTPTreeDrafter:
     name = "mtp"
     last_q = None
-    wants_rows = False
+    wants_rows = True
 
     def __init__(self, eng, head, cut: StairCut, ngram=None, look_depth: int = 16, freeze: bool = False):
         self.s, self.head, self.cut, self.depth = eng, head, cut, head.depth
@@ -109,6 +109,10 @@ class MTPTreeDrafter:
         self.queue: list = []               # (streams, next tokens) not fed yet
         self.round = None                   # the draft ms of the block awaiting its verify
         self.verify_ms = None
+        self._verify_rows = None            # actual verified block width from on_verify
+        self._accepted_rows = None          # actual accepted row path from sync(..., rows=...)
+        self._round_last = None             # StairCut.last identity produced by the current proposal
+        self._round_width = None            # emitted tree width corresponding to _round_last
         self.stats = {"rounds": 0, "draft_ms": 0.0, "fed_rows": 0, "looked": 0, "skipped": 0, "plain": 0}
         self.req = self._req()              # this request's own counts (the verbose report)
         self.cls = 0                        # the context class of the last round
@@ -224,6 +228,7 @@ class MTPTreeDrafter:
             self.ngram.reset()
         self.pending = None
         self.held, self.queue, self.round, self.verify_ms = None, [], None, None
+        self._verify_rows = self._accepted_rows = self._round_last = self._round_width = None
         self._t_prev, self._obs, self._plain = None, None, None
         self.cut.drop_last()
         if self.req["tokens"] and not self.freeze:
@@ -253,7 +258,9 @@ class MTPTreeDrafter:
         if rows is not None and hasattr(self.head, "pre_commit"):
             self.head.pre_commit(rows)
         if self._turn is False:
+            self._accepted_rows = None
             return                          # a plain turn: the head reads nothing (`_start_turn`)
+        self._accepted_rows = [int(r) for r in rows] if rows is not None else None
         toks = [int(t) for t in tokens]
         if self._ml_tree is not None:
             self._ml_took(toks)
@@ -265,6 +272,21 @@ class MTPTreeDrafter:
             self.queue.append((hs, ht[1:] + [toks[0]]))
         self.held = (toks, h)
 
+    @staticmethod
+    def _is_pure_chain(last) -> bool:
+        """True when a cut's recorded block is a single unbranched chain [0, 1, ..., rows - 1]."""
+        if not isinstance(last, tuple) or not last:
+            return False
+        if last[0] == "merged":
+            if len(last) != 7:
+                return False
+            rows, parents = last[3], last[5]
+            return isinstance(rows, int) and len(parents) >= rows and all(parents[r] == r - 1 for r in range(1, rows))
+        if len(last) != 4:
+            return False
+        kind, rows = last[0], last[2]
+        return isinstance(rows, int) and len(kind) >= rows and all(kind[r] == ("spine", r - 1) for r in range(1, rows))
+
     def observe(self, tokens: list[int]) -> None:
         if self.ngram is not None:
             self.ngram.observe(tokens)
@@ -273,6 +295,7 @@ class MTPTreeDrafter:
             # a drafted round's commit (the host's side of it: a graph's replay is launched, its GPU
             # time lands in the next wait)
             self.req["commit_ms"] += float(getattr(self.s, "commit_ms", 0.0) or 0.0)
+        acc_rows, ver_rows = self._accepted_rows, self._verify_rows
         # priced at the next round's start, by the wall time between the two; a round that captured a
         # graph took the capture's time and teaches nothing (its price for that row count would start
         # at ~170 ms and the cut would never ask again)
@@ -283,16 +306,26 @@ class MTPTreeDrafter:
             self._obs = (None if self._plain or self._captured else
                          ("anchor", None, None, 1, self._prime_ms) if self._drafted else ("plain",))
         elif self.round is not None and self.verify_ms is not None and not self.s.captured:
-            self._obs = ("block", list(range(len(tokens))), self.round, len(tokens), self._prime_ms)
+            cut_obs = None
+            if (self._round_last is not None and self._round_width is not None
+                    and ver_rows == self._round_width and len(tokens) > 0):
+                if acc_rows is not None:
+                    if len(acc_rows) == len(tokens):
+                        cut_obs = (self._round_last, acc_rows)
+                elif self._is_pure_chain(self._round_last):
+                    cut_obs = (self._round_last, list(range(len(tokens))))
+            self._obs = ("block", cut_obs, self.round, len(tokens), self._prime_ms)
         else:
             self._obs = None
         self._plain, self.round, self.verify_ms = None, None, None
+        self._accepted_rows, self._verify_rows = None, None
 
     #: SPD-215: a joint round (server/round_runner.py) prices this drafter's round by its share of the pass
     joint_priced = True
 
     def on_verify(self, rows: int, ms: float) -> None:
         self.verify_ms = ms
+        self._verify_rows = int(rows)
         self.req["verify_ms"] += ms
         self.req["verify_rows"] += rows
 
@@ -328,12 +361,18 @@ class MTPTreeDrafter:
                 if self._obs[0] == "anchor":
                     self.cut.observe_spec(ms, self._cls_prev, 1)
                 else:
-                    if self.cut.last is not None:
-                        self.cut.observe(self._obs[1], ms - self._obs[2], self._obs[2])
+                    cut_obs = self._obs[1]
+                    if cut_obs is not None:
+                        saved_last, path = cut_obs
+                        if saved_last is not self.cut.last:
+                            self.cut.mismatch += 1
+                        elif self.cut.last is not None:
+                            self.cut.observe(path, ms - self._obs[2], self._obs[2])
                     if self._obs[3] > 0:
                         self.cut.observe_spec(ms, self._cls_prev, self._obs[3])
         self.cut.drop_last()
         self._obs, self._t_prev, self._captured, self._drafted = None, t0, False, False
+        self._verify_rows = self._accepted_rows = self._round_last = self._round_width = None
         self._prime_ms = 0.0
         self.cls = self.s.price_class(len(context)) if hasattr(self.s, "price_class") else 0
         self._cls_prev = self.cls
@@ -398,6 +437,8 @@ class MTPTreeDrafter:
         yield                               # the loop streams the last block while the draft runs
         t1 = time.perf_counter()
         tok = None
+        ml_last = None
+        ml_toks = ml_pars = None
         if hasattr(self.head, "read_tree") and self.head.depth:
             tree = self.head.read_tree(int(context[-1]), int(k) + 1)
             toks = tree.tokens
@@ -427,8 +468,19 @@ class MTPTreeDrafter:
             # SPD-225: the rows' calibrated path probabilities as the tree's scores (a joint round's cut ranks
             # every lane's nodes by them; without them every draft scored 0 and the cut went by lane order)
             sc = getattr(self.cut, "last_scores", None)
-            tree = DraftTree(tokens=toks, parents=parents,
-                             scores=list(sc) if sc is not None and len(sc) == len(toks) else []).truncate(int(k) + 1)
+            full = DraftTree(tokens=toks, parents=parents,
+                             scores=list(sc) if sc is not None and len(sc) == len(toks) else [])
+            ml_last = self.cut.last
+            tree = full.truncate(int(k) + 1)
+            n_keep = len(tree.tokens)
+            if n_keep != len(full.tokens):
+                # Truncation drops rows and reorders children by score; keep original pre-reorder
+                # coordinates for lookup backoff and skip cut-specific calibration for this block.
+                ml_toks, ml_pars = full.tokens[:n_keep], full.parents[:n_keep]
+                self.cut.drop_last()
+            else:
+                self._round_last = self.cut.last
+                self._round_width = n_keep
         if tree.q is None and tok is not None and hasattr(self.head, "read_q"):
             q_spine = self.head.read_q()
             if q_spine:
@@ -458,7 +510,7 @@ class MTPTreeDrafter:
             else:
                 self._look_streak = 0
         if self.mtp_look_backoff and self.head.depth:
-            self._ml_note(tree, look)
+            self._ml_note(tree, look, last=ml_last, tokens=ml_toks, parents=ml_pars)
         # the draft's own cost: its host work on both sides of the stop, not the streaming between
         # (StairCut priced the gap as drafting and stopped drafting, 2026-10-11)
         # less the backlog's prime (rows a skipped round left: owed whether this round drafts or not);
@@ -553,7 +605,7 @@ class MTPTreeDrafter:
             return None
         return self._look(context)
 
-    def _ml_note(self, tree: DraftTree, look) -> None:
+    def _ml_note(self, tree: DraftTree, look, last=None, tokens=None, parents=None) -> None:
         """After the cut: a round whose lookup shaped kept rows waits for its sync (`_ml_took`); one that found
         nothing or shaped none is a miss now. The lookup shapes a merged cut's rows of its own ("look") and the spine
         rows it agrees with ("both": their q is 1 - both wrong, above the spine's alone, so the cut keeps the spine
@@ -561,14 +613,17 @@ class MTPTreeDrafter:
         self._ml_tree = None
         if getattr(self, "_ml_skip", False):
             return
-        last = getattr(self.cut, "last", None)
+        if last is None:
+            last = getattr(self.cut, "last", None)
+        toks = tree.tokens if tokens is None else tokens
+        pars = tree.parents if parents is None else parents
         own = set()
         if look is not None and isinstance(last, tuple) and last and last[0] == "merged":
             kind = last[1]
-            own = {r for r in range(1, min(len(tree.tokens), len(kind)))
+            own = {r for r in range(1, min(len(toks), len(kind)))
                    if kind[r] is not None and kind[r][0] in ("look", "both")}
         if own:
-            self._ml_tree = ([int(t) for t in tree.tokens], [int(p) for p in tree.parents], own)
+            self._ml_tree = ([int(t) for t in toks], [int(p) for p in pars], own)
         else:
             self._ml_miss()
 
@@ -645,6 +700,7 @@ class MTPTreeDrafter:
         n = int(n)
         self.head.resume(max(0, n - 1))
         self.pending, self.queue, self.round, self.verify_ms = None, [], None, None
+        self._verify_rows = self._accepted_rows = self._round_last = self._round_width = None
         self._ml_tree = None
         self._t_prev, self._obs, self._plain = None, None, None
         self.cut.drop_last()
@@ -666,6 +722,7 @@ class MTPTreeDrafter:
             t.narrow(ax, 0, L).copy_(x)
         self.head.resume(L)
         self.pending, self.queue, self.round, self.verify_ms = None, [], None, None
+        self._verify_rows = self._accepted_rows = self._round_last = self._round_width = None
         self._ml_tree = None
         self._t_prev, self._obs, self._plain = None, None, None
         self.cut.drop_last()
