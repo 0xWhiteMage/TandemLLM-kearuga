@@ -328,6 +328,7 @@ class StairCut:
         self.age, self.returned = {}, {}   # context class -> its ageing rate; its last turn came back by ageing
         self.cls = 0
         self.last = None
+        self.mismatch = 0       # observe refused a block that was not this round's
         self.frozen = False
         # SPD-249: this cut may keep the head's second token at depth 1 (a child of the anchor) where its
         # probability is above 0, with or without `siblings` (the drafter sets it around a cut, `_cut`)
@@ -589,6 +590,20 @@ class StairCut:
         self.last_scores = scores
         return tokens, parents
 
+    def note_chain(self, prob: list, n_spine: int, ctx_class: int = 0) -> None:
+        """A round emitted a pure spine and did not call cut. `last` is that spine, so the
+        next observe teaches this round. Depths past `prob` are not claimed."""
+        n = max(0, min(int(n_spine), len(prob)))
+        self.cls = ctx_class
+        self.last = ([None] + [("spine", i) for i in range(n)], prob, n + 1, self.cls)
+        self.last_scores = [1.0] + [float(prob[i][0]) for i in range(n)]
+
+    def drop_last(self) -> None:
+        """This round has no honest spine probabilities. Forget the previous block so
+        observe cannot pair it."""
+        self.last = None
+        self.last_scores = None
+
     def observe(self, path: list[int], round_ms: float, draft_ms: float) -> None:
         """The last block's accepted path (its rows), what its verify and commit cost and what the draft
         cost: the calibration learns from every node the walk reached, the prices from the round."""
@@ -598,6 +613,14 @@ class StairCut:
             self._observe_merged(path, round_ms, draft_ms)
             return
         kind, prob, rows, cls = self.last
+        if len(path) > rows or len(kind) < rows:
+            # `path` indexes the block of the round that committed it. A fixed-width or
+            # read_tree round that left `last` behind, or another request in between,
+            # would teach that block's kinds (and past its end this is an IndexError
+            # that kills the round). Count it and skip the lesson.
+            self.mismatch += 1
+            print(f"staircut-mismatch {self.mismatch}", flush=True)
+            return
         on = {kind[r] for r in path[1:]}
         for r in range(1, rows):
             t, k = kind[r]
