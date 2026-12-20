@@ -114,8 +114,10 @@ from engine.models import REGISTRY  # noqa: E402
 # tools/exl3_slab_gemm.py optional `out` + `NARROW`, tools/exl3_relu2.py 1-CTA parallel grouping + cut-invariant
 # prefill, tools/fn_prefill_kernels.py moe_relu2_grouped, engine/keyed_noise.py + engine/sample.py Split-V
 # dense_keyed_draws, and engine/vision.py Span.offset=0 default; no stored rows of any existing family change.
-GOLDEN_V2 = ("3b4b4c6ff7af64bc938813970bc7ec32f6cb0feb9aef6dfad05b470ff2c4a65a",
-             "ba1914536860c9d81df1945e5409fd034453fdd8d4e3f027565b212964891d9e")
+# PRs #189/#190 hardening (model reader bounds, capture state restore, drafter/native_tree/method guards):
+# no stored row arithmetic changes on valid inputs.
+GOLDEN_V2 = ("f84ac234ddf91247d53cc5a8f15d43735a904e1ca3b1de4323c4b1286ccf2c4a",
+             "a9ba75a2263ad1707d507e8b5dcaaeb9e99bbdeb3acb63b59902a75bc9410e14")
 # ENG-670 tracks execution.py with each shared runtime. Legacy runtimes keep their pins.
 GOLDEN_FP4 = {
     # SPD-201 (2026-10-24): the speed setup's knobs default on, so every family's fingerprint moved once;
@@ -201,7 +203,8 @@ GOLDEN_FP4 = {
     # SRV-885: the draft window's floor and reset (engine/drafters/dflash2.py): qwen3_5, once
     # #174: a draft sync's check of its pages (dflash2.py, engine/kvpool.py): the same rows, with SRV-885's move
     # NemoChonk shared-engine additions (0-bit verified: 11/11 baseline families, 421/421 digests P1 equal)
-    "qwen3_5": "e5a16cb36186c7e6eeccd607fa00b4f865659e4875f6c9ea25deaa1e8796bf48",
+    # PRs #189/#190 hardening (capture state restore, reader/method/drafter guards)
+    "qwen3_5": "f61be60c72f7d7bfceb47ed00e8eed5ffc6a5d5875b9223e73cf5b2aa9260c70",
     # the prefill's indexer scores and PLE decode in row tiles (engine/models/flashnext/engine.py): qwen4_exp, qwen3_5_moe
     # SRV-795: each graph captured on its slot's own stream (engine/models/flashnext/engine.py; the same rows, its
     # SAME_ROWS entry): qwen4_exp, qwen3_5_moe
@@ -232,12 +235,12 @@ GOLDEN_FP4 = {
     # in its manifest), and a one-row prompt chunk on the prompt pass (`Capabilities.prompt_rows`; engine.py,
     # serving.py). A named bit-moving step: the prompt pass's rows move once, Hy4-flash is unreleased, no cache sweep,
     # no SAME_ROWS entry: hy_v4_flash
-    "qwen4_exp": "12cd38b79e24220638d0b1a3aaa9fd29781e7457a28b2264404f2c0b4877a802",
-    # shared EXL3 Relu2Bank parallel grouping + prefill (0-bit verified: 11/11 P1 equal + NemotronH GPU tests PASS)
-    "nemotron_h": "7a2446441a4566b6abc9eb8329e8871cd6358b0eb7701e32a351ce56c18fd00f",
-    "lfm2_moe": "b4e4a64045d8a65cdcfbbe7c9d26c065d743b15b13cf9d0624612ab70d10425e",
-    "qwen3_5_moe": "d6acb7f9cc633e2e051124444e7f75fc92b816600b909f365570852245a925f7",
-    "flint": "6b023bca34e0c03849bcc046fc30372f35b9eea06ffd63e7693155b76e9707dc",
+    "qwen4_exp": "2319f116da904ceff17e17d08c055f0536cc6ce7fd73a961079d3e744654a485",
+    # shared EXL3 Relu2Bank parallel grouping + prefill; PRs #189/#190 hardening
+    "nemotron_h": "8e4e529c8d78ad8c99547191ce6c1823ff0b33e510cbea022896dc53be9ab753",
+    "lfm2_moe": "e6a0a9f098967fd0b5172c1b3848a41710d714cdc6dbdda3f6fb594e04310b95",
+    "qwen3_5_moe": "84edba15c842f1340450fcceeda51bdf7f820dda3eeb9d1897213576695341c9",
+    "flint": "af2727fb8c2379ca4477af2ec73778fe3e7c27c468ad05b8a8ac54c62418bcf9",
     # Hy4-flash: a new family (its first golden), then the moves above; recomputed on hy4-m1's merge of hy4-m1-serve
     # and hy4-rowinv (2026-11-21): R83's, and every other family's holds
     # ENG-617 / SPD-343: standalone HY4DFlyDraftModel (DFly2-B6), verify_multi/forward_tree_multi,
@@ -260,7 +263,7 @@ GOLDEN_FP4 = {
     # hc_fast, DFly2 split-K Flash-MLA & packed 3.5-bit kv_b_proj; 0-bit parity on target)
     # 47d7446a changed draft pointer lifetimes and pending prefill reads. Invalidate older entries.
     # shared EXL3 + engine/vision.py Span.offset=0 (0-bit verified: 11/11 P1 equal)
-    "hy_v4_flash": "3a760847430dede3dfd1e5a3fda61cf777330a651509bf232459d3673e54b65a",
+    "hy_v4_flash": "8343c55e8d2d497b5b61c7ce7e82f1bf0986973a4f25700f3e6a8392ef9e3722",
     # LingSante (ENG-599): a new family, its first golden (its description, the ops and passes that run it, the shared
     # loader, LFM2.5's reader and Hy4-flash's kernels; engine/models/lingsante/describe.py MODULES); ENG-605 round 4 P1:
     # a prompt chunk's experts in one grouped call (describe.py, ops/mlp_moe.py's handed chunk for a clamp pair,
@@ -290,7 +293,7 @@ GOLDEN_FP4 = {
     # ENG-607 round 4 D4a-G: CAPS grid_only (the caches keep the grid; no bit, no plan);
     # shared graph pools + bounded GraphCache + per-lane row-buffer slab + layer-shared GDN tiles (no bit change)
     # shared methods/ops/passes/serving additions (0-bit verified: 11/11 baseline families, 421/421 digests P1 equal)
-    "bailing_hybrid": "88844a6adec1eaa229389c241c336af3ee8eafc45238081c342554f7b950a4ea",
+    "bailing_hybrid": "9f78c0e3f9247abe28efaecda0e046319ebab6b9644b7f17cd00149bf830fabf",
     # Inkling 2 (inkling2_loop & inkling2): description + residual.attn_blocks + MXFP8 + DSpark/DFlash2 + vision + sm_121a
     # Updated for SM121a hardware MMA kernels (v24 chunk prefill: two-split FlashInfer HND global prefix + ldmatrix/async
     # tail/SWA with fused gate, zero-copy sconv+norm+add, 1-pass MsgGate+RMSNorm, direct slot-major pass_reset, async
@@ -299,7 +302,7 @@ GOLDEN_FP4 = {
     # drop, Inkling 2 tokenizer template/conductor marks, shared graph pools, per-lane row-buffer slab, and packed draft
     # graph stream lease/reset cleanup (no bit change).
     # shared methods/passes/serving + SM121a MXFP8 linear W8A16 helper (0-bit verified: 11/11 P1 equal)
-    "inkling2": "7dd1825ec481a4ce087f216978bdc3561e478d3be96bb5d185cb88309abb02f5",
+    "inkling2": "a6b6eb354277d75392fd5a2e0edab7b5e6b6cf9b51adcd6a6756e8ab18bc9728",
     # MiniCPM5-MoE (openbmb/MiniCPM5-15B-A2.5B): declarative description over shared ops/passes/serving with
     # gated 32Q/2KV GQA, SM121a FP8 causal 16:1 GQA prefill and progressive split-K decode, fused qkv+gate,
     # zero-SMEM ldg NVFP4 MoE with E=161 decode shared-expert fusion and cached FP8 chunk shared expert,
@@ -310,7 +313,7 @@ GOLDEN_FP4 = {
     # gather-reduce + tile_k=256 prefill FC2, prefix_end fast attention loop, exact FP64-modulo DSpark RoPE fix,
     # double-buffered wave-aligned DSpark split-K, and zero-SMEM fused NVFP4 DSpark linear/SwiGLU projections.
     # shared methods/ops/passes/serving additions (0-bit verified: 11/11 P1 equal)
-    "minicpm5_moe": "3ff95eb31af7ab29de7e4274ee566bc403eb1331b1c925f13444f5d34c5c2d89",
+    "minicpm5_moe": "0c1fdae9c0669b2fe26fddd867d3405b2823f05162ba0141ea7ee857e4b4f944",
     # Qwen4-MoE (Qwen/Qwen4-35B-A3B): declarative description over shared ops/passes/serving with 4-stream HC,
     # 30 GDN (SM121a fused conv+L2 + blocked-16x16 bf16x3-state Triton WY prefill) + 10 block-4 QSA sparse
     # full-attention layers (SM121a fused indexer score + 2-pass radix top-512 + adaptive L2-split block-4 Triton FA,
@@ -321,20 +324,20 @@ GOLDEN_FP4 = {
     # pools reset on joint drop + capture-guarded M<=64 decode workspaces (no bit change);
     # shares=(...) added in qwen4_moe/arch.py for loop4hc_qwen4_moe reuse (metadata only, zero arithmetic change).
     # shared methods/ops/passes/serving additions (0-bit verified: 11/11 P1 equal)
-    "qwen4_moe": "8b80eaa4ddd1bd99fbc8ef68a999102ec89bed9d7b27c1540bfd5d44f879f828",
+    "qwen4_moe": "39111277680893f2cbbbd7a5c167733025529e7712cf8d587e2f62e233044b58",
     # Loop4-HC v3.0/v3.1: Zero-LoRA unquantized Depth-AttnRes recurrent-depth sidecar over frozen Qwen4-35B-A3B-NVFP4
     # (72 virtual layers at T=3 / 56 at T=2: L0..11 Prelude, Tx L12..27 Core with isolated QSA KV & GDN states, L28..39
     # Coda; row-invariant pure-FP32 Triton bridge kernels for M<=32 decode/verify + BF16-TC chunked prefill + CUDAGraph
     # safety; v3.1 optional un-RMS-matched delta & per-token FP32 bailout gate, v3.0 76-tensor sidecar bit-identical).
     # shared methods/ops/passes/serving additions (0-bit verified: 11/11 P1 equal)
-    "loop4hc_qwen4_moe": "e9d2e41e0e3df8a6f4e4f72782e2a4538cf96331696f8479bfe57e6ccf65ae31",
+    "loop4hc_qwen4_moe": "de0ed4fb20b149ff93b13bfae0c705b0449896ee2c5cda722d5a9ac7465c52d0",
     # HC-Cascade v4.0: 40 physical layers (1.00x KV/GDN) over frozen Qwen4-35B-A3B-NVFP4 with unquantized FP32
     # FourStreamHCRouterRefine (L12..39) + StatelessTwoHopMoECascade (L12..27, orthogonal HC lanes 2,3), dual-plan
     # phase-gated execution, per-row staged phase_mask, native DFlash2 block-8 speculation, row-invariant kernels,
     # capture-unique _MonotonicMultiEntPool slots sized past max_graphs (zero cross-cls pointer aliasing), and
     # standalone QWEN38_HCCASCADE_ADAPTER_PATH detection over unmodified Qwen4-MoE base checkpoints.
     # shared methods/ops/passes/serving additions (0-bit verified: 11/11 P1 equal)
-    "hc_cascade_qwen4_moe": "288760828907174a9ce742e8978a6d4545e0230ed3854c1dba344b38a4143046",
+    "hc_cascade_qwen4_moe": "cc8dd8272ce7a696339fc90867081ea25a771176ec0d6391397ebf79ecfd78f0",
     # PaddleOCR-VL-1.8 (PaddlePaddle/PaddleOCR-VL-1.8): 0.9B VLM declarative description over shared ops/passes/serving
     # (18L ERNIE-4.5-0.3B 16Q/2KV GQA D=128 no QK-norm, dense SwiGLU H=1024/I=3072, 3D contiguous NeoX M-RoPE [16,24,24],
     # 27L SigLIP/NaViT FP32 ViT + mlp_AR 2x2 projector, SM121a BF16 MMA rows + k_rope_prep GQA, JointServing 8 lanes).
@@ -349,7 +352,8 @@ GOLDEN_FP4 = {
     # SM121a MXFP4 fallback) + 4 clamped-ReLU2 DenseMLP, EXL3 slab_rot & verify-tuned dense splits, WindowJointServing,
     # SequentialMTPHead (KV-only prime, isolated packed graph set, coupled pick, NVFP4 draft head), Split-V
     # dense_keyed_draws, 30L Pixtral vision (native interleaved complex 2D RoPE + PatchMerger), and bracket_args tools.
-    "nemochonk": "f6eae0aaaa6c1efa6c858282ebc5ed6594a4ee2389a7c450b36e449474198c5e",
+    # PR #190 hardening + PIL fallback when OpenCV is absent in NemoChonk vision/tokenizer
+    "nemochonk": "928c9cefde7dc8ac5b68be7a6acce893f95bc20faaf5696105f8605669b0afd5",
     # Muse Glimmer 1.5 (meta-models/Muse-Glimmer-1.5-30B-NVFP4 + BF16 + EXL3-SC mul1): declarative description over
     # shared ops/passes/serving with sandwich-norm MuseResidual (weightless pow embed/qk norms, centered rsqrt 1e-5/1e-8
     # per-layer norms, uncentered pow final norm), 52L 3:1 SWA-2048/Global-NoPE gated GQA (32Q/2KV D=128, qk_scale 3.87),
