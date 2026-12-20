@@ -219,7 +219,7 @@ Nemotron-Labs-Cascade-3-30B-A3B, NVIDIA's 31.6B/3.5B-active text-only hybrid mod
 
 ![Nemotron-Labs-Cascade-3-30B-A3B long-context 2k to 900k and multi-lane C1 to C8 scaling](docs/media/cascade3-v0250-long-context-scaling.png)
 
-Measured on one NVIDIA DGX Spark GB10 (2026-12-20): `cascade3-exl3-k6mix-h8` leaves `~87` to `90 GiB` free at `8 × 1M` context, cuts warm TTFT by `11.0x` at 8k and `18.8x` at 16k from prefix cache restoration, and verifies zero accumulating prefill drift across `8k` to `131k` real coding tokens (`mean_kl = 0.000753`, `100.0 %` Top-1). [docs/cascade-3-30b-a3b.md](docs/cascade-3-30b-a3b.md) has the complete per-domain quality, `2k` to `900k` speed, StairCut price, and known-limits tables.
+Measured on one NVIDIA DGX Spark GB10 (2026-12-20): `cascade3-exl3-k6mix-h8` leaves `~87` to `90 GiB` free at `8 × 1M` context, cuts warm TTFT by `11.0x` at 64k (`11.35 s` to `1.03 s`) and `18.8x` at 131k (`27.7 s` to `1.48 s`) from prefix cache restoration, and verifies zero accumulating prefill drift across `8k` to `131k` real coding tokens (`mean_kl = 0.000753`, `100.0 %` Top-1). [docs/cascade-3-30b-a3b.md](docs/cascade-3-30b-a3b.md) has the complete per-domain quality, `2k` to `900k` speed, StairCut price, and known-limits tables.
 
 ### Community weights
 
