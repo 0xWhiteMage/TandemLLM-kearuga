@@ -37,6 +37,8 @@ import torch
 
 MAGIC = b"TLSEG001"
 _HDR = struct.Struct("<8sI")
+# Segment headers are small layout metadata.  Refuse a corrupt length before allocating it.
+_MAX_HEADER_BYTES = 16 * 1024 * 1024
 
 
 class _Kept:
@@ -318,36 +320,70 @@ class SideStore:
         views = self._views()
         try:
             with open(path, "rb") as f:
+                size = os.fstat(f.fileno()).st_size
                 magic, n = _HDR.unpack(f.read(_HDR.size))
+                if magic != MAGIC:
+                    raise ValueError("checksum")
+                if n > _MAX_HEADER_BYTES or n > size - _HDR.size:
+                    raise ValueError("header size")
                 head = json.loads(f.read(n))
-                body = f.read()
-            if magic != MAGIC or head["key"] != key.hex() or zlib.crc32(body) != head["crc"]:
-                raise ValueError("checksum")
-            rows_n = head["length"] - head["start"]
-            link = not head["sections"]              # a link of a chain: rows alone
-            if not link and ([[nm, dt, sh] for nm, dt, sh in head["sections"]]
-                             != [[nm, str(t.dtype), list(t.shape)] for nm, t in live.items()]):
-                raise KeyError("layout")
-            want = []
-            for t, ax in views:
-                shape = list(t.shape)
-                shape[ax] = rows_n
-                want.append([str(t.dtype), shape, ax])
-            if head["rows"] != want:
-                raise KeyError("layout")
-            at, got = 0, []
-            for t, shape in ([] if link else [(t, list(t.shape)) for t in live.values()]) + \
-                    [(t, w[1]) for (t, _), w in zip(views, want)]:
-                n = t.element_size()
-                for d in shape:
-                    n *= d
-                buf = bytearray(body[at:at + n])
-                at += n
-                x = (torch.frombuffer(buf, dtype=torch.uint8).view(t.dtype).reshape(shape) if n
-                     else torch.empty(shape, dtype=t.dtype))
-                got.append(x.to(t.device).clone() if t.device.type != "cpu" else x.clone())
-            if at != len(body):
-                raise ValueError("size")
+                if head["key"] != key.hex():
+                    raise ValueError("checksum")
+                start, length = head["start"], head["length"]
+                if (not isinstance(start, int) or not isinstance(length, int)
+                        or start < 0 or length < start):
+                    raise ValueError("size")
+                rows_n = length - start
+                sections = head["sections"]
+                if not isinstance(sections, list):
+                    raise ValueError("layout")
+                link = not sections              # a link of a chain: rows alone
+                if not link and ([[nm, dt, sh] for nm, dt, sh in sections]
+                                 != [[nm, str(t.dtype), list(t.shape)] for nm, t in live.items()]):
+                    raise KeyError("layout")
+                want = []
+                for t, ax in views:
+                    shape = list(t.shape)
+                    shape[ax] = rows_n
+                    want.append([str(t.dtype), shape, ax])
+                if head["rows"] != want:
+                    raise KeyError("layout")
+
+                # Validate the complete layout and the actual file size before reading any
+                # body bytes.  In particular, a header cannot make us allocate or read an
+                # arbitrary length; each read below is one tensor from that validated layout.
+                shapes = ([] if link else [(t, list(t.shape)) for t in live.values()]) + \
+                         [(t, w[1]) for (t, _), w in zip(views, want)]
+                body_n = 0
+                for t, shape in shapes:
+                    nbytes = t.element_size()
+                    for d in shape:
+                        nbytes *= d
+                    body_n += nbytes
+                body_at = _HDR.size + n
+                if body_at + body_n != size:
+                    raise ValueError("size")
+
+                f.seek(body_at)
+                at, got, crc = 0, [], 0
+                for t, shape in shapes:
+                    nbytes = t.element_size()
+                    for d in shape:
+                        nbytes *= d
+                    raw = f.read(nbytes)
+                    if len(raw) != nbytes:
+                        raise ValueError("size")
+                    crc = zlib.crc32(raw, crc)
+                    buf = bytearray(raw)
+                    x = (torch.frombuffer(buf, dtype=torch.uint8).view(t.dtype).reshape(shape) if nbytes
+                         else torch.empty(shape, dtype=t.dtype))
+                    got.append(x.to(t.device).clone() if t.device.type != "cpu" else x.clone())
+                    at += nbytes
+                if at != body_n or f.read(1):
+                    raise ValueError("size")
+                if crc != head["crc"]:
+                    raise ValueError("checksum")
+                parent = bytes.fromhex(head["parent"]) if head["parent"] else None
         except KeyError:
             return None                          # another layout's file: left for the stage that wrote it
         except Exception:                        # noqa: BLE001  (a file that cannot be read is no state)
@@ -358,8 +394,8 @@ class SideStore:
                 pass
             return None
         ns = 0 if link else len(live)
-        e = _Kept(key, bytes.fromhex(head["parent"]) if head["parent"] else None, int(head["start"]),
-                  int(head["length"]), None if link else tuple(got[:ns]), tuple(got[ns:]), on_disk=True)
+        e = _Kept(key, parent, int(head["start"]), int(head["length"]), None if link else tuple(got[:ns]),
+                  tuple(got[ns:]), on_disk=True)
         e.nbytes = _nb(e.sections or ()) + _nb(e.rows)
         self.entries[key] = e
         self.bytes += e.nbytes

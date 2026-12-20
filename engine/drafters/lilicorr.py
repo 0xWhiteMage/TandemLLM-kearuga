@@ -384,6 +384,13 @@ class LiLiCorrModel:
             pick = nxt.argmax().view(1)
             rows.append(nxt)
         prob = torch.softmax(torch.stack(rows), -1)                                   # [S, k]
+        if prob.shape[-1] == 1:
+            # topk=1 has no second candidate: keep the four-column interface, but give the
+            # absent sibling zero probability so StairCut cannot invent a branch for it.
+            tok = ids[..., :1]
+            first = prob[..., :1]
+            return torch.stack([tok[..., 0].float(), first[..., 0], tok[..., 0].float(),
+                                torch.zeros_like(first[..., 0])], -1)
         two = torch.topk(prob, 2, -1)
         tok = ids.gather(1, two.indices)
         return torch.stack([tok[:, 0].float(), two.values[:, 0], tok[:, 1].float(), two.values[:, 1]], 1)
@@ -538,6 +545,13 @@ class LiLiCorrModel:
             pick = nxt.argmax(-1)
             rows.append(nxt)
         prob = torch.softmax(torch.stack(rows, 1), -1)                                # [B, S, k]
+        if prob.shape[-1] == 1:
+            # topk=1 has no second candidate: keep the four-column interface, but give the
+            # absent sibling zero probability so StairCut cannot invent a branch for it.
+            tok = ids[..., :1]
+            first = prob[..., :1]
+            return torch.stack([tok[..., 0].float(), first[..., 0], tok[..., 0].float(),
+                                torch.zeros_like(first[..., 0])], -1)
         two = torch.topk(prob, 2, -1)
         tok = ids.gather(2, two.indices)
         return torch.stack([tok[..., 0].float(), two.values[..., 0], tok[..., 1].float(), two.values[..., 1]], -1)

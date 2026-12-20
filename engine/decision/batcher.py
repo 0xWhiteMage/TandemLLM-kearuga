@@ -83,7 +83,11 @@ class Batcher:
 
     def stop(self) -> None:
         self.q.put(None)
-        self.thread.join(timeout=10)
+        # _drop unloads the model immediately after this returns.  Never leave the worker
+        # alive to use that model (a timed join would make that a use-after-unload).
+        self.thread.join()
+        if self.thread.is_alive():                 # defensive: join must not return early
+            raise RuntimeError(f"decider batcher for {self.model.name} did not stop")
 
     def stats(self) -> dict:
         ms = sorted(self.forward_ms)
@@ -147,7 +151,9 @@ class Batcher:
         got = False
         while live and not got:
             ends = [j.deadline for j in live if j.deadline is not None]
-            timeout = (min(ends) - self.clock()) if len(ends) == len(live) else None
+            # A job without a deadline must not disable the finite deadlines of its batch:
+            # wait until the earliest finite one, then expire it and retry the rest.
+            timeout = (min(ends) - self.clock()) if ends else None
             if timeout is not None and timeout <= 0:
                 live = self._expire(live)
                 continue

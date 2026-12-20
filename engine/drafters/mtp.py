@@ -46,9 +46,12 @@ class _MTPCache:
 
     def append(self, k: torch.Tensor, v: torch.Tensor, start: int):
         t = k.shape[2]
-        self.k[:, :, start:start + t] = k
-        self.v[:, :, start:start + t] = v
-        return self.k[:, :, :start + t], self.v[:, :, :start + t]
+        end = start + t
+        if start < 0 or end > self.k.shape[2]:
+            raise ValueError(f"MTP cache holds {self.k.shape[2]} rows, not {end}")
+        self.k[:, :, start:end] = k
+        self.v[:, :, start:end] = v
+        return self.k[:, :, :end], self.v[:, :, :end]
 
 
 class MTPDrafter(Drafter):
@@ -109,6 +112,8 @@ class MTPDrafter(Drafter):
         kind, n, k, v, synced, h_last = snap
         if kind != "mtp":
             raise ValueError(f"not an mtp snapshot: {kind!r}")
+        if n < 0 or n > self.cache.k.shape[2]:
+            raise ValueError(f"MTP cache holds {self.cache.k.shape[2]} rows, not {n}")
         if n:
             self.cache.k[:, :, :n] = k
             self.cache.v[:, :, :n] = v
@@ -190,6 +195,8 @@ class MTPDrafter(Drafter):
         h_prev = src[None]                        # [1, 1, hidden] at the last ACCEPTED position
         tok = torch.tensor([[context[-1]]], device=eng.device)
         position = len(context) - 1
+        if position < 0 or position + depth > self.cache.k.shape[2]:
+            raise ValueError(f"MTP cache holds {self.cache.k.shape[2]} rows, not {position + depth}")
         self.cache.length = position
         out: list[int] = []
         with torch.no_grad():
