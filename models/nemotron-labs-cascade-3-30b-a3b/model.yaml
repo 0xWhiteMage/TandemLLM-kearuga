@@ -12,6 +12,8 @@ architecture: 52-layer text-only hybrid backbone (hidden 2,688, vocab 131,072) c
 license: OpenMDW-1.1 (see nvidia/Nemotron-Labs-Cascade-3-30B-A3B on Hugging Face); TandemEngine is AGPL-3.0 or commercial.
 icon: null
 links:
+- label: TandemLLM EXL3-SC collection
+  url: https://huggingface.co/collections/0xBakeer/nemotron-labs-cascade-3-30b-a3b-exl3-sc-for-tandemllm-6b2830f1814d3f2c25b68f64
 - label: Base model card
   url: https://huggingface.co/nvidia/Nemotron-Labs-Cascade-3-30B-A3B
 - label: EXL3-SC 6.06 bpw pack (flagship)
@@ -72,6 +74,7 @@ profiles:
   weights_gib: 23.57
   drafters_gib: 0.0
   hf_repo: 0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-6.0
+  hf_revision: 79f4b15b79feec7b713fedb77d67a68f78e7dd4e
   hf_private: false
   made_by: {kind: ours, name: 0xBakeer, github: 0xBakeer}
   recommended: true
@@ -94,6 +97,7 @@ profiles:
   weights_gib: 16.47
   drafters_gib: 0.0
   hf_repo: 0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0
+  hf_revision: 3250f0fc796c56074dfb552d38179e817a126032
   hf_private: false
   made_by: {kind: ours, name: 0xBakeer, github: 0xBakeer}
   recommended: false
@@ -108,7 +112,7 @@ profiles:
   note: 'Standalone self-calibrated EXL3-SC pack (17.151 GB / 15.973 GiB on disk, 4.0413 bpw, 6-bit LM head). Measured on NVIDIA DGX Spark GB10 (sm_121a): 18.26 GiB allocated at 262k (22.72 GiB at 1M), 67/67 bit-exact self_check, 6/6 NIAH; prefill 6,654 (2k), 7,152 (8k), 6,999 (16k), 6,638 (32k), 5,859 (64k), 4,781 (128k), and 2,184 tok/s (512k); captured C1 decode 99.0 (2k), 97.1 (8k), 94.9 (16k), 90.5 (32k), 81.7 (64k), 68.8 (128k), and 39.9 tok/s (512k); joint 8k multi-lane decode C2 157.0, C4 231.7, and C8 318.5 tok/s verify+commit (343.5 tok/s direct-write). See docs/cascade-3-30b-a3b.md.'
   max_window: 1048576
 measurements:
-  build: 0.24.0
+  build: 0.25.0
   date: '2026-12-20'
   method: 'Measured on NVIDIA DGX Spark GB10 (sm_121a, 128 GB unified LPDDR5x) with locked defaults (SM121a decode kernels, direct FP8 MoE prefill, BF16 SSD, dense FP8 off, gr=4, prefill_window=4): 67/67 bit-exact load-time self_check (rows=64), 10/10 Top-1 parity vs control (max KL 0.0241), 6/6 NIAH, prefill 2k to 512k, C1/C2/C4/C8 decode, and canonical StairCut price table M=1..16 recorded in models/nemotron-labs-cascade-3-30b-a3b/measurements/2026-12-20-gb10-summary.json and docs/cascade-3-30b-a3b.md. Standard tools/parallel_card.py card-v1 3-run table is pending.'
   source: docs/cascade-3-30b-a3b.md

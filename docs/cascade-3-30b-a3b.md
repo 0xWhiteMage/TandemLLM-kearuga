@@ -1,6 +1,8 @@
 # Nemotron-Labs-Cascade-3-30B-A3B in TandemEngine
 
-Native TandemEngine support for [`nvidia/Nemotron-Labs-Cascade-3-30B-A3B`](https://huggingface.co/nvidia/Nemotron-Labs-Cascade-3-30B-A3B) (`cascade3` architecture, text-only) on NVIDIA DGX Spark GB10 (`sm_121a`, 128 GB unified LPDDR5x).
+![Nemotron-Labs-Cascade-3-30B-A3B in TandemEngine v0.25.0 and TandemApp v0.20.0](media/release-v0.25.0-hero.png)
+
+Native TandemEngine support for [`nvidia/Nemotron-Labs-Cascade-3-30B-A3B`](https://huggingface.co/nvidia/Nemotron-Labs-Cascade-3-30B-A3B) (`cascade3` architecture, text-only) on NVIDIA DGX Spark GB10 (`sm_121a`, 128 GB unified LPDDR5x). Both public standalone EXL3-SC packs live in [one Hugging Face collection](https://huggingface.co/collections/0xBakeer/nemotron-labs-cascade-3-30b-a3b-exl3-sc-for-tandemllm-6b2830f1814d3f2c25b68f64).
 
 ## Architecture summary
 
@@ -21,8 +23,8 @@ The backbone is a 52-layer hybrid decoder (`H = 2,688`, `vocab = 131,072`, 31.6B
 
 TandemEngine serves Cascade-3 through standalone self-calibrated EXL3-SC `mul1` packs converted from `nvidia/Nemotron-Labs-Cascade-3-30B-A3B` at revision `69f8b672dd1512d2c3025183798d2276ef400c52` (`OpenMDW-1.1`), requiring no separate base download:
 
-- **Flagship (`cascade3-exl3-k6mix-h8`, recommended):** `25.313 GB` (`23.574 GiB`), `6.06` effective bpw, `6,005` `mul1` blocks (`{6: 5899, 7: 31, 8: 75}` — uniform `K6` routed experts, `K6/K7/K8` sensitivity-promoted dense projections, `K8` LM head) + `238` unquantized tensors, `0.000e+00` padded-tail max abs. Repository: [`0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-6.0`](https://huggingface.co/0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-6.0).
-- **Compact (`cascade3-exl3`):** `17.151 GB` (`15.973 GiB`), `4.0413` effective bpw, `6,005` `mul1` blocks (`K4` routed experts, `K4/K5` dense, `K6` LM head) + `238` unquantized tensors, `0.000e+00` padded-tail max abs. Repository: [`0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0`](https://huggingface.co/0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0).
+- **Flagship (`cascade3-exl3-k6mix-h8`, recommended):** `25.313 GB` (`23.574 GiB`), `6.06` effective bpw, `6,005` `mul1` blocks (`{6: 5899, 7: 31, 8: 75}` — uniform `K6` routed experts, `K6/K7/K8` sensitivity-promoted dense projections, `K8` LM head) + `238` unquantized tensors, `0.000e+00` padded-tail max abs. Repository: [`0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-6.0`](https://huggingface.co/0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-6.0) (revision `79f4b15b79feec7b713fedb77d67a68f78e7dd4e`).
+- **Compact (`cascade3-exl3`):** `17.151 GB` (`15.973 GiB`), `4.0413` effective bpw, `6,005` `mul1` blocks (`K4` routed experts, `K4/K5` dense, `K6` LM head) + `238` unquantized tensors, `0.000e+00` padded-tail max abs. Repository: [`0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0`](https://huggingface.co/0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0) (revision `3250f0fc796c56074dfb552d38179e817a126032`).
 
 Held-out quantization fidelity against BF16 across four domains (`quality_report_k6mix_h8.json` and `quality_report.json`):
 
@@ -35,6 +37,8 @@ Held-out quantization fidelity against BF16 across four domains (`quality_report
 | Overall (4-domain) | 7.1965 | 7.2229 | 0.0311 | 95.18 % | 0.0570 | 93.08 % |
 
 On the three real-world domains (`math`, `prose`, `code_diffs`), `K6mix-H8` cuts KL by `2.7x` (`0.0117` mean KL, `96.96 %` mean Top-1, `99.92 %` Top-5) and matches BF16 perplexity on code diffs (`3.6600` vs `3.6630`). Needle-in-a-haystack recall passes `6/6` exact at 8k and 16k (`start`, `middle`, `end`) on both packs.
+
+![Nemotron-Labs-Cascade-3-30B-A3B quality vs BF16, memory headroom, and prefix cache speedup](media/cascade3-v0250-quality-memory.png)
 
 ## SM121a kernels and locked defaults
 
@@ -50,6 +54,8 @@ All Cascade-3 CUDA extensions live under `engine/models/cascade3/` and `tools/k_
 Measured on one NVIDIA DGX Spark (GB10, `sm_121a`, 128 GB unified LPDDR5x) with locked defaults (`QWEN38_PREFILL_WINDOW = 16384`, `CASCADE3_EXL3_GR = 4`). Raw data: `models/nemotron-labs-cascade-3-30b-a3b/measurements/2026-12-20-gb10-k6mix-h8-summary.json` and `2026-12-20-gb10-summary.json`.
 
 Memory footprint at `max_len = 1,048,576`: `K6mix-H8` allocates `30.30 GiB` (`30.87 GiB` reserved, `~90 GiB` free, `31.0 s` cold load including 67-case self-check); `K4mix-H6` allocates `22.72 GiB` (`22.81 GiB` reserved).
+
+![Nemotron-Labs-Cascade-3-30B-A3B speed benchmarks on DGX Spark GB10](media/cascade3-v0250-speed-benchmarks.png)
 
 ### Flagship `cascade3-exl3-k6mix-h8` (6.06 bpw): prefill and single-lane decode (`2k` to `900k`)
 
@@ -80,6 +86,8 @@ Multi-lane joint decode at 8k context (`K6mix-H8`): `C=2` `114.92 tok/s` (`57.46
 | 524,288 | 240.053 | 2,184.1 | 25.058 | 39.91 |
 
 Multi-lane joint decode at 8k context (`K4mix-H6`): `C=2` `156.98 tok/s`, `C=4` `231.69 tok/s`, `C=8` `318.52 tok/s` verify+commit (`343.47 tok/s` direct-write).
+
+![Nemotron-Labs-Cascade-3-30B-A3B long-context 2k to 900k and multi-lane C1 to C8 scaling](media/cascade3-v0250-long-context-scaling.png)
 
 ### Canonical StairCut target step timings (`M = 1..16`, `forward_tree + commit_tree`)
 

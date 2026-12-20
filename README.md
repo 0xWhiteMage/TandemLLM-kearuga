@@ -25,7 +25,7 @@
   Website: <a href="https://tandemllm.0xbakeer.com"><b>tandemllm.0xbakeer.com</b></a> · Documentation: <a href="https://tandemengine.0xbakeer.com"><b>tandemengine.0xbakeer.com</b></a>
 </p>
 
-TandemEngine is TandemLLM's inference engine for one NVIDIA DGX Spark; the app (chat, models, fleet) is [TandemApp](https://github.com/TandemLLM/TandemApp). The engine runs several models: Qwen3.8-27B, Qwen3.8-Flash-Next, LiquidAI's LFM2.5-24B-A2B (from 0.9.0), NVIDIA's Nemotron 3.5 Bolt 74B-A9B (from 0.10.0), NVIDIA's Nemotron 3.5 Super VL 120B-A12B (from 0.11.0), Tencent's Hy4-flash (from 0.17.0), Thinking Machines Lab's Inkling-2-Mini (from 0.18.0), OpenBMB's MiniCPM5-15B-A2.5B (from 0.19.0), Qwen4-35B-A3B (from 0.20.0), OCR vision-language models (from 0.22.0), Mistral's NemoChonk-Nano-95B-A7B (from 0.23.0), and Meta's Muse-Glimmer-1.5-30B (from 0.24.0). The box serves one at a time, and they share one server and one setup guide. LFM2.5 is the fast one. Its default pack decodes 153.5 tok/s for one request.
+TandemEngine is TandemLLM's inference engine for one NVIDIA DGX Spark; the app (chat, models, fleet) is [TandemApp](https://github.com/TandemLLM/TandemApp). The engine runs several models: Qwen3.8-27B, Qwen3.8-Flash-Next, LiquidAI's LFM2.5-24B-A2B (from 0.9.0), NVIDIA's Nemotron 3.5 Bolt 74B-A9B (from 0.10.0), NVIDIA's Nemotron 3.5 Super VL 120B-A12B (from 0.11.0), Tencent's Hy4-flash (from 0.17.0), Thinking Machines Lab's Inkling-2-Mini (from 0.18.0), OpenBMB's MiniCPM5-15B-A2.5B (from 0.19.0), Qwen4-35B-A3B (from 0.20.0), OCR vision-language models (from 0.22.0), Mistral's NemoChonk-Nano-95B-A7B (from 0.23.0), Meta's Muse-Glimmer-1.5-30B (from 0.24.0), and NVIDIA's Nemotron-Labs-Cascade-3-30B-A3B (from 0.25.0). The box serves one at a time, and they share one server and one setup guide. LFM2.5 is the fast one. Its default pack decodes 153.5 tok/s for one request.
 
 We measure the engine's speed on raw `/v1/completions`, one request and 8 at once, with the chat layer out of the way. [CHANGELOG.md](CHANGELOG.md) has each release's rows, and each weight card on Hugging Face has its model's. The chat (TandemApp's Chat tab and its conductor, which runs inside the engine in chat mode) is in beta and not measured. Each release also carries a benchmark report, a page attached to its GitHub release, and you can make the same page for your own GPU and model with one command ([docs/benchmark-report.md](docs/benchmark-report.md)).
 
@@ -203,6 +203,23 @@ Muse-Glimmer-1.5-30B, Meta's 30B dense multimodal model (52 layers with 3:1 hybr
 ![Muse-Glimmer-1.5-30B quantization quality, fidelity, and unified memory](docs/media/muse-glimmer-v0240-quality-memory.png)
 
 Measured on one NVIDIA DGX Spark GB10 (2026-12-19, `2,833` live served stress rounds with 0 errors and 0 plain fallbacks): `muse-glimmer-1.5-30b-exl3-3.25-h5` leaves `83.70 GiB` free post-stress (`21.91 GiB` idle / `25.50 GiB` post-stress at `8 × 262k`), cuts StairCut plain steps to `52.25 ms` (`-28 %` vs NVFP4), and restores 4,096-anchor prefix caches `4.55x` to `6.03x` faster (`625` to `827 ms` warm vs `3,766 ms` cold). At `8 × 1M` (`1,048,576`) slots on `kv_pool`, NVFP4 leaves `86.82 GiB` free at idle and passes `512k`/`1M` verify plus live `269,592`-token needle recall. [docs/muse-glimmer-1.5-30b.md](docs/muse-glimmer-1.5-30b.md) has the complete tables and known limits.
+
+Nemotron-Labs-Cascade-3-30B-A3B, NVIDIA's 31.6B/3.5B-active text-only hybrid model (52 layers combining 23 Mamba-2 layers, 6 global NoPE 32Q/2KV GQA layers at `6,144 B/tok` BF16 KV, and 23 non-gated ReLU^2 MoE layers with 128 routed experts top-6 plus 1 shared dense expert, native `<think>` reasoning, and lossless `xml_exact` tool calling), runs from two standalone self-calibrated EXL3-SC packs in [one Hugging Face collection](https://huggingface.co/collections/0xBakeer/nemotron-labs-cascade-3-30b-a3b-exl3-sc-for-tandemllm-6b2830f1814d3f2c25b68f64) with no Hugging Face token needed. Both packs default to 8 concurrent 1,048,576-token (1M) paged-KV lanes, pass 67 of 67 bit-exact load-time `self_check` cases (`rows=64`, `first_diff=None`) and 6 of 6 needle-in-a-haystack tests, and ship all 238 unquantized tensors inside one standalone repository with no separate 63 GB base download.
+
+![Nemotron-Labs-Cascade-3-30B-A3B in TandemEngine v0.25.0 and TandemApp v0.20.0](docs/media/release-v0.25.0-hero.png)
+
+| profile | Hugging Face pack | disk / 1M memory | quality vs BF16 | decode C=1 (2k) / C=4 / C=8 (tok/s) | prefill 8k / 32k / 128k / 512k (tok/s) |
+|-|-|-|-|-|-|
+| `cascade3-exl3-k6mix-h8` (recommended, 6.06 bpw H8) | [`0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-6.0`](https://huggingface.co/0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-6.0) | 25.31 GB / 30.30 GiB | Real-domain KL `0.0117`, Top-1 `96.96 %` (`95.18 %` 4-domain) | 68.4 (`25.0` @ 900k) / 186.6 / 247.0 (`237.7` v+c) | 6,930 / 6,408 / 4,424 / 2,168 |
+| `cascade3-exl3` (compact, 4.04 bpw H6) | [`0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0`](https://huggingface.co/0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0) | 17.15 GB / 22.72 GiB | 4-domain PPL `7.1921`, KL `0.0570`, Top-1 `93.08 %` | 99.0 (`39.9` @ 512k) / 231.7 / 343.5 (`318.5` v+c) | 7,152 / 6,638 / 4,781 / 2,184 |
+
+![Nemotron-Labs-Cascade-3-30B-A3B speed benchmarks on DGX Spark GB10](docs/media/cascade3-v0250-speed-benchmarks.png)
+
+![Nemotron-Labs-Cascade-3-30B-A3B quality vs BF16, memory headroom, and prefix cache speedup](docs/media/cascade3-v0250-quality-memory.png)
+
+![Nemotron-Labs-Cascade-3-30B-A3B long-context 2k to 900k and multi-lane C1 to C8 scaling](docs/media/cascade3-v0250-long-context-scaling.png)
+
+Measured on one NVIDIA DGX Spark GB10 (2026-12-20): `cascade3-exl3-k6mix-h8` leaves `~87` to `90 GiB` free at `8 × 1M` context, cuts warm TTFT by `11.0x` at 8k and `18.8x` at 16k from prefix cache restoration, and verifies zero accumulating prefill drift across `8k` to `131k` real coding tokens (`mean_kl = 0.000753`, `100.0 %` Top-1). [docs/cascade-3-30b-a3b.md](docs/cascade-3-30b-a3b.md) has the complete per-domain quality, `2k` to `900k` speed, StairCut price, and known-limits tables.
 
 ### Community weights
 
