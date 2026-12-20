@@ -53,7 +53,8 @@ def test_every_family_has_a_spec():
                    "loop4hc_qwen4_moe": ("xml", False, True, True),
                    "hc_cascade_qwen4_moe": ("xml", False, True, True),
                    "nemochonk": ("bracket_args", True, False, True),
-                   "muse_glimmer": ("atem_xml", True, False, True)}, own
+                   "muse_glimmer": ("atem_xml", True, False, True),
+                   "cascade3": ("xml_exact", False, True, True)}, own
     return f"{len(REGISTRY)} families, {len(own)} with their own spec"
 
 

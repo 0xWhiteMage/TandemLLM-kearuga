@@ -1,0 +1,431 @@
+{
+ "version": "1.3",
+ "form": "xml_exact",
+ "about": "Tool-call fixtures in the lossless xml_exact form (<tool_call><function=NAME><parameter=KEY>\\nVALUE\\n</parameter></function></tool_call>, engine API 1.3).",
+ "tool_sets": {
+  "edit": [
+   {
+    "type": "function",
+    "function": {
+     "name": "write_file",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string"
+       },
+       "content": {
+        "type": "string"
+       },
+       "code": {
+        "type": "string"
+       },
+       "n": {
+        "type": "integer"
+       },
+       "enabled": {
+        "type": "boolean"
+       },
+       "tags": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      },
+      "required": [
+       "path",
+       "content"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "get_time",
+     "parameters": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   }
+  ]
+ },
+ "cases": [
+  {
+   "id": "exact-whitespace-indentation-and-schema-coercion",
+   "text": "Writing it.<tool_call>\n<function=write_file>\n<parameter=path>\n/tmp/a b.py\n</parameter>\n<parameter=content>\n    def f():\n        return 1\n\n</parameter>\n<parameter=code>\n\tcc -O2 main.c\n</parameter>\n<parameter=n>\n3\n</parameter>\n<parameter=enabled>\ntrue\n</parameter>\n<parameter=tags>\n[\"a\", \"b\"]\n</parameter>\n</function>\n</tool_call>",
+   "eos": true,
+   "tools": "edit",
+   "names": true,
+   "types": "schema",
+   "stream": [
+    1,
+    3,
+    7,
+    0
+   ],
+   "want": {
+    "content": "Writing it.",
+    "calls": [
+     {
+      "name": "write_file",
+      "arguments": "{\"path\": \"/tmp/a b.py\", \"content\": \"    def f():\\n        return 1\\n\", \"code\": \"\\tcc -O2 main.c\", \"n\": 3, \"enabled\": true, \"tags\": [\"a\", \"b\"]}"
+     }
+    ],
+    "renames": [],
+    "stream": {
+     "content": "Writing it.",
+     "calls": [
+      {
+       "name": "write_file",
+       "arguments": "{\"path\": \"/tmp/a b.py\", \"content\": \"    def f():\\n        return 1\\n\", \"code\": \"\\tcc -O2 main.c\", \"n\": 3, \"enabled\": true, \"tags\": [\"a\", \"b\"]}"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "string-values-not-coerced-and-inline-spaces-preserved",
+   "text": "<tool_call>\n<function=write_file>\n<parameter=path>  hi  </parameter>\n<parameter=content>\n  [1, 2]  \n</parameter>\n<parameter=code>\n0123\n</parameter>\n</function>\n</tool_call>",
+   "eos": true,
+   "tools": "edit",
+   "names": true,
+   "types": "schema",
+   "stream": [
+    1,
+    3,
+    7,
+    0
+   ],
+   "want": {
+    "content": "",
+    "calls": [
+     {
+      "name": "write_file",
+      "arguments": "{\"path\": \"  hi  \", \"content\": \"  [1, 2]  \", \"code\": \"0123\"}"
+     }
+    ],
+    "renames": [],
+    "stream": {
+     "content": "",
+     "calls": [
+      {
+       "name": "write_file",
+       "arguments": "{\"path\": \"  hi  \", \"content\": \"  [1, 2]  \", \"code\": \"0123\"}"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "embedded-closing-tags-in-code",
+   "text": "<tool_call>\n<function=write_file>\n<parameter=path>\n/tmp/test.py\n</parameter>\n<parameter=content>\ndef parse(s):\n    return s.split(\"</parameter>\")\n</parameter>\n</function>\n</tool_call>",
+   "eos": true,
+   "tools": "edit",
+   "names": true,
+   "types": "schema",
+   "stream": [
+    1,
+    3,
+    7,
+    0
+   ],
+   "want": {
+    "content": "",
+    "calls": [
+     {
+      "name": "write_file",
+      "arguments": "{\"path\": \"/tmp/test.py\", \"content\": \"def parse(s):\\n    return s.split(\\\"</parameter>\\\")\"}"
+     }
+    ],
+    "renames": [],
+    "stream": {
+     "content": "",
+     "calls": [
+      {
+       "name": "write_file",
+       "arguments": "{\"path\": \"/tmp/test.py\", \"content\": \"def parse(s):\\n    return s.split(\\\"</parameter>\\\")\"}"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "embedded-function-tags-and-tool-call-close-in-code",
+   "text": "<tool_call>\n<function=write_file>\n<parameter=code>\nx</function><function=get_time>y\n</parameter>\n<parameter=content>\na</tool_call>b\n</parameter>\n</function>\n</tool_call>",
+   "eos": true,
+   "tools": "edit",
+   "names": true,
+   "types": "schema",
+   "stream": [
+    1,
+    3,
+    7,
+    0
+   ],
+   "want": {
+    "content": "",
+    "calls": [
+     {
+      "name": "write_file",
+      "arguments": "{\"code\": \"x</function><function=get_time>y\", \"content\": \"a</tool_call>b\"}"
+     }
+    ],
+    "renames": [],
+    "stream": {
+     "content": "",
+     "calls": [
+      {
+       "name": "write_file",
+       "arguments": "{\"code\": \"x</function><function=get_time>y\", \"content\": \"a</tool_call>b\"}"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "bare-trailing-cr-preserved-under-lf-framing",
+   "text": "<tool_call>\n<function=write_file>\n<parameter=path>\n/tmp/cr.txt\n</parameter>\n<parameter=content>\nhello\r\n</parameter>\n</function>\n</tool_call>",
+   "eos": true,
+   "tools": "edit",
+   "names": true,
+   "types": "schema",
+   "stream": [
+    1,
+    3,
+    7,
+    0
+   ],
+   "want": {
+    "content": "",
+    "calls": [
+     {
+      "name": "write_file",
+      "arguments": "{\"path\": \"/tmp/cr.txt\", \"content\": \"hello\\r\"}"
+     }
+    ],
+    "renames": [],
+    "stream": {
+     "content": "",
+     "calls": [
+      {
+       "name": "write_file",
+       "arguments": "{\"path\": \"/tmp/cr.txt\", \"content\": \"hello\\r\"}"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "dangling-parameter-rejected-no-legacy-fallback",
+   "text": "Look.<tool_call>\n<function=write_file>\n<parameter=code>\noops\n</function>\n</tool_call>",
+   "eos": true,
+   "tools": "edit",
+   "names": true,
+   "types": "schema",
+   "stream": [
+    1,
+    3,
+    7,
+    0
+   ],
+   "want": {
+    "content": "Look.<tool_call>\n<function=write_file>\n<parameter=code>\noops\n</function>\n</tool_call>",
+    "calls": [],
+    "renames": [],
+    "stream": {
+     "content": "Look.",
+     "calls": []
+    }
+   }
+  },
+  {
+   "id": "unclosed-param-fails-closed-before-next-tool-call",
+   "text": "<tool_call>\n<function=write_file>\n<parameter=code>\noops no close</tool_call>\nProse\n<tool_call>\n<function=get_time>\n</function>\n</tool_call>",
+   "eos": true,
+   "tools": "edit",
+   "names": true,
+   "types": "schema",
+   "stream": [
+    1,
+    3,
+    7,
+    0
+   ],
+   "want": {
+    "content": "<tool_call>\n<function=write_file>\n<parameter=code>\noops no close</tool_call>\nProse\n",
+    "calls": [
+     {
+      "name": "get_time",
+      "arguments": "{}"
+     }
+    ],
+    "renames": [],
+    "stream": {
+     "content": "\nProse\n",
+     "calls": [
+      {
+       "name": "get_time",
+       "arguments": "{}"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "colliding-delimiter-json-tier-single-call",
+   "text": "<tool_call>{\"name\": \"write_file\", \"arguments\": {\"code\": \"text</parameter></function><function=get_time><parameter=y>hello\"}}</tool_call>",
+   "eos": true,
+   "tools": "edit",
+   "names": true,
+   "types": "schema",
+   "stream": [
+    1,
+    3,
+    7,
+    0
+   ],
+   "want": {
+    "content": "",
+    "calls": [
+     {
+      "name": "write_file",
+      "arguments": "{\"code\": \"text</parameter></function><function=get_time><parameter=y>hello\"}"
+     }
+    ],
+    "renames": [],
+    "stream": {
+     "content": "",
+     "calls": [
+      {
+       "name": "write_file",
+       "arguments": "{\"code\": \"text</parameter></function><function=get_time><parameter=y>hello\"}"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "two-calls-empty-and-zero-arg",
+   "text": "Start.<tool_call>\n<function=write_file>\n<parameter=path>\n/tmp/empty\n</parameter>\n<parameter=content>\n\n</parameter>\n</function>\n</tool_call><tool_call>\n<function=get_time>\n</function>\n</tool_call> End.",
+   "eos": true,
+   "tools": "edit",
+   "names": true,
+   "types": "schema",
+   "stream": [
+    1,
+    3,
+    7,
+    0
+   ],
+   "want": {
+    "content": "Start. End.",
+    "calls": [
+     {
+      "name": "write_file",
+      "arguments": "{\"path\": \"/tmp/empty\", \"content\": \"\"}"
+     },
+     {
+      "name": "get_time",
+      "arguments": "{}"
+     }
+    ],
+    "renames": [],
+    "stream": {
+     "content": "Start. End.",
+     "calls": [
+      {
+       "name": "write_file",
+       "arguments": "{\"path\": \"/tmp/empty\", \"content\": \"\"}"
+      },
+      {
+       "name": "get_time",
+       "arguments": "{}"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "unclosed-at-eos",
+   "text": "Writing it.<tool_call>\n<function=write_file>\n<parameter=path>\n/tmp/a.py\n</parameter>\n<parameter=content>\n  a\nb\n\n</parameter>\n</function>\n",
+   "eos": true,
+   "tools": "edit",
+   "names": true,
+   "types": "schema",
+   "stream": [
+    1,
+    3,
+    7,
+    0
+   ],
+   "want": {
+    "content": "Writing it.",
+    "calls": [
+     {
+      "name": "write_file",
+      "arguments": "{\"path\": \"/tmp/a.py\", \"content\": \"  a\\nb\\n\"}"
+     }
+    ],
+    "renames": [],
+    "stream": {
+     "content": "Writing it.",
+     "calls": [
+      {
+       "name": "write_file",
+       "arguments": "{\"path\": \"/tmp/a.py\", \"content\": \"  a\\nb\\n\"}"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "unclosed-not-eos",
+   "text": "Writing it.<tool_call>\n<function=write_file>\n<parameter=path>\n/tmp/a.py\n</parameter>\n<parameter=content>\n  a\nb\n\n</parameter>\n</function>\n",
+   "eos": false,
+   "tools": "edit",
+   "names": true,
+   "types": "schema",
+   "stream": [
+    1,
+    3,
+    7,
+    0
+   ],
+   "want": {
+    "content": "Writing it.<tool_call>\n<function=write_file>\n<parameter=path>\n/tmp/a.py\n</parameter>\n<parameter=content>\n  a\nb\n\n</parameter>\n</function>\n",
+    "calls": [],
+    "renames": [],
+    "stream": {
+     "content": "Writing it.",
+     "calls": []
+    }
+   }
+  },
+  {
+   "id": "broken-block-stays-text",
+   "text": "Look.<tool_call>\nnot a call at all\n</tool_call> after",
+   "eos": true,
+   "tools": "edit",
+   "names": true,
+   "types": "schema",
+   "stream": [
+    1,
+    3,
+    7,
+    0
+   ],
+   "want": {
+    "content": "Look.<tool_call>\nnot a call at all\n</tool_call> after",
+    "calls": [],
+    "renames": [],
+    "stream": {
+     "content": "Look.<tool_call>\nnot a call at all\n</tool_call> after",
+     "calls": []
+    }
+   }
+  }
+ ]
+}

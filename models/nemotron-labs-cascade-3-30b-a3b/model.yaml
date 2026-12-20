@@ -1,0 +1,443 @@
+# Nemotron-Labs-Cascade-3-30B-A3B in TandemEngine: setup guide registry entry (schema 1).
+schema: 1
+id: nemotron-labs-cascade-3-30b-a3b
+name: Nemotron-Labs-Cascade-3-30B-A3B
+family: Nemotron Cascade 3
+engine: cascade3
+params: 31.6B total / 3.5B active (52L hybrid Mamba-2 + NoPE GQA + 128E ReLU^2 MoE)
+recommended: false
+order: 22
+pitch: NVIDIA's 31.6B/3.5B-active hybrid Mamba-2 + NoPE GQA + ReLU^2 MoE model with 1M context, native <think> reasoning, and lossless xml_exact tool calling.
+architecture: 52-layer text-only hybrid backbone (hidden 2,688, vocab 131,072) combining 23 Mamba-2 layers (64 heads, head_dim 64, state_size 128, 8 groups, conv_kernel 4, grouped gated RMSNorm), 6 global NoPE GQA layers (32Q / 2KV, head_dim 128, 6,144 B/tok BF16 KV), and 23 non-gated ReLU^2 MoE layers (128 routed experts top-6 at width 1,856 plus 1 shared dense expert at width 3,712, FP32 sigmoid router with bias-only selection and 2.5 scaling, exact two-rounding BF16 residual seam), with 1,048,576-token context, native <think> reasoning, xml_exact lossless tool calling, and lookup + StairCut speculation.
+license: OpenMDW-1.1 (see nvidia/Nemotron-Labs-Cascade-3-30B-A3B on Hugging Face); TandemEngine is AGPL-3.0 or commercial.
+icon: null
+links:
+- label: Base model card
+  url: https://huggingface.co/nvidia/Nemotron-Labs-Cascade-3-30B-A3B
+- label: EXL3-SC 4.04 bpw pack
+  url: https://huggingface.co/0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0
+devices:
+- id: dgx-spark
+  label: NVIDIA DGX Spark (128 GB unified memory)
+  total_gib: 121.63
+  reserved_gib: 10.0
+  note: The GPU and CPU share unified memory. MemTotal reads 121.6 GiB of the 128 GB.
+assets:
+- id: qwen3.5-2b
+  label: Qwen3.5-2B (the narrator, and Wren)
+  path: ${HOME}/.qwen38-spark-engine/models/qwen3.5-2b/config.json
+  also: []
+  fetchable: true
+  protected: false
+  hf_repo: Qwen/Qwen3.5-2B
+  fetch:
+  - repo: Qwen/Qwen3.5-2B
+    files:
+    - '*.json'
+    - '*.safetensors'
+    - '*.jinja'
+    - merges.txt
+    - LICENSE
+    to: ${HOME}/.qwen38-spark-engine/models/qwen3.5-2b
+    gb: 4.57
+  source: Public on Hugging Face; downloaded for Wren when the narrator is on.
+- id: laya
+  label: Laya decision models
+  path: ${HOME}/.qwen38-spark-engine/deciders/laya/model.safetensors
+  also: []
+  fetchable: true
+  protected: false
+  hf_repo: convaiinnovations/laya
+  fetch:
+  - repo: convaiinnovations/laya
+    files:
+    - config.json
+    - rl_agent_config.json
+    - model.safetensors
+    - 'encoder/*'
+    - 'tokenizer/*'
+    - 'multilingual/*'
+    - 'typed-decisions/*'
+    to: ${HOME}/.qwen38-spark-engine/deciders/laya
+    gb: 2.35
+  source: Public on Hugging Face; downloads the three classifiers when Laya is on.
+profiles:
+- id: cascade3-exl3
+  label: EXL3-SC 4.04 bpw (H6)
+  format: exl3
+  bpw: 4.04
+  disk_gb: 17.15
+  weights_gib: 16.47
+  drafters_gib: 0.0
+  hf_repo: 0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0
+  hf_private: false
+  made_by: {kind: ours, name: 0xBakeer, github: 0xBakeer}
+  recommended: true
+  badges:
+  - recommended
+  quality:
+    kl_vs_bf16: 0.057
+    top1_pct: 93.08
+    ppl: 7.1921
+    date: '2026-12-20'
+    source: 'Standalone self-calibrated EXL3-SC (mul1, 4.0413 bpw, 6,005 mul1 blocks + 238 unquantized tensors, 0.0 padded-tail max abs) converted from nvidia/Nemotron-Labs-Cascade-3-30B-A3B at revision 69f8b672dd1512d2c3025183798d2276ef400c52. Held-out 4-domain PPL 7.1921 vs 7.1965 BF16 (mean KL 0.0570, Top-1 93.08 % across agentic XML, code diffs, math reasoning, and WikiText-2 prose), 6/6 NIAH, and 67/67 bit-exact self_check (rows=64, first_diff=None) on NVIDIA DGX Spark GB10.'
+  assets_required: []
+  note: 'Standalone self-calibrated EXL3-SC pack (17.151 GB / 15.973 GiB on disk, 4.0413 bpw, 6-bit LM head). Measured on NVIDIA DGX Spark GB10 (sm_121a): 18.26 GiB allocated at 262k (22.72 GiB at 1M), 67/67 bit-exact self_check, 6/6 NIAH; prefill 6,654 (2k), 7,152 (8k), 6,999 (16k), 6,638 (32k), 5,859 (64k), 4,781 (128k), and 2,184 tok/s (512k); captured C1 decode 99.0 (2k), 97.1 (8k), 94.9 (16k), 90.5 (32k), 81.7 (64k), 68.8 (128k), and 39.9 tok/s (512k); joint 8k multi-lane decode C2 157.0, C4 231.7, and C8 318.5 tok/s verify+commit (343.5 tok/s direct-write). See docs/cascade-3-30b-a3b.md.'
+  max_window: 1048576
+measurements:
+  build: 0.24.0
+  date: '2026-12-20'
+  method: 'Measured on NVIDIA DGX Spark GB10 (sm_121a, 128 GB unified LPDDR5x) with locked defaults (SM121a decode kernels, direct FP8 MoE prefill, BF16 SSD, dense FP8 off, gr=4, prefill_window=4): 67/67 bit-exact load-time self_check (rows=64), 10/10 Top-1 parity vs control (max KL 0.0241), 6/6 NIAH, prefill 2k to 512k, C1/C2/C4/C8 decode, and canonical StairCut price table M=1..16 recorded in models/nemotron-labs-cascade-3-30b-a3b/measurements/2026-12-20-gb10-summary.json and docs/cascade-3-30b-a3b.md. Standard tools/parallel_card.py card-v1 3-run table is pending.'
+  source: docs/cascade-3-30b-a3b.md
+  rows: []
+memory:
+  parts:
+  - id: engine
+    label: Engine state, Mamba-2 states, shared NoPE split-K workspace, and CUDA graphs
+    gib: 1.8
+    kind: fixed
+    source: 'Measured on NVIDIA DGX Spark GB10 (cascade3-exl3, max_len=262,144, check=True): 18.256 GiB allocated total (16.47 GiB weights + 1.79 GiB 23-layer Mamba-2 FP32/conv states, bounded NoPE GQA split-K scratch, and captured CUDA graph pools).'
+  - id: allocator
+    label: Allocator reserve
+    gib: 2.0
+    kind: reserve
+    source: 'Allocator headroom on DGX Spark.'
+  sources:
+  - 'Exact checkpoint shapes from nvidia/Nemotron-Labs-Cascade-3-30B-A3B (revision 69f8b672dd1512d2c3025183798d2276ef400c52) and standalone EXL3-SC pack (17.151 GB); 6 NoPE GQA layers x 2 KV heads x 128 dim x 2 (K,V) x 2 B = 6,144 B/tok (1.5 GiB per 262k lane, 6.0 GiB per 1M lane).'
+  per_window_parts:
+  - id: prefill_workspace
+    label: Prefill workspace (4-chunk 16,384-row layer-major activation and MoE scratch)
+    bytes_per_token: 8192
+    max_gib: 3.0
+    kind: reserve
+    source: 'Layer-major 16,384-row chunked prefill activation and direct-FP8 MoE scratch.'
+components:
+- id: conductor
+  label: Chat (beta)
+  group: features
+  what: 'On: Chat tab with chatd and conductor session handling. Off (default): engine API and dashboard alone.'
+  default: false
+  required: false
+  memory_gib: 0.0
+  memory_max_gib: null
+  elastic: false
+  disk_gb: 0.1
+  depends_on: []
+  conflicts: []
+  knobs:
+    CONDUCTOR:
+      'on': 'on'
+      'off': raw
+    QSE_CONDUCTOR_CONFIG:
+      'on': ${HOME}/.qwen38-spark-engine/conductor
+      'off': 'off'
+    QSE_MODE:
+      'on': chat
+      'off': engine
+  assets: []
+  docs: docs/server.md
+  note: Off by default.
+- id: narrator
+  label: Narrator
+  group: roles
+  what: Small model that summarizes model thinking status in chat mode.
+  default: false
+  required: false
+  memory_gib: 3.6
+  memory_max_gib: null
+  elastic: true
+  disk_gb: 4.3
+  depends_on:
+  - conductor
+  conflicts: []
+  knobs:
+    QWEN38_NARRATOR_MODEL:
+      'on': qwen3.5-2b
+      'off': ''
+    QWEN38_NARRATOR_DIR:
+      'on': ${HOME}/.qwen38-spark-engine/models/qwen3.5-2b
+      'off': ''
+  assets:
+  - qwen3.5-2b
+  docs: docs/server.md
+  note: Qwen3.5-2B, 3.60 GiB in live memory split.
+- id: laya
+  label: Laya decision models
+  group: roles
+  what: Three tiny classifiers answering conductor routing questions.
+  default: false
+  with_parent: true
+  required: false
+  memory_gib: 1.6
+  memory_max_gib: null
+  elastic: false
+  disk_gb: 2.3
+  depends_on:
+  - conductor
+  conflicts: []
+  knobs:
+    QWEN38_DECIDER_MODELS:
+      'on': laya-english,laya-multilingual,laya-typed-decisions
+      'off': ''
+  assets:
+  - laya
+  docs: docs/server.md
+  note: Falls back to profile default effort when off.
+- id: prompt_cache
+  label: Conversation cache
+  group: caches
+  what: Keeps conversation state prefixes so multi-turn chats resume without re-prefilling.
+  default: true
+  required: false
+  memory_gib: 0.0
+  memory_max_gib: 2.5
+  elastic: true
+  disk_gb: 0.0
+  depends_on: []
+  conflicts: []
+  knobs:
+    RESIDENT_GB:
+      'on': '2.5'
+      'off': '0'
+  assets: []
+  docs: docs/caches.md
+  note: Resident prefix anchors on the 4,096-row grid (49 MiB Mamba-2 + conv state plus 6,144 B/tok BF16 KV).
+- id: state_store
+  label: State store
+  group: caches
+  what: Saves model states after short chats for instant reuse.
+  default: true
+  required: false
+  memory_gib: 0.0
+  memory_max_gib: 2.0
+  elastic: true
+  disk_gb: 0.0
+  depends_on: []
+  conflicts: []
+  knobs:
+    CACHE_GB:
+      'on': '2'
+      'off': '0'
+  assets: []
+  docs: docs/caches.md
+  note: null
+- id: response_cache
+  label: Response cache
+  group: caches
+  what: Answers identical greedy requests directly from memory.
+  default: false
+  required: false
+  memory_gib: 0.25
+  memory_max_gib: null
+  elastic: false
+  disk_gb: 0.0
+  depends_on: []
+  conflicts: []
+  knobs:
+    RESPONSE_CACHE:
+      'on': 'on'
+      'off': 'off'
+  assets: []
+  docs: docs/caches.md
+  note: Off on reference serving profiles.
+- id: disk_tier
+  label: Disk cache
+  group: disk
+  what: Keeps prompt starts on NVMe SSD so returning sessions resume quickly.
+  default: true
+  required: false
+  memory_gib: 0.0
+  memory_max_gib: null
+  elastic: false
+  disk_gb: 16.0
+  depends_on: []
+  conflicts: []
+  knobs:
+    QSE_DISK_CACHE:
+      'on': null
+      'off': 'off'
+  assets: []
+  docs: docs/caches.md
+  note: Scoped per profile; stale fingerprints are swept automatically.
+- id: nvme_spill
+  label: Session spill
+  group: disk
+  what: Spills paused conversations to SSD instead of dropping them.
+  default: true
+  required: false
+  memory_gib: 0.0
+  memory_max_gib: null
+  elastic: false
+  disk_gb: 64.0
+  depends_on:
+  - disk_tier
+  conflicts: []
+  knobs:
+    SESSION_SPILL:
+      'on': 'on'
+      'off': 'off'
+  assets: []
+  docs: docs/caches.md
+  note: Compressed up to SESSION_SPILL_GB inside disk cache folder.
+parallelism:
+  slots:
+    min: 1
+    max: 8
+    default: 8
+  window:
+    min: 8192
+    max: 1048576
+    default: 262144
+    step: 4096
+  kv_pool:
+    default: true
+  floor_gb:
+    min: 4
+    max: 40
+    default: 10
+  kv_hard_floor_gb: 6
+  kv_bytes_per_token: 6144
+  typical_fill_tokens: 8192
+  side_slot_const_gib: 0.15
+  knobs:
+    slots: QSE_PARALLEL
+    window: MAX_LEN
+    side_window: QSE_SIDE_MAX_LEN
+    kv_pool: QSE_KV_POOL
+    floor_gb: QSE_PARALLEL_FLOOR_GB
+  fixed: {}
+methods:
+- id: temperature
+  label: Temperature
+  what: Sampling temperature when a client does not specify one. The model card default is 1.0.
+  type: number
+  min: 0
+  max: 2
+  default: 1.0
+  recommended: 1.0
+  knob: TEMPERATURE
+  docs: docs/cascade-3-30b-a3b.md
+- id: top_p
+  label: Top-p
+  what: Nucleus sampling probability when a client does not specify one. The model card default is 0.95.
+  type: number
+  min: 0
+  max: 1
+  default: 0.95
+  recommended: 0.95
+  knob: TOP_P
+  docs: docs/cascade-3-30b-a3b.md
+- id: reasoning_effort
+  label: Thinking effort
+  what: Default reasoning budget level when a client does not specify one.
+  type: enum
+  options:
+  - value: low
+    label: low
+  - value: medium
+    label: medium
+  - value: xhigh
+    label: extra high
+  default: medium
+  recommended: medium
+  knob: REASONING_EFFORT
+  docs: docs/server.md
+- id: default_max_tokens
+  label: Default answer length
+  what: Default max_tokens when a client does not specify one.
+  type: int
+  min: 256
+  max: 262144
+  default: 32768
+  recommended: 32768
+  knob: DEFAULT_MAX_TOKENS
+  docs: docs/server.md
+- id: request_timeout
+  label: Request time limit
+  what: Maximum seconds per request.
+  type: int
+  min: 60
+  max: 14400
+  default: 900
+  recommended: 900
+  knob: REQUEST_TIMEOUT
+  docs: docs/server.md
+- id: max_queue
+  label: Queue length
+  what: Maximum queued requests waiting for a free slot.
+  type: int
+  min: 1
+  max: 64
+  default: 8
+  recommended: 8
+  knob: MAX_QUEUE
+  docs: docs/server.md
+- id: queue_timeout
+  label: Queue wait
+  what: Maximum seconds a request waits in the queue.
+  type: int
+  min: 10
+  max: 3600
+  default: 120
+  recommended: 120
+  knob: QUEUE_TIMEOUT
+  docs: docs/server.md
+advanced:
+- id: port
+  label: Port
+  what: The port the API and dashboard listen on.
+  type: int
+  min: 1024
+  max: 65535
+  default: 8000
+  recommended: 8000
+  knob: PORT
+  docs: docs/operations.md
+- id: host
+  label: Listen on
+  what: Bind to all interfaces or loopback only.
+  type: enum
+  options:
+  - value: 0.0.0.0
+    label: the whole network
+  - value: 127.0.0.1
+    label: this machine only
+  default: 0.0.0.0
+  recommended: 0.0.0.0
+  knob: HOST
+  docs: docs/operations.md
+- id: served_model
+  label: Raw engine name
+  what: Model name advertised by the raw engine endpoint.
+  type: string
+  pattern: ^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$
+  default: qwen38-spark-engine
+  recommended: qwen38-spark-engine
+  knob: SERVED_MODEL
+  docs: docs/server.md
+- id: dashboard_login
+  label: Dashboard login
+  what: Require admin password for the dashboard when set.
+  type: enum
+  options:
+  - value: 'off'
+    label: 'off'
+  - value: 'on'
+    label: 'on'
+  default: 'off'
+  recommended: 'off'
+  knob: QSE_DASHBOARD_LOGIN
+  docs: docs/server.md
+- id: admin_password
+  label: Admin password
+  what: Keep or generate an admin password in secrets.env.
+  type: enum
+  options:
+  - value: keep
+    label: keep as it is
+  - value: generate
+    label: generate one
+  default: keep
+  recommended: keep
+  knob: null
+  docs: docs/operations.md

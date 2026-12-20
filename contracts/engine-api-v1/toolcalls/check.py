@@ -27,7 +27,7 @@ import json
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FILES = ("xml.json", "argkey.json", "pythonic.json", "channel_json.json", "xml_attr.json", "bracket_args.json", "atem_xml.json", "repair.json")
+FILES = ("xml.json", "xml_exact.json", "argkey.json", "pythonic.json", "channel_json.json", "xml_attr.json", "bracket_args.json", "atem_xml.json", "repair.json")
 
 
 def _kinds(types):

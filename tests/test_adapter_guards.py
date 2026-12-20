@@ -357,6 +357,13 @@ GOLDEN_FP4 = {
     # declarative MuseTapOp + 5L DFlash-2 assistant with grouped dynamic causal conv & rank-256 CandidateSelector,
     # 50L ViT-G/14 vision (use_ij_pos_encoding=True), ATEM XML tool format, and recipient-channel automaton.
     "muse_glimmer": "a5f9ae28aed327c0843e5c3e902fc4a415c28855d87dab1eab18d20ad6d23310",
+    # Nemotron-Labs-Cascade-3-30B-A3B (nvidia/Nemotron-Labs-Cascade-3-30B-A3B, EXL3-SC K4mix-H6 mul1 + BF16):
+    # declarative 52L hybrid (23 MixMamba2 + 6 NoPE GQA 32Q/2KV D=128 + 23 non-gated ReLU2 MoE 128E top-6 + 1 shared),
+    # SM121a EXL3Rows128 predicated v_cut, Mamba2SM121Kernels (per-lane mixed-width commit + fused BF16-TC chunk SSD),
+    # canonical binary-tree NoPEGQAKernels (1M context, single bounded workspace), direct compressed FP8 MoE prefill
+    # (sequential down write + ascending-ID fmaf gather-combine), deterministic fused Cascade3Residual (2-rounding MoE)
+    # & 2-stage FP32 Router+Top-6, family-local runtime/commit guards, WindowJointServing, and lossless xml_exact tools.
+    "cascade3": "af93d38513d07115aca8bfc9f3c25d861d1113b2ad893c9811788a04afeab6e5",
 }
 #: adapters the refactor may move once (the coordinator's OK, 2026-10-22): Flint's knobs leave the shared
 #: table and its kernels take the generic launch option
@@ -710,7 +717,7 @@ def test_family_knobs_live_in_their_package():
 #: SRV-905, SRV-907: the conversation cache's capabilities (engine/models/adapter.py `Capabilities`) and the
 #: family packages that set them. The shared caching code (engine/cache.py, server/app.py) takes their branches
 #: only for these; every other family's caching is pinned byte for byte (tests/test_resident_pinned.py)
-CACHE_CAPS = {"chat_first": {"hy4_flash"}, "head_mark": {"hy4_flash"}, "grid_only": {"lingsante", "muse_glimmer", "nemochonk"}}
+CACHE_CAPS = {"chat_first": {"hy4_flash"}, "head_mark": {"hy4_flash"}, "grid_only": {"cascade3", "lingsante", "muse_glimmer", "nemochonk"}}
 
 
 def test_the_cache_capabilities_are_their_families():

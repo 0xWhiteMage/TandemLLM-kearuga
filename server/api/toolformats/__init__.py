@@ -56,6 +56,9 @@ class BlockReader:
     def stream(self, buf, limit: int) -> None:
         pass
 
+    def end_block(self, buf) -> None:
+        pass
+
     def parse(self, inner: str, types: dict | None) -> list[dict] | None:
         return None
 

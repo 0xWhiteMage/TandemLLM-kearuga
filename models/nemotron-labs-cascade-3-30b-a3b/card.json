@@ -1,0 +1,14 @@
+{
+  "model": "nemotron-labs-cascade-3-30b-a3b",
+  "label": "Nemotron-Labs-Cascade-3-30B-A3B",
+  "packs": ["cascade3-*"],
+  "context_limit": 1048576,
+  "max_output": 32768,
+  "capabilities": {
+    "thinking": true,
+    "tools": true,
+    "vision": false,
+    "structured": true,
+    "parallel_tool_calls": true
+  }
+}
