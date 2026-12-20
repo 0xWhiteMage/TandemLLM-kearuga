@@ -174,6 +174,7 @@ class MTPTreeDrafter:
                 f"draft_ms={c.draft_ms if c.draft_ms is None else round(c.draft_ms, 2)} delta={round(delta, 2)} "
                 f"V={ {r: round(v, 1) for r, v in sorted(V.items())} } "
                 f"spine_cal={[round(c.cal.q('spine', (b + 0.5) / 10), 2) for b in range(10)]}"
+                + f" mismatch={c.mismatch}"
                 + (f" look_skips={self.stats.get('look_skips', 0)}" if self.mtp_look_backoff else "")
                 + self._head_stale())
 
@@ -395,6 +396,7 @@ class MTPTreeDrafter:
         if hasattr(self.head, "read_tree") and self.head.depth:
             tree = self.head.read_tree(int(context[-1]), int(k) + 1)
             toks = tree.tokens
+            self._remember_round(tree, None)
         elif fixed_w is not None and self.head.depth:
             tok, prob = self.head.read()
             d_keep = min(len(tok), max(0, int(fixed_w) - 1))
@@ -402,6 +404,7 @@ class MTPTreeDrafter:
             parents = list(range(-1, d_keep))
             sc = [1.0] + [float(prob[i][0]) for i in range(d_keep)]
             tree = DraftTree(tokens=toks, parents=parents, scores=sc).truncate(int(k) + 1)
+            self._remember_round(tree, prob)
         else:
             if self.head.depth:
                 look = self._mtp_look(context)
@@ -464,6 +467,16 @@ class MTPTreeDrafter:
         self.req["rounds"] += 1
         self.req["draft_ms"] += ms
         return tree
+
+    def _remember_round(self, tree, prob) -> None:
+        """fixed_w and read_tree do not call cut, so `last` would stay on the previous
+        block. A pure spine with the draft's own probabilities is recorded. A tree
+        without those probabilities is forgotten: labeling it would teach a wrong cut."""
+        n = len(tree.tokens) - 1
+        if list(tree.parents) == [-1] + list(range(n)) and prob is not None and n <= len(prob):
+            self.cut.note_chain(prob, n, self.cls)
+        else:
+            self.cut.drop_last()
 
     def _cut(self, ci, anchor: int, tok: list, prob: list, look):
         """The round's cut; with the head's own inputs `ci` (SPD-249: calibration, prices, draft ms, a depth-1
