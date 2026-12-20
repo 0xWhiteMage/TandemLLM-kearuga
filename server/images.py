@@ -493,7 +493,7 @@ def collect(body: dict, lim: Limits, pre: "Preprocessor | None", *, act_budget: 
             print(f"[vision] image processor failed on {param}: {type(exc).__name__}: {exc}",
                   flush=True)
             detail = (f"{type(exc).__name__}: {exc}"
-                      if isinstance(exc, (ImportError, NameError)) else type(exc).__name__)
+                      if isinstance(exc, (ImportError, NameError, OSError)) else type(exc).__name__)
             raise ImageRefusal(param, f"the image processor refused the image ({detail})") from None
         if act_budget and act_bytes is not None:
             need = act_bytes(img.pixel_values.shape[0])

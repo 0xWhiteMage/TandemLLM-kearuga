@@ -446,6 +446,9 @@ def diagnose(inner: str, fmt=None) -> str:
         try:
             json.loads(s)
         except ValueError as exc:
+            own = _format(fmt).diagnose(inner) if fmt else None
+            if own:
+                return own
             return f"the JSON in the tool call does not parse ({exc})"
         return "the JSON in the tool call is not a call: it needs a name and its arguments"
     own = _format(fmt).diagnose(inner) if fmt else None
@@ -800,7 +803,7 @@ class ToolCallBuffer:
         raw = getattr(self._reader, "raw_block", None)
         if raw is not None:
             owns = getattr(self._reader, "owns_block", None)
-            if self._native or (owns is not None and owns(inner)):
+            if owns(inner) if owns is not None else self._native:
                 return raw(inner, closed)
         return OPEN + inner + (CLOSE if closed else "")
 
@@ -1329,6 +1332,10 @@ class ToolCallBuffer:
             # before the checks said so
             self.cut_block, self._buf, self._open, self._close_scan = self._buf, "", False, 0
         if self._open and self._block_streamed:
+            self._cut_live()
+        elif (not eos and self._open and self.live and not self.hold
+              and getattr(self._reader, "suppress_unstreamed_cut", False)
+              and getattr(self._reader, "owns_block", lambda _: False)(self._buf)):
             self._cut_live()
         left += self.flush()
         deltas, kept = [], []

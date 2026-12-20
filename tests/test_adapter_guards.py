@@ -353,7 +353,7 @@ GOLDEN_FP4 = {
     # SequentialMTPHead (KV-only prime, isolated packed graph set, coupled pick, NVFP4 draft head), Split-V
     # dense_keyed_draws, 30L Pixtral vision (native interleaved complex 2D RoPE + PatchMerger), and bracket_args tools.
     # PR #190 hardening + PIL fallback when OpenCV is absent in NemoChonk vision/tokenizer
-    "nemochonk": "928c9cefde7dc8ac5b68be7a6acce893f95bc20faaf5696105f8605669b0afd5",
+    "nemochonk": "53f833ef5b9d9dcba0da19067416b99098838f33a0c89755dac210fe986c9cb1",
     # Muse Glimmer 1.5 (meta-models/Muse-Glimmer-1.5-30B-NVFP4 + BF16 + EXL3-SC mul1): declarative description over
     # shared ops/passes/serving with sandwich-norm MuseResidual (weightless pow embed/qk norms, centered rsqrt 1e-5/1e-8
     # per-layer norms, uncentered pow final norm), 52L 3:1 SWA-2048/Global-NoPE gated GQA (32Q/2KV D=128, qk_scale 3.87),

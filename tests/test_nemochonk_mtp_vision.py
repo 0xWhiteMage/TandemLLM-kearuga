@@ -684,12 +684,17 @@ def test_nemochonk_vision_and_tokenizer_fall_back_when_cv2_missing(tmp_path, mon
     img = pre(PILImage.new("RGB", (56, 28), (12, 34, 56)), source="test")
     assert img.grid == (1, 2, 4) and img.pixel_values.shape == (8, 3, 14, 14)
 
-    # 2) Runtime safety net also recovers if a broken encoder is attached later
-    pre._mc_enc = _BrokenEnc()
-    pre.backend = "mistral_common"
-    img2 = pre(PILImage.new("RGB", (56, 28), (12, 34, 56)), source="test2")
-    assert pre.backend == "pil" and pre._mc_enc is None
-    assert img2.grid == (1, 2, 4)
+    # 2) Runtime safety net also recovers on NameError and OSError (e.g., missing libGL.so.1)
+    for exc in (NameError("name 'cv2' is not defined"), OSError("libGL.so.1: cannot open shared object file")):
+        class _RuntimeBrokenEnc(_BrokenEnc):
+            def __call__(self, chunk, _exc=exc):
+                raise _exc
+
+        pre._mc_enc = _RuntimeBrokenEnc()
+        pre.backend = "mistral_common"
+        img2 = pre(PILImage.new("RGB", (56, 28), (12, 34, 56)), source="test2")
+        assert pre.backend == "pil" and pre._mc_enc is None
+        assert img2.grid == (1, 2, 4)
 
     # 3) Tokenizer guard wraps the broken image_encoder into _TokenOnlyImageEncoder
     mtok = _FakeMistralTokenizer()

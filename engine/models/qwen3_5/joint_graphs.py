@@ -389,6 +389,7 @@ class JointGraphs:
             with capture_lock.LOCK, torch.cuda.graph(cap.graph, pool=self.pool, stream=self.stream):
                 done, traces = self._body(items, bufs, fold, rec)
         finally:
+            torch.cuda.current_stream().wait_stream(self.stream)
             attn_group.CAPTURE_KEEP = None
             for eng, t0 in zip(engs, taps0):
                 eng.tap = t0

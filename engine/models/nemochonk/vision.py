@@ -291,14 +291,15 @@ class NemoChonkPreprocessor:
     def __call__(self, pil, source: str = "") -> NemoChonkImage:
         rgb = pil.convert("RGB")
         pv_chw = None
-        if self._mc_enc is not None:
+        enc = self._mc_enc
+        if enc is not None:
             try:
                 from mistral_common.protocol.instruct.chunk import ImageChunk
 
-                res = self._mc_enc(ImageChunk(image=rgb))
+                res = enc(ImageChunk(image=rgb))
                 arr = np.ascontiguousarray(res.image, dtype=np.float32)  # [3, H, W]
                 pv_chw = torch.from_numpy(arr).unsqueeze(0)
-            except (ImportError, NameError) as exc:
+            except (ImportError, NameError, OSError) as exc:
                 print(
                     f"[nemochonk-vision] mistral_common ImageEncoder failed "
                     f"({type(exc).__name__}: {exc}); switching to PIL Pixtral preprocessor "

@@ -133,7 +133,7 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `RESPONSE_CACHE` | `off` | read by ops/start.sh |
 | `QSE_STATUS_PORT` | `(empty)` | server setting |
 | `QSE_PROFILE_NAME` | `(a path)` | server setting |
-| `QSE_PROFILE_NAME` | `;;` | server setting |
+| `QSE_PROFILE_NAME` | `(empty)` | server setting |
 | `QSE_PACK_VISION` | `(empty)` | server setting |
 | `QSE_SETUP_ENV_FILE` | `(a path)` | server setting |
 | `QSE_VISION_ASKED` | `(a path)` | server setting |

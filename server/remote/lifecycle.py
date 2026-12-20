@@ -408,7 +408,8 @@ class Runner:
     def _pid_now(self) -> int | None:
         try:
             with open(self.tree.pid_file) as fh:
-                return int(fh.read().strip() or 0) or None
+                pid = int(fh.read().strip() or 0)
+                return pid if pid > 0 else None
         except (OSError, ValueError):
             return None
 

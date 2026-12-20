@@ -585,11 +585,46 @@ def test_bracket_args_live_streaming_truncation_hides_raw_markup():
         assert dn == [] and bn.calls == [] and not bn.cut_live and bn.discarded == 0
         assert cn + ln == text and "<tool_call>" not in (cn + ln), (size, cn + ln)
 
-    # [CALL_ID] header is preserved verbatim on live=False fallback
-    with_id = 'Note.[TOOL_CALLS]patch_artifact[CALL_ID]call_abc123[ARGS]{"path": "a.py", "new_text": "cut'
+    # [CALL_ID] header and whitespace after [ARGS] are preserved verbatim on live=False / hold=True fallback
+    with_id = 'Note.[TOOL_CALLS]patch_artifact[CALL_ID]call_abc123[ARGS]  \n {"path": "a.py", "new_text": "cut'
     bn2, cn2, ln2, dn2 = _drain_bracket_args(with_id, 7, names=["patch_artifact"], eos=False, live=False)
     assert dn2 == [] and cn2 + ln2 == with_id, cn2 + ln2
-    return "truncated bracket_args call handled cleanly across live, hold, and non-live modes"
+    bh2, ch2, lh2, dh2 = _drain_bracket_args(with_id, 7, names=["patch_artifact"], eos=False, hold=True)
+    assert ch2 == "Note." and lh2 == "" and dh2 == [] and bh2._raw_block(bh2.cut_block, False) == with_id[5:]
+
+    # Consecutive repeat-name call where call #2 is cut by max_tokens (live=True): call #1 stays, no raw markup leaked
+    rep_cut = 'Intro.[TOOL_CALLS]read_file[ARGS]{"path": "SPEC.md"}[TOOL_CALLS]read_file[ARGS]{"path": "b.py'
+    for size in (1, 7, len(rep_cut)):
+        br, cr, lr, dr = _drain_bracket_args(rep_cut, size, names=["read_file"], eos=False, live=True)
+        assert cr == "Intro." and lr == "" and "[TOOL_CALLS]" not in (cr + lr), (size, cr, lr)
+        assert len(br.calls) == 1 and json.loads(br.calls[0]["function"]["arguments"]) == {"path": "SPEC.md"}
+        assert br.cut_live is True and br.discarded == 1, (size, br.cut_live, br.discarded)
+
+    # Literal prose <tool_call>...</tool_call> must never hang, corrupt prose to [TOOL_CALLS], or swallow a later call
+    prose_only = "Use <tool_call>example</tool_call> in XML docs."
+    for size in (1, 5, len(prose_only)):
+        bp, cp, lp, dp = _drain_bracket_args(prose_only, size, names=["read_file"], eos=True, live=True)
+        assert cp + lp == prose_only and bp.calls == [] and dp == [] and not bp.cut_live, (size, cp + lp, dp)
+
+    prose_then_call = 'Use <tool_call>example</tool_call> in XML.\n[TOOL_CALLS]read_file[ARGS]{"path": "README.md"}'
+    for size in (1, 5, len(prose_then_call)):
+        bpc, cpc, lpc, dpc = _drain_bracket_args(prose_then_call, size, names=["read_file"], eos=True, live=True)
+        assert cpc + lpc == "Use <tool_call>example</tool_call> in XML.\n", (size, cpc + lpc)
+        assert [(c["function"]["name"], json.loads(c["function"]["arguments"])) for c in bpc.calls] == [
+            ("read_file", {"path": "README.md"})
+        ], (size, bpc.calls)
+
+    prose_unclosed = "Example: <tool_call>incomplete\nmore prose"
+    bpu, cpu, lpu, dpu = _drain_bracket_args(prose_unclosed, 5, names=["read_file"], eos=False, live=True)
+    assert cpu + lpu == prose_unclosed and bpu.calls == [] and dpu == [], (cpu + lpu, dpu)
+
+    # Unclosed bracket_args call ending at EOS must not emit a spurious "{}" delta via _close_function
+    eos_cut = '[TOOL_CALLS]write_file[ARGS]{"path": "a.py"'
+    for size in (1, 7, len(eos_cut)):
+        be, ce, le, de = _drain_bracket_args(eos_cut, size, names=["write_file"], eos=True, live=True)
+        assert ce + le == "" and be.calls == [] and be.cut_live is True and be.discarded == 1
+        assert _assemble_deltas(de) == [("write_file", '{"path": "a.py"')], (size, de)
+    return "truncated, repeat-cut, prose-<tool_call>, and EOS-cut bracket_args cases verified"
 
 
 def test_bracket_args_live_streaming_parallel_embedded_tags_and_repairs():
@@ -629,6 +664,12 @@ def test_bracket_args_live_streaming_parallel_embedded_tags_and_repairs():
         + "End."
     )
     want_write = {"path": "/tmp/x.py", "content": tricky_args["content"], "n": 7}
+    # Batch rewrite + parse_tool_calls parity even when args contain literal </tool_call> and <tool_call>
+    batch_txt = f'[TOOL_CALLS]write_file[ARGS]{json.dumps({"path": "/tmp/x.py", "content": "</tool_call> and <tool_call>", "n": 7})}'
+    bc, bcalls = parse_tool_calls(fmt.rewrite(batch_txt, eos=True), names=["write_file"], eos=True, types=TYPES)
+    assert bc == "" and [(c["function"]["name"], json.loads(c["function"]["arguments"])) for c in bcalls] == [
+        ("write_file", {"path": "/tmp/x.py", "content": "</tool_call> and <tool_call>", "n": 7})
+    ], (bc, bcalls)
     for size in (1, 4, 23, len(tricky)):
         buf, content, left, deltas = _drain_bracket_args(
             tricky, size, names=["write_file", "ping"], types=TYPES, schemas=schemas, eos=True,
@@ -696,6 +737,7 @@ def test_bracket_args_malformed_json_does_not_close_corrupt_call():
     for inner in ('write_file[ARGS]{bad', '[ARGS]{}', 'write_file[ARGS][1, 2]', 'write_file[ARGS]   '):
         msg = diagnose(inner, "bracket_args")
         assert msg and "NAME" not in msg and "KEY" not in msg, (inner, msg)
+    assert "no tool name" in diagnose("[ARGS]{}", "bracket_args")
     return f"{len(bad_cases)} malformed bracket_args cases rejected cleanly across live and non-live modes"
 
 

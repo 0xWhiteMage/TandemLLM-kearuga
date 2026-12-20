@@ -40,6 +40,12 @@ def _parse_header(hdr: str) -> str | None:
     return name or None
 
 
+def _valid_header(hdr: str) -> str | None:
+    if OPEN in hdr or CLOSE in hdr or "\n" in hdr or "\r" in hdr:
+        return None
+    return _parse_header(hdr)
+
+
 def _bracket_args_block(name: str, body: str) -> str | None:
     raw = body.strip()
     if not name or not raw:
@@ -50,7 +56,12 @@ def _bracket_args_block(name: str, body: str) -> str | None:
         return None
     if not isinstance(args, dict):
         return None
-    return OPEN + json.dumps([{"name": name, "arguments": args}], ensure_ascii=False) + CLOSE
+    payload = (
+        json.dumps([{"name": name, "arguments": args}], ensure_ascii=False)
+        .replace(CLOSE, r"\u003c/tool_call>")
+        .replace(OPEN, r"\u003ctool_call>")
+    )
+    return OPEN + payload + CLOSE
 
 
 class BracketArgsCalls:
@@ -312,7 +323,7 @@ class BracketArgsStream:
                 if self._scan >= n:
                     return "".join(out)
                 if self._buf[self._scan] == "{":
-                    out.append(OPEN + self._raw_header + ARGS_TAG + "{")
+                    out.append(OPEN + self._raw_header + ARGS_TAG + self._buf[:self._scan + 1])
                     self._buf = self._buf[self._scan + 1:]
                     self._scan = 0
                     self._depth = 1
@@ -439,6 +450,8 @@ class BracketArgsReader(BlockReader):
     terminate a call early.
     """
 
+    suppress_unstreamed_cut = True
+
     def __init__(self):
         self.reset()
 
@@ -465,22 +478,36 @@ class BracketArgsReader(BlockReader):
         return head[0] not in "<{["
 
     def owns_block(self, inner: str) -> bool:
-        return ARGS_TAG in inner and inner.lstrip()[:1] not in ("<", "{", "[")
+        idx = inner.find(ARGS_TAG)
+        if idx <= 0:
+            return False
+        return _valid_header(inner[:idx]) is not None and inner.lstrip()[:1] not in ("<", "{", "[")
 
     def raw_block(self, inner: str, closed: bool) -> str:
         return CALL_OPEN + inner
 
     def find_close(self, buf) -> int:
         raw = buf._buf
-        head = raw.lstrip()
-        if not head or head[0] in "<{[":
-            return raw.find(CLOSE, buf._close_scan)
         if self._obj_start < 0:
-            idx = raw.find(ARGS_TAG)
-            if idx < 0:
-                return -1
-            k = idx + len(ARGS_TAG)
             n = len(raw)
+            p = 0
+            while p < n and raw[p].isspace():
+                p += 1
+            if p >= n:
+                return -1
+            if raw[p] in "<{[":
+                return raw.find(CLOSE, buf._close_scan)
+            c = raw.find(CLOSE, buf._close_scan)
+            idx = raw.find(ARGS_TAG, p)
+            if idx < 0:
+                if c >= 0:
+                    return c
+                if "\n" in raw[p:] or "\r" in raw[p:] or OPEN in raw[p:]:
+                    return raw.find(CLOSE, buf._close_scan)
+                return -1
+            if (c >= 0 and c < idx) or _valid_header(raw[p:idx]) is None:
+                return raw.find(CLOSE, buf._close_scan)
+            k = idx + len(ARGS_TAG)
             while k < n and raw[k].isspace():
                 k += 1
             if k >= n:
@@ -534,7 +561,7 @@ class BracketArgsReader(BlockReader):
         idx = inner.find(ARGS_TAG)
         if idx < 0:
             return None
-        name = _parse_header(inner[:idx])
+        name = _valid_header(inner[:idx])
         body = inner[idx + len(ARGS_TAG):].strip()
         if not name or not body:
             return None
@@ -545,6 +572,10 @@ class BracketArgsReader(BlockReader):
         if not isinstance(args, dict):
             return None
         return [_call(name, _typed(name, args, types))]
+
+    def end_block(self, buf) -> None:
+        if not buf._hold and not buf._done_params and buf._stream_name is not None:
+            self._corrupt(buf)
 
     def _corrupt(self, buf) -> None:
         buf._hold = True
@@ -560,8 +591,11 @@ class BracketArgsReader(BlockReader):
         if not self._header_done:
             rel = raw.find(ARGS_TAG, buf._pos, limit)
             if rel < 0:
+                seg = raw[buf._pos:limit]
+                if "\n" in seg or "\r" in seg or OPEN in seg or CLOSE in seg:
+                    buf._done_params = True
                 return
-            name = _parse_header(raw[buf._pos:rel])
+            name = _valid_header(raw[buf._pos:rel])
             if not name:
                 buf._done_params = True
                 return
