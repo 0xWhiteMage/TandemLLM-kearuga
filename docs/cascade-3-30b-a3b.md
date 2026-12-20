@@ -87,7 +87,7 @@ Price file: `ops/prices/nemotron-labs-cascade-3-30b-a3b/cascade3-exl3.dgx-spark.
 
 ## Running
 
-Switch to the flagship profile with `ops/use-profile.sh cascade3-exl3` (configured in `ops/profiles/cascade3-exl3.env`: `MAX_LEN = 262144`, `QSE_PARALLEL = 8`, `QSE_KV_POOL = on`, `QWEN38_PREFILL_WINDOW = 16384`, `--drafter lookup`, `TEMPERATURE = 1.0`, `TOP_P = 0.95`). Set `MAX_LEN = 1048576` to serve the full 1M context window over the shared KV pool.
+Switch to the flagship profile with `ops/use-profile.sh cascade3-exl3` (configured in `ops/profiles/cascade3-exl3.env`: `MAX_LEN = 1048576`, `QSE_PARALLEL = 8`, `QSE_KV_POOL = on`, `QWEN38_PREFILL_WINDOW = 16384`, `--drafter lookup`, `TEMPERATURE = 1.0`, `TOP_P = 0.95`), serving the full 1M context window over the shared KV pool by default.
 
 Tool calls parse and stream through the native `xml_exact` format (`server/api/toolformats/xml_exact.py`), preserving raw parameter strings without unintended JSON coercion and enforcing schema-typed argument decoding on single and parallel calls. Thinking blocks follow the checkpoint's Jinja template (`enable_thinking = true` by default; pass `"chat_template_kwargs": {"enable_thinking": false}` to suppress reasoning).
 
