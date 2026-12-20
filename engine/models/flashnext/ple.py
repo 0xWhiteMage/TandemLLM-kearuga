@@ -281,8 +281,17 @@ def decode_rows(packed: torch.Tensor, heads: torch.Tensor, bias: torch.Tensor, K
 def safetensors_index(path: str) -> tuple[int, dict]:
     """(data start offset, header) of one safetensors file."""
     with open(path, "rb") as f:
-        n = struct.unpack("<Q", f.read(8))[0]
-        hdr = json.loads(f.read(n))
+        size = os.fstat(f.fileno()).st_size
+        raw = f.read(8)
+        if len(raw) != 8:
+            raise ValueError(f"{path}: truncated safetensors header length")
+        n = struct.unpack("<Q", raw)[0]
+        if n > size - 8:
+            raise ValueError(f"{path}: safetensors header length {n} exceeds file size {size}")
+        hdr_raw = f.read(n)
+        if len(hdr_raw) != n:
+            raise ValueError(f"{path}: truncated safetensors header")
+        hdr = json.loads(hdr_raw)
     hdr.pop("__metadata__", None)
     return 8 + n, hdr
 
@@ -551,10 +560,15 @@ class EXL3NGramTable:
         if k not in self._hdr:
             raise ValueError(f"{self.path}: missing {k}")
         t = self._hdr[k]
-        b0, b1 = t["data_offsets"]
+        b0, b1 = (int(x) for x in t["data_offsets"])
         with open(self.path, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            if b0 < 0 or b1 < b0 or self._start + b1 > size:
+                raise ValueError(f"{self.path}: tensor {k} data offsets [{b0}, {b1}] exceed file size {size}")
             f.seek(self._start + b0)
             raw = bytearray(f.read(b1 - b0))
+            if len(raw) != b1 - b0:
+                raise ValueError(f"{self.path}: truncated data for tensor {k}")
         return torch.frombuffer(raw, dtype=self._DT[t["dtype"]]).reshape(t["shape"]).clone()
 
     def head_of(self, ids: torch.Tensor) -> torch.Tensor:

@@ -50,8 +50,17 @@ DSIZE = {"BF16": 2, "F16": 2, "F32": 4, "I16": 2, "I32": 4, "I64": 8, "U8": 1, "
 def safetensors_header(path: str) -> tuple[int, dict]:
     """(data start offset, header) of one safetensors file."""
     with open(path, "rb") as f:
-        n = struct.unpack("<Q", f.read(8))[0]
-        hdr = json.loads(f.read(n))
+        size = os.fstat(f.fileno()).st_size
+        raw = f.read(8)
+        if len(raw) != 8:
+            raise ValueError(f"{path}: truncated safetensors header length")
+        n = struct.unpack("<Q", raw)[0]
+        if n > size - 8:
+            raise ValueError(f"{path}: safetensors header length {n} exceeds file size {size}")
+        hdr_raw = f.read(n)
+        if len(hdr_raw) != n:
+            raise ValueError(f"{path}: truncated safetensors header")
+        hdr = json.loads(hdr_raw)
     hdr.pop("__metadata__", None)
     return 8 + n, hdr
 

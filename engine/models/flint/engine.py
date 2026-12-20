@@ -813,18 +813,22 @@ class DecodeGraph:
     def capture(self, ns: int) -> None:
         eng, st = self.eng, self.st
         saved = _state_saved(eng, st)
-        s = torch.cuda.Stream()
-        s.wait_stream(torch.cuda.current_stream())
-        with torch.cuda.stream(s):
-            for _ in range(2):
-                eng.stage(0, st, self.slot)
+        try:
+            s = torch.cuda.Stream()
+            s.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(s):
+                for _ in range(2):
+                    eng.stage(0, st, self.slot)
+                    eng.step(st, ns, self.slot)
+            torch.cuda.current_stream().wait_stream(s)
+            g = torch.cuda.CUDAGraph()
+            with capture_lock.LOCK, torch.cuda.graph(g):
                 eng.step(st, ns, self.slot)
-        torch.cuda.current_stream().wait_stream(s)
-        g = torch.cuda.CUDAGraph()
-        with capture_lock.LOCK, torch.cuda.graph(g):
-            eng.step(st, ns, self.slot)
-        torch.cuda.synchronize()
-        _state_restore(saved)
+        finally:
+            try:
+                torch.cuda.synchronize()
+            finally:
+                _state_restore(saved)
         self.graphs[ns] = g
 
     def _ready(self) -> None:
@@ -861,17 +865,21 @@ class JointDecodeGraph:
     def capture(self) -> None:
         eng, parts = self.eng, self.parts
         saved = [x for st, _, _, _ in parts for x in _state_saved(eng, st)]
-        s = torch.cuda.Stream()
-        s.wait_stream(torch.cuda.current_stream())
-        with torch.cuda.stream(s):
-            for _ in range(2):
+        try:
+            s = torch.cuda.Stream()
+            s.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(s):
+                for _ in range(2):
+                    eng._rows(parts)
+            torch.cuda.current_stream().wait_stream(s)
+            self.graph = torch.cuda.CUDAGraph()
+            with capture_lock.LOCK, torch.cuda.graph(self.graph):
                 eng._rows(parts)
-        torch.cuda.current_stream().wait_stream(s)
-        self.graph = torch.cuda.CUDAGraph()
-        with capture_lock.LOCK, torch.cuda.graph(self.graph):
-            eng._rows(parts)
-        torch.cuda.synchronize()
-        _state_restore(saved)
+        finally:
+            try:
+                torch.cuda.synchronize()
+            finally:
+                _state_restore(saved)
 
     def captured(self) -> "JointDecodeGraph":
         self.capture()
@@ -888,18 +896,22 @@ class VerifyGraph:
     def capture(self) -> None:
         eng, st, M = self.eng, self.st, self.M
         saved = _state_saved(eng, st)
-        eng.stage_rows([0] * M, list(range(-1, M - 1)), st, key=self.key)
-        s = torch.cuda.Stream()
-        s.wait_stream(torch.cuda.current_stream())
-        with torch.cuda.stream(s):
-            for _ in range(2):
+        try:
+            eng.stage_rows([0] * M, list(range(-1, M - 1)), st, key=self.key)
+            s = torch.cuda.Stream()
+            s.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(s):
+                for _ in range(2):
+                    eng.rows_step(st, M, ns=self.ns, key=self.key)
+            torch.cuda.current_stream().wait_stream(s)
+            self.graph = torch.cuda.CUDAGraph()
+            with capture_lock.LOCK, torch.cuda.graph(self.graph):
                 eng.rows_step(st, M, ns=self.ns, key=self.key)
-        torch.cuda.current_stream().wait_stream(s)
-        self.graph = torch.cuda.CUDAGraph()
-        with capture_lock.LOCK, torch.cuda.graph(self.graph):
-            eng.rows_step(st, M, ns=self.ns, key=self.key)
-        torch.cuda.synchronize()
-        _state_restore(saved)
+        finally:
+            try:
+                torch.cuda.synchronize()
+            finally:
+                _state_restore(saved)
 
     def replay(self) -> None:
         self.graph.replay()
@@ -916,16 +928,20 @@ class CommitGraph:
     def capture(self) -> None:
         eng, st = self.eng, self.st
         saved = _state_saved(eng, st)
-        s = torch.cuda.Stream()
-        s.wait_stream(torch.cuda.current_stream())
-        with torch.cuda.stream(s):
-            eng.commit_dev(st, self.key)
-        torch.cuda.current_stream().wait_stream(s)
-        self.graph = torch.cuda.CUDAGraph()
-        with capture_lock.LOCK, torch.cuda.graph(self.graph):
-            eng.commit_dev(st, self.key)
-        torch.cuda.synchronize()
-        _state_restore(saved)
+        try:
+            s = torch.cuda.Stream()
+            s.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(s):
+                eng.commit_dev(st, self.key)
+            torch.cuda.current_stream().wait_stream(s)
+            self.graph = torch.cuda.CUDAGraph()
+            with capture_lock.LOCK, torch.cuda.graph(self.graph):
+                eng.commit_dev(st, self.key)
+        finally:
+            try:
+                torch.cuda.synchronize()
+            finally:
+                _state_restore(saved)
 
 
 def _state_saved(eng: FlintEngine, st: FlintState) -> list:

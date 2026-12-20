@@ -173,8 +173,17 @@ class Hy4Pack:
             if not os.path.isfile(fp):
                 raise FileNotFoundError(f"{fp}: the index names it, the pack does not have it")
             with open(fp, "rb") as f:
-                n = struct.unpack("<Q", f.read(8))[0]
-                hdr = json.loads(f.read(n))
+                size = os.fstat(f.fileno()).st_size
+                raw = f.read(8)
+                if len(raw) != 8:
+                    raise ValueError(f"{fp}: truncated safetensors header length")
+                n = struct.unpack("<Q", raw)[0]
+                if n > size - 8:
+                    raise ValueError(f"{fp}: safetensors header length {n} exceeds file size {size}")
+                hdr_raw = f.read(n)
+                if len(hdr_raw) != n:
+                    raise ValueError(f"{fp}: truncated safetensors header")
+                hdr = json.loads(hdr_raw)
             hdr.pop("__metadata__", None)
             start, end = 8 + n, 0
             files[fn] = os.path.getsize(fp)

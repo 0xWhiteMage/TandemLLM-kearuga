@@ -367,19 +367,17 @@ class JointGraphs:
         cap = _Captured()
         conv_keep = [eng.state.conv.clone() for eng in engs]
         pn_keep = [eng._pn.clone() if fold else None for eng in engs]
-        for eng in engs:
-            if fold:
-                eng._pn.zero_()            # the warm-up must not apply the pending commit (the replay does)
         taps0 = [eng.tap for eng in engs]
-        for eng in engs:
-            eng.tap = None
         try:
+            for eng in engs:
+                if fold:
+                    eng._pn.zero_()        # the warm-up must not apply the pending commit (the replay does)
+            for eng in engs:
+                eng.tap = None
             self.stream.wait_stream(torch.cuda.current_stream())
             with torch.cuda.stream(self.stream):
                 self._body(items, bufs, fold, None)
             torch.cuda.current_stream().wait_stream(self.stream)
-            for eng, c in zip(engs, conv_keep):
-                eng.state.conv.copy_(c)
             taps = [[] for _ in engs]
             for eng, t0, tl in zip(engs, taps0, taps):
                 eng.tap = tl.append if t0 is not None else None
@@ -392,10 +390,10 @@ class JointGraphs:
             attn_group.CAPTURE_KEEP = None
             for eng, t0 in zip(engs, taps0):
                 eng.tap = t0
-        for eng, c, pk in zip(engs, conv_keep, pn_keep):
-            eng.state.conv.copy_(c)
-            if pk is not None:
-                eng._pn.copy_(pk)
+            for eng, c, pk in zip(engs, conv_keep, pn_keep):
+                eng.state.conv.copy_(c)
+                if pk is not None:
+                    eng._pn.copy_(pk)
         cap.rec = rec
         cap.var = rec.parity_table() if fold else None
         if fold and cap.var is None:

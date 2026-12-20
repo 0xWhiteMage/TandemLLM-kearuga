@@ -3558,17 +3558,21 @@ class CommitGraph:
         eng, st = self.eng, self.st
         saved = _state_saved(eng, st)
         saved_n = eng._pend_of(st)[1].clone()
-        s = torch.cuda.Stream()
-        s.wait_stream(torch.cuda.current_stream())
-        with torch.cuda.stream(s):
-            eng.commit_dev(st, self.key)
-        torch.cuda.current_stream().wait_stream(s)
-        self.graph = torch.cuda.CUDAGraph()
-        with capture_lock.LOCK, torch.cuda.graph(self.graph, stream=capture_stream(st)):
-            eng.commit_dev(st, self.key)
-        torch.cuda.synchronize()
-        _state_restore(saved)
-        eng._pend_of(st)[1].copy_(saved_n)
+        try:
+            s = torch.cuda.Stream()
+            s.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(s):
+                eng.commit_dev(st, self.key)
+            torch.cuda.current_stream().wait_stream(s)
+            self.graph = torch.cuda.CUDAGraph()
+            with capture_lock.LOCK, torch.cuda.graph(self.graph, stream=capture_stream(st)):
+                eng.commit_dev(st, self.key)
+        finally:
+            try:
+                torch.cuda.synchronize()
+            finally:
+                _state_restore(saved)
+                eng._pend_of(st)[1].copy_(saved_n)
 
 
 class MTPChainGraph:
@@ -3589,18 +3593,22 @@ class MTPChainGraph:
         else:
             eng.stage_mtp(st_m, [0] * self.n, self.depth)
         saved = {k: v.clone() for k, v in st_m.pool.items()}
-        s = torch.cuda.Stream()
-        s.wait_stream(torch.cuda.current_stream())
-        with torch.cuda.stream(s):
-            for _ in range(2):
+        try:
+            s = torch.cuda.Stream()
+            s.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(s):
+                for _ in range(2):
+                    eng.mtp_chain_dev(st_m, self.n, self.depth, self.cls, **kw)
+            torch.cuda.current_stream().wait_stream(s)
+            self.graph = torch.cuda.CUDAGraph()
+            with capture_lock.LOCK, torch.cuda.graph(self.graph, stream=capture_stream(st_m)):
                 eng.mtp_chain_dev(st_m, self.n, self.depth, self.cls, **kw)
-        torch.cuda.current_stream().wait_stream(s)
-        self.graph = torch.cuda.CUDAGraph()
-        with capture_lock.LOCK, torch.cuda.graph(self.graph, stream=capture_stream(st_m)):
-            eng.mtp_chain_dev(st_m, self.n, self.depth, self.cls, **kw)
-        torch.cuda.synchronize()
-        for k, v in st_m.pool.items():
-            v.copy_(saved[k])
+        finally:
+            try:
+                torch.cuda.synchronize()
+            finally:
+                for k, v in st_m.pool.items():
+                    v.copy_(saved[k])
 
 
 class PackGraph:

@@ -244,8 +244,8 @@ class FlintServing:
                     seen.add(s.data_ptr())
                     w += s.nbytes()
         st = self.st
-        kv = sum(int(t.numel() * t.element_size()) for d in (st.k, st.v) for li, t in d.items() if li not in st.ring)
-        ring = sum(int(t.numel() * t.element_size()) for d in (st.k, st.v) for li, t in d.items() if li in st.ring)
+        kv = sum(int(t.numel() * t.element_size()) for d in (st.k, st.v, st.ks, st.vs) for li, t in d.items() if li not in st.ring)
+        ring = sum(int(t.numel() * t.element_size()) for d in (st.k, st.v, st.ks, st.vs) for li, t in d.items() if li in st.ring)
         return {"weights": w, "kv_pool": kv, "drafter_kv": 0, "gdn_state": ring}
 
     def resident_files(self) -> list:

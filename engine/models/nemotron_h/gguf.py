@@ -117,22 +117,26 @@ class GGUFFile:
         """The header and the tensor table; a tensor of a type outside `BLOCKS` raises with its name
         (`accept_all`: kept, for an audit of a file the engine cannot serve)."""
         with open(path, "rb") as f:
-            if f.read(4) != MAGIC:
+            if _read_bounded(f, 4, "GGUF magic") != MAGIC:
                 raise ValueError(f"{path}: not a GGUF file (no GGUF magic)")
-            version, n_t, n_kv = struct.unpack("<IQQ", f.read(20))
+            version, n_t, n_kv = struct.unpack("<IQQ", _read_bounded(f, 20, "GGUF header"))
             if version not in (2, 3):
                 raise ValueError(f"{path}: GGUF version {version}; this reader takes 2 and 3")
+            if n_kv > _remaining(f) or n_t > _remaining(f):
+                raise ValueError(f"{path}: GGUF metadata or tensor count exceeds the remaining file bytes")
             meta = {}
             for _ in range(n_kv):
                 k = _string(f)
-                (vt,) = struct.unpack("<I", f.read(4))
+                (vt,) = struct.unpack("<I", _read_bounded(f, 4, "GGUF metadata type"))
                 meta[k] = _value(f, vt)
             infos = []
             for _ in range(n_t):
                 name = _string(f)
-                (nd,) = struct.unpack("<I", f.read(4))
-                dims = struct.unpack(f"<{nd}Q", f.read(8 * nd))
-                ty, off = struct.unpack("<IQ", f.read(12))
+                (nd,) = struct.unpack("<I", _read_bounded(f, 4, "GGUF tensor dimension count"))
+                if nd > _remaining(f) // 8:
+                    raise ValueError(f"{path}: GGUF tensor dimension count {nd} exceeds the remaining file bytes")
+                dims = struct.unpack(f"<{nd}Q", _read_bounded(f, 8 * nd, "GGUF tensor dimensions"))
+                ty, off = struct.unpack("<IQ", _read_bounded(f, 12, "GGUF tensor type and offset"))
                 infos.append((name, dims, ty, off))
             pos = f.tell()
         align = int(meta.get("general.alignment", 32))
@@ -186,22 +190,42 @@ class GGUFFile:
         return self._map[t.offset:t.offset + t.nbytes]
 
 
+def _remaining(f) -> int:
+    pos = f.tell()
+    end = f.seek(0, os.SEEK_END)
+    f.seek(pos)
+    return end - pos
+
+
+def _read_bounded(f, n: int, what: str) -> bytes:
+    if n < 0 or n > _remaining(f):
+        raise ValueError(f"{what} length {n} exceeds the remaining GGUF bytes")
+    data = f.read(n)
+    if len(data) != n:
+        raise EOFError(f"Unexpected EOF reading {what} ({len(data)}/{n} bytes)")
+    return data
+
+
 def _string(f) -> str:
-    (n,) = struct.unpack("<Q", f.read(8))
-    return f.read(n).decode("utf-8", errors="replace")
+    (n,) = struct.unpack("<Q", _read_bounded(f, 8, "GGUF string length"))
+    return _read_bounded(f, n, "GGUF string").decode("utf-8", errors="replace")
 
 
 def _value(f, vt: int):
     if vt in _SCALAR:
         fmt = _SCALAR[vt]
-        return struct.unpack(fmt, f.read(struct.calcsize(fmt)))[0]
+        return struct.unpack(fmt, _read_bounded(f, struct.calcsize(fmt), "GGUF scalar"))[0]
     if vt == 8:
         return _string(f)
     if vt == 9:
-        it, n = struct.unpack("<IQ", f.read(12))
+        it, n = struct.unpack("<IQ", _read_bounded(f, 12, "GGUF array header"))
         if it in _SCALAR and it != 7:
             fmt = _SCALAR[it]
             sz = struct.calcsize(fmt)
-            return list(np.frombuffer(f.read(sz * n), dtype=np.dtype(fmt)).tolist())
+            return list(np.frombuffer(_read_bounded(f, sz * n, "GGUF array"), dtype=np.dtype(fmt)).tolist())
+        if it not in _SCALAR and it not in (8, 9):
+            raise ValueError(f"GGUF metadata array item type {it} is not in the format")
+        if n > _remaining(f):
+            raise ValueError(f"GGUF array count {n} exceeds the remaining GGUF bytes")
         return [_value(f, it) for _ in range(n)]
     raise ValueError(f"GGUF metadata value type {vt} is not in the format")

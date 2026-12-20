@@ -274,7 +274,9 @@ def _row_invariant_softmax_topk_fp32(
 
     def _one(lg_in: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         probs = F.softmax(lg_in.float(), dim=-1)
-        wv, iv = torch.topk(probs, eff_k, dim=-1)
+        # Match the Triton kernel's smallest-index tie break; torch.topk does not guarantee it on CPU.
+        wv, iv = torch.sort(probs, dim=-1, descending=True, stable=True)
+        wv, iv = wv[..., :eff_k], iv[..., :eff_k]
         if norm_topk:
             wv = wv / wv.sum(dim=-1, keepdim=True)
         if round_w_dtype is not None and round_w_dtype != torch.float32:
