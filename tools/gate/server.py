@@ -62,7 +62,9 @@ def make_tree(repo: str, sha: str, dest: Path, patch: str | None = None) -> str:
     if arch.wait() != 0:
         raise RuntimeError(f"git archive {sha} failed")
     if patch:
-        subprocess.run(["git", "apply", "--unsafe-paths", os.path.abspath(patch)], cwd=dest, check=True)
+        # git's default path check is the boundary: never disable it for a patch supplied to
+        # the gate, or a patch can write outside the archived tree.
+        subprocess.run(["git", "apply", os.path.abspath(patch)], cwd=dest, check=True)
     return code_hash(dest)
 
 
@@ -105,12 +107,51 @@ def free_port(start: int, taken: set, floor: int = MIN_PORT) -> int:
     raise SystemExit(f"[gate] no free port in {start}-{start + 49}")
 
 
+def _single_quote(value: str) -> str:
+    return "'" + value.replace("'", "'\"'\"'") + "'"
+
+
+_SIMPLE_EXPANSION = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
+
+
+def _double_quote(value: str) -> str:
+    """Double-quote a value while preserving only simple ${NAME} expansions.
+
+    Every other dollar, quote, backslash and backtick is escaped, so command
+    substitution cannot become shell syntax when setup.env is sourced.
+    """
+    out, i = [], 0
+    while i < len(value):
+        c = value[i]
+        if c == "$":
+            m = _SIMPLE_EXPANSION.match(value, i)
+            if m:
+                out.append(m.group(0))
+                i = m.end()
+                continue
+            out.append("\\$")
+        elif c == "\\":
+            out.append("\\\\")
+        elif c == '"':
+            out.append('\\"')
+        elif c == "`":
+            out.append("\\`")
+        else:
+            out.append(c)
+        i += 1
+    return '"' + "".join(out) + '"'
+
+
 def env_lines(env: dict) -> str:
-    """KEY='value' lines; a value with ${...} is double-quoted so the profile's variables expand."""
+    """Shell assignments with literal values; simple ${NAME} references still expand."""
     out = []
     for k, v in env.items():
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k):
+            raise ValueError(f"unsafe environment key {k!r}")
         v = str(v)
-        out.append(f'{k}="{v}"' if "${" in v else f"{k}='{v}'")
+        if "\0" in v:
+            raise ValueError(f"environment value for {k} contains NUL")
+        out.append(f"{k}={_double_quote(v) if '${' in v else _single_quote(v)}")
     return "\n".join(out) + "\n"
 
 

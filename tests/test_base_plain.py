@@ -363,6 +363,17 @@ def test_the_plain_fetch():
         data_calls = [c for c in srv.calls if c[0] == "layers-0.safetensors"]
         assert len(data_calls) == 2, data_calls          # the length and the header
         assert os.path.isfile(os.path.join(to, "outside.safetensors"))
+        # a same-size corruption is not a valid resume: the plain output must be rewritten
+        shutil.copytree(to, part)
+        shutil.rmtree(to)
+        target = os.path.join(part, "layers-0.safetensors")
+        raw = bytearray(open(target, "rb").read())
+        raw[-1] ^= 1
+        open(target, "wb").write(raw)
+        srv.calls.clear()
+        assert fw.fetch_plain("base-plain", m["repo"], to, e, m) == 0
+        data_calls = [c for c in srv.calls if c[0] == "layers-0.safetensors"]
+        assert len(data_calls) > 2, data_calls          # header plus the replacement data runs
         # a header that does not add up to the hub's size fails
         shutil.rmtree(to)
         bad = json.loads(json.dumps(m))

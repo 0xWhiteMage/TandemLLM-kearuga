@@ -86,6 +86,20 @@ def _sha256(path: str) -> str:
     return h.hexdigest()
 
 
+def _plain_resume_valid(rec: dict | None, path: str, hub: dict) -> bool:
+    """Whether a resumed plain file is the exact output recorded for this hub file.
+
+    A size alone is not an integrity check: a same-size corruption must be rewritten.  The
+    recorded hash is of the *plain* output, while `hub_sha256` ties that record to the source
+    revision; both are checked before the resume fast path is taken.
+    """
+    if not rec or not os.path.isfile(path) or os.path.getsize(path) != rec.get("size"):
+        return False
+    if not rec.get("sha256") or _sha256(path) != rec["sha256"]:
+        return False
+    return rec.get("hub_sha256") == hub.get("sha256")
+
+
 MANIFEST = "_hub_manifest.json"
 
 
@@ -446,9 +460,10 @@ def fetch_plain(aid: str, repo: str, to: str, e: dict, m: dict) -> int:
                       f"{m['files'][name]['size']}")
                 return 1
             kept = kept_tensors(header, e.get("skip_dtypes"), e.get("skip_tensors"))
-            if not (rec and os.path.isfile(out) and os.path.getsize(out) == rec["size"]):
+            hub = m["files"][name]
+            if not _plain_resume_valid(rec, out, hub):
                 size = write_plain(url, n, header, kept, out)
-                rec = {"hub_size": m["files"][name]["size"], "hub_sha256": m["files"][name]["sha256"],
+                rec = {"hub_size": hub["size"], "hub_sha256": hub.get("sha256"),
                        "size": size, "sha256": _sha256(out), "tensors": len(kept)}
                 man["files"][name] = rec
                 _write_json(mp, man)

@@ -69,6 +69,12 @@ PIDFILE="$LOGS/engine.pid"
 LOG="$LOGS/engine-$(date +%Y%m%d-%H%M%S).log"
 LOGLINK="$LOGS/engine.log"
 [ -z "$PEER" ] || { PIDFILE="$LOGS/peer-$PEER.pid"; LOG="$LOGS/peer-$PEER-${LOG##*/engine-}"; LOGLINK="$LOGS/peer-$PEER.log"; }
+# Serialize the health/LIVE/BUSY checks and the launch.  fd 200 is kept out of the
+# engine (and released immediately after the PID is written), so this lock cannot
+# outlive the start like the box lock did in the engine.
+START_LOCK="$LOGS/start-$PORT.lock"
+exec 200>"$START_LOCK"
+flock -w 900 200 || { echo "[start] could not take $START_LOCK"; exit 1; }
 
 # chatd, the Chat tab's service, is TandemApp's (ENG-413 WP7, engine API 1.7, node/control.json
 # `chat`): this script starts and stops none, in any mode, and has no launcher of it. One line says
@@ -171,11 +177,12 @@ if [ "$SETUP" = "1" ]; then
     export PYTHONPATH TZ=Europe/Berlin QSE_OPS_DIR="$HERE" QSE_SETUP_MODE=1
     for fd in /proc/$$/fd/*; do
         fd=${fd##*/}
-        case "$fd" in 0|1|2|255|*[!0-9]*) ;; *) eval "exec $fd>&-" 2>/dev/null ;; esac
+        case "$fd" in 0|1|2|200|255|*[!0-9]*) ;; *) eval "exec $fd>&-" 2>/dev/null ;; esac
     done
     setsid nohup "$PY" -u server/app.py --setup --host "$SETUP_HOST" --port "$PORT" \
-        >"$LOG" 2>&1 < /dev/null &
+        >"$LOG" 2>&1 < /dev/null 200>&- &
     echo $! > "$PIDFILE"
+    exec 200>&-
     ln -sfn "$LOG" "$LOGS/engine.log"
     echo "[start] setup mode: pid $(cat "$PIDFILE"), log $LOG"
     for i in $(seq 1 60); do
@@ -292,7 +299,7 @@ fi
 # not exit. 255 is bash's own handle on this script, close-on-exec already.
 for fd in /proc/$$/fd/*; do
     fd=${fd##*/}
-    case "$fd" in 0|1|2|255|*[!0-9]*) ;; *) eval "exec $fd>&-" 2>/dev/null ;; esac
+    case "$fd" in 0|1|2|200|255|*[!0-9]*) ;; *) eval "exec $fd>&-" 2>/dev/null ;; esac
 done
 # SPD-257: the weight profile's allocator setting (QSE_ENGINE_ALLOC_CONF; Flash-Next's: expandable segments) for the
 # engine only: exported for its launch and unset once it runs, so the roles and chatd start without it; an
@@ -320,8 +327,9 @@ setsid nohup "$PY" -u server/app.py \
     --backends "${QSE_BACKENDS:-off}" \
     ${STAGE_FLAGS[@]+"${STAGE_FLAGS[@]}"} \
     --disk-cache "${QSE_DISK_CACHE:-off}" \
-    >"$LOG" 2>&1 < /dev/null &
+    >"$LOG" 2>&1 < /dev/null 200>&- &
 echo $! > "$PIDFILE"
+exec 200>&-
 if [ "$ALLOC_FROM_PROFILE" = "1" ]; then unset PYTORCH_CUDA_ALLOC_CONF; fi
 ln -sfn "$LOG" "$LOGLINK"
 echo "[start] pid $(cat "$PIDFILE"), log $LOG"

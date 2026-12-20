@@ -94,6 +94,28 @@ def test_a_row_with_no_flags_runs():
         assert "--backend-kwargs {\"reasoning_effort\": \"low\"}" in raw, raw
         assert "response_cache_hits 0" in raw
 
+
+def test_row_flags_are_literal_and_labels_cannot_escape():
+    with tempfile.TemporaryDirectory() as d:
+        marker = os.path.join(d, "pwned")
+        bench = os.path.join(d, "bench.sh")
+        with open(bench, "w") as fh:
+            fh.write('#!/bin/bash\necho "args: $*"\n')
+        os.chmod(bench, 0o755)
+        health = "echo '{\"version\": \"x\", \"cache\": {\"response_cache\": {\"hits\": 0}}}'"
+        row = f"safe:--header X-Test=$(touch {marker})"
+        got = subprocess.run(["bash", os.path.join(ROOT, "tools", "teb_batch.sh"), "--out", d,
+                              "--health", health, "--bench", bench, row],
+                             capture_output=True, text=True)
+        assert got.returncode == 0, got.stdout + got.stderr
+        assert not os.path.exists(marker), "row flags were evaluated as shell"
+        assert "X-Test=$(touch" in open(os.path.join(d, "safe.log")).read()
+        got = subprocess.run(["bash", os.path.join(ROOT, "tools", "teb_batch.sh"), "--out", d,
+                              "--health", health, "--bench", bench, "../escape:"],
+                             capture_output=True, text=True)
+        assert got.returncode == 2, got.stdout + got.stderr
+        assert not os.path.exists(os.path.join(d, "..", "escape.health.before.json"))
+
 if __name__ == "__main__":
     from scriptmode import run
     run(globals())

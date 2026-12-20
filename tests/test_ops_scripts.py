@@ -358,8 +358,12 @@ def test_the_engine_does_not_inherit_the_box_lock():
         assert r.returncode == 0, r.stdout + r.stderr
         fds = open(os.path.join(repo, "engine-fds")).read()
         assert "box.flock" not in fds, f"the engine holds the box lock:\n{fds}"
+        assert "start-18999.lock" not in fds, f"the engine holds the start lock:\n{fds}"
         free = subprocess.run(["flock", "-n", lock, "true"], timeout=10)
         assert free.returncode == 0, "the lock must be free once start.sh has returned"
+        start_lock = os.path.join(repo, "logs", "start-18999.lock")
+        free = subprocess.run(["flock", "-n", start_lock, "true"], timeout=10)
+        assert free.returncode == 0, "the start lock must be free once start.sh has returned"
     finally:
         subprocess.run(["pkill", "-f", engine])
 
