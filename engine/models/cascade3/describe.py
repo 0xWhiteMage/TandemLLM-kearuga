@@ -373,6 +373,8 @@ def _profile_of(path: str) -> str:
     full = os.path.normpath(path).lower()
     if raw.startswith("cascade3-"):
         return raw
+    if "k6mix" in raw or "exl3-k6" in raw or "exl3-6." in raw or "k6mix" in full:
+        return "cascade3-exl3-k6mix-h8"
     if "exl3" in raw or "exl3" in full:
         return "cascade3-exl3"
     if "bf16" in raw or "bf16" in full:

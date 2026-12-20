@@ -893,6 +893,125 @@ def test_tokenizer_wrapper_and_nano_v3_reasoning_fallback():
     assert split_reasoning_fallback("still thinking...", enable_thinking=True) == ("", "still thinking...")
 
 
+def test_lite_tokenizer_jinja_whitespace_and_add_bos_parity(tmp_path):
+    """`_LiteTokenizerBackend` matches HF `trim_blocks`/`lstrip_blocks` and respects `add_bos_token`."""
+    from tokenizers import Tokenizer as HFTokenizer
+    from tokenizers.models import WordLevel
+    from tokenizers.pre_tokenizers import Whitespace
+
+    from engine.models.cascade3.tokenizer import _LiteTokenizerBackend
+
+    vocab = {
+        "<pad>": 0, "<s>": 1, "</s>": 2, "<|im_start|>": 3, "<|im_end|>": 4,
+        "<think>": 5, "</think>": 6, "hello": 7, "world": 8, "user": 9,
+        "assistant": 10, "system": 11, "ok": 12,
+    }
+    rt = HFTokenizer(WordLevel(vocab=vocab, unk_token="<pad>"))
+    rt.pre_tokenizer = Whitespace()
+
+    # Exact Cascade-3 macro + indented block style where missing trim_blocks/lstrip_blocks drifts!
+    tpl = (
+        "{% macro tag(x) %}\n"
+        "{{- x -}}\n"
+        "{% endmacro %}\n"
+        "{% if messages[0]['role'] == 'system' %}\n"
+        "    {{- '<|im_start|>system\\n' ~ tag(messages[0]['content']) ~ '<|im_end|>\\n' -}}\n"
+        "    {% set loop_messages = messages[1:] %}\n"
+        "{% else %}\n"
+        "    {% set loop_messages = messages %}\n"
+        "{% endif %}\n"
+        "{% for m in loop_messages %}\n"
+        "    {% if m['role'] == 'user' %}\n"
+        "        {{- '<|im_start|>user\\n' ~ m['content'] ~ '<|im_end|>\\n' -}}\n"
+        "    {% else %}\n"
+        "        {{- '<|im_start|>assistant\\n' ~ m['content'] ~ '<|im_end|>\\n' -}}\n"
+        "    {% endif %}\n"
+        "{% endfor %}\n"
+        "{% if add_generation_prompt %}\n"
+        "    {{- '<|im_start|>assistant\\n<think>' -}}\n"
+        "{% endif %}"
+    )
+
+    from jinja2 import BaseLoader, Environment
+    hf_env = Environment(loader=BaseLoader(), autoescape=False, trim_blocks=True, lstrip_blocks=True)
+    raw_env = Environment(loader=BaseLoader(), autoescape=False)
+
+    for add_bos in (False, True):
+        d = tmp_path / f"tok_bos_{int(add_bos)}"
+        d.mkdir()
+        rt.save(str(d / "tokenizer.json"))
+        (d / "tokenizer_config.json").write_text(
+            json.dumps({
+                "bos_token": "<s>",
+                "eos_token": "<|im_end|>",
+                "pad_token": "<pad>",
+                "add_bos_token": add_bos,
+            }),
+            encoding="utf-8",
+        )
+        (d / "chat_template.jinja").write_text(tpl, encoding="utf-8")
+
+        lite = _LiteTokenizerBackend(str(d))
+        wrapped = Cascade3Tokenizer(lite, backend_name="lite")
+        assert wrapped.backend_name == "lite"
+
+        # 1. Jinja trim_blocks + lstrip_blocks must match HF transformers (zero stray leading/inter-block newlines).
+        msgs = [
+            {"role": "system", "content": "ok"},
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "world"},
+        ]
+        rendered = wrapped.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+        expected = (
+            "<|im_start|>system\nok<|im_end|>\n"
+            "<|im_start|>user\nhello<|im_end|>\n"
+            "<|im_start|>assistant\nworld<|im_end|>\n"
+            "<|im_start|>assistant\n<think>"
+        )
+        assert rendered == expected, f"whitespace drift: {rendered!r} != {expected!r}"
+        assert rendered == hf_env.from_string(tpl).render(messages=msgs, add_generation_prompt=True)
+        # Confirm default Jinja Environment WITHOUT trim_blocks/lstrip_blocks drifts on this exact template:
+        assert raw_env.from_string(tpl).render(messages=msgs, add_generation_prompt=True) != expected
+
+        # 2. encode() respects add_bos_token strictly (when no post_processor overrides it).
+        enc_ids = lite.encode("hello world", add_special_tokens=True)
+        if add_bos:
+            assert enc_ids[0] == 1 and enc_ids[1:] == [7, 8]
+        else:
+            assert enc_ids == [7, 8]
+
+        # 3. continue_final_message=True strips trailing eos/im_end cleanly (matching HF render_jinja_template),
+        #    handles trailing whitespace, and rejects simultaneous add_generation_prompt=True.
+        cont_msgs = [
+            {"role": "system", "content": "ok"},
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "world"},
+        ]
+        cont = wrapped.apply_chat_template(
+            cont_msgs, tokenize=False, add_generation_prompt=False, continue_final_message=True
+        )
+        assert cont == "<|im_start|>system\nok<|im_end|>\n<|im_start|>user\nhello<|im_end|>\n<|im_start|>assistant\nworld"
+        assert "<|im_end|>" not in cont.split("<|im_start|>assistant\n")[-1]
+        cont_ws = wrapped.apply_chat_template(
+            cont_msgs[:-1] + [{"role": "assistant", "content": "world   \n"}],
+            tokenize=False,
+            add_generation_prompt=False,
+            continue_final_message=True,
+        )
+        assert cont_ws.endswith("<|im_start|>assistant\nworld   \n")
+        with pytest.raises(ValueError, match="not compatible"):
+            wrapped.apply_chat_template(
+                cont_msgs, tokenize=False, add_generation_prompt=True, continue_final_message=True
+            )
+
+    # 4. _profile_of maps K6mix-H8 directories to cascade3-exl3-k6mix-h8 (distinct StairCut price file!).
+    from engine.models.cascade3.describe import _profile_of
+    assert _profile_of("/models/nemotron-labs-cascade-3-30b-a3b-exl3") == "cascade3-exl3"
+    assert _profile_of("/models/nemotron-labs-cascade-3-30b-a3b-exl3-k6mix-h8") == "cascade3-exl3-k6mix-h8"
+    assert _profile_of("/models/nemotron-labs-cascade-3-30b-a3b-exl3-6.0") == "cascade3-exl3-k6mix-h8"
+    assert _profile_of("/models/Nemotron-Labs-Cascade-3-30B-A3B-EXL3-SC-K6mix-H8-mul1") == "cascade3-exl3-k6mix-h8"
+
+
 # ------------------------------------------------------------------ 5. Serving Protocol, Windowed Prefill & M=64 Block
 def test_window_joint_serving_build_prefill_window_multilane_and_m64_anc(tmp_path):
     """End-to-end `build.build` -> `WindowJointServing` protocol, `prefill_window` snapshots, 2-lane commit, and M=64."""
@@ -2191,7 +2310,7 @@ def test_phase7_packaging_prices_card_and_registry():
 
     assert FAMILY.prefill_tok_s == 7000.0
 
-    # 1. StairCut price file resolves via build.price_path and loads cleanly through PriceModel.load.
+    # 1. StairCut price files resolve via build.price_path and load cleanly through PriceModel.load (K4 & K6mix-H8).
     pf = price_path(FAMILY, "/tmp/nemotron-labs-cascade-3-30b-a3b-exl3", "dgx-spark")
     assert pf.endswith("ops/prices/nemotron-labs-cascade-3-30b-a3b/cascade3-exl3.dgx-spark.json")
     assert os.path.isfile(pf), f"Missing price file {pf}"
@@ -2203,32 +2322,45 @@ def test_phase7_packaging_prices_card_and_registry():
         assert pm.prior(1, "plain", cls) > 0.0
     assert pm.step == 2.079
 
-    # 2. Model card matches `cascade3-exl3`, text-only, thinking + tools + structured, no effort_default.
-    card = model_card.card(
-        {
-            "pack": "cascade3-exl3",
-            "max_len": 262144,
-            "max_output": 32768,
-            "vision": False,
-            "effort_caps": {"low": 1024, "medium": 8192, "high": 16384, "xhigh": 0},
-            "label": "TandemLLM",
-            "loaded": True,
-        }
-    )
-    assert card["model"] == "nemotron-labs-cascade-3-30b-a3b"
-    assert card["label"] == "Nemotron-Labs-Cascade-3-30B-A3B"
-    assert card["context_length"] == 262144 and card["max_output"] == 32768
-    assert card["capabilities"]["thinking"] is True
-    assert card["capabilities"]["tools"] is True
-    assert card["capabilities"]["parallel_tool_calls"] is True
-    assert card["capabilities"]["structured"] is True
-    assert card["capabilities"]["vision"] is False
+    pf6 = price_path(FAMILY, "/tmp/nemotron-labs-cascade-3-30b-a3b-exl3-k6mix-h8", "dgx-spark")
+    assert pf6.endswith("ops/prices/nemotron-labs-cascade-3-30b-a3b/cascade3-exl3-k6mix-h8.dgx-spark.json")
+    assert os.path.isfile(pf6), f"Missing price file {pf6}"
+    pm6 = PriceModel.load(pf6, log=lambda *a: None)
+    assert sorted(pm6.table) == [0, 16, 64, 128, 256, 512]
+    for cls in (0, 16, 64, 128, 256, 512):
+        ch = pm6.prices(16, "chain", cls)
+        assert len(ch) == 17 and all(ch[i] <= ch[i + 1] for i in range(1, 16)), (cls, ch)
+        assert pm6.prior(1, "plain", cls) > 0.0
+    assert pm6.step == 4.57
+
+    # 2. Model card matches both `cascade3-exl3-k6mix-h8` and `cascade3-exl3`, text-only, thinking + tools + structured.
+    for pack_id in ("cascade3-exl3-k6mix-h8", "cascade3-exl3"):
+        card = model_card.card(
+            {
+                "pack": pack_id,
+                "max_len": 1048576,
+                "max_output": 32768,
+                "vision": False,
+                "effort_caps": {"low": 1024, "medium": 8192, "high": 16384, "xhigh": 0},
+                "label": "TandemLLM",
+                "loaded": True,
+            }
+        )
+        assert card["model"] == "nemotron-labs-cascade-3-30b-a3b"
+        assert card["label"] == "Nemotron-Labs-Cascade-3-30B-A3B"
+        assert card["context_length"] == 1048576 and card["max_output"] == 32768
+        assert card["capabilities"]["thinking"] is True
+        assert card["capabilities"]["tools"] is True
+        assert card["capabilities"]["parallel_tool_calls"] is True
+        assert card["capabilities"]["structured"] is True
+        assert card["capabilities"]["vision"] is False
 
     # 3. Registry loads models/nemotron-labs-cascade-3-30b-a3b/model.yaml cleanly with zero unregistered knobs.
     m_path = os.path.join(ROOT, "models", "nemotron-labs-cascade-3-30b-a3b", "model.yaml")
     m = registry.load(m_path)
     assert m["id"] == "nemotron-labs-cascade-3-30b-a3b" and m["engine"] == "cascade3"
-    assert registry.recommended_profile(m)["id"] == "cascade3-exl3"
+    assert [p["id"] for p in m["profiles"]] == ["cascade3-exl3-k6mix-h8", "cascade3-exl3"]
+    assert registry.recommended_profile(m)["id"] == "cascade3-exl3-k6mix-h8"
     assert registry.unregistered_keys(m) == []
 
 

@@ -14,7 +14,9 @@ icon: null
 links:
 - label: Base model card
   url: https://huggingface.co/nvidia/Nemotron-Labs-Cascade-3-30B-A3B
-- label: EXL3-SC 4.04 bpw pack
+- label: EXL3-SC 6.06 bpw pack (flagship)
+  url: https://huggingface.co/0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-6.0
+- label: EXL3-SC 4.04 bpw pack (compact)
   url: https://huggingface.co/0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0
 devices:
 - id: dgx-spark
@@ -62,6 +64,28 @@ assets:
     gb: 2.35
   source: Public on Hugging Face; downloads the three classifiers when Laya is on.
 profiles:
+- id: cascade3-exl3-k6mix-h8
+  label: EXL3-SC 6.06 bpw (K6mix-H8)
+  format: exl3
+  bpw: 6.06
+  disk_gb: 25.31
+  weights_gib: 23.57
+  drafters_gib: 0.0
+  hf_repo: 0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-6.0
+  hf_private: false
+  made_by: {kind: ours, name: 0xBakeer, github: 0xBakeer}
+  recommended: true
+  badges:
+  - recommended
+  quality:
+    kl_vs_bf16: 0.0311
+    top1_pct: 95.18
+    ppl: 7.2229
+    date: '2026-12-20'
+    source: 'Flagship standalone self-calibrated EXL3-SC (mul1, 6.06 bpw, 6,005 mul1 blocks {6: 5899, 7: 31, 8: 75} + 238 unquantized tensors, 8-bit LM head, 0.0 padded-tail max abs) converted from nvidia/Nemotron-Labs-Cascade-3-30B-A3B at revision 69f8b672dd1512d2c3025183798d2276ef400c52. Near-BF16 fidelity on real domains (math KL 0.0055 / Top-1 98.00 %, WikiText-2 KL 0.0112 / Top-1 95.26 %, code diffs KL 0.0184 / Top-1 97.61 %, PPL 3.6600 vs 3.6630 BF16; overall 4-domain mean KL 0.0311 including high-entropy synthetic agentic XML KL 0.0893, mean Top-1 95.18 %), 6/6 exact NIAH, and 67/67 bit-exact self_check (rows=64, first_diff=None) on NVIDIA DGX Spark GB10.'
+  assets_required: []
+  note: 'Flagship standalone self-calibrated EXL3-SC pack (25.313 GB / 23.574 GiB on disk, 6.06 bpw, uniform K6 routed experts, K6/K7/K8 sensitivity-promoted dense projections, 8-bit LM head). Measured on NVIDIA DGX Spark GB10 (sm_121a): 30.30 GiB allocated at 1M context (~90 GiB free), 67/67 bit-exact self_check, 6/6 exact NIAH; prefill 5,930 (2k), 6,930 (8k), 6,825 (16k), 6,408 (32k), 5,600 (64k), 4,424 (128k), 3,233 (256k), and 2,168 tok/s (512k); captured C1 decode 68.4 (2k), 68.0 (8k), 67.1 (16k), 65.9 (32k), 61.5 (64k), 55.8 (128k), 45.5 (256k), 34.0 (512k), and 25.0 tok/s (900k); joint 8k multi-lane decode C2 114.9, C4 186.6, and C8 237.7 tok/s verify+commit (247.0 tok/s direct-write). See docs/cascade-3-30b-a3b.md.'
+  max_window: 1048576
 - id: cascade3-exl3
   label: EXL3-SC 4.04 bpw (H6)
   format: exl3
@@ -72,9 +96,8 @@ profiles:
   hf_repo: 0xBakeer/TandemLLM-Nemotron-Labs-Cascade-3-30B-A3B-EXL3-4.0
   hf_private: false
   made_by: {kind: ours, name: 0xBakeer, github: 0xBakeer}
-  recommended: true
-  badges:
-  - recommended
+  recommended: false
+  badges: []
   quality:
     kl_vs_bf16: 0.057
     top1_pct: 93.08

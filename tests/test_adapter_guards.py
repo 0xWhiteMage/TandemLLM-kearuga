@@ -363,7 +363,7 @@ GOLDEN_FP4 = {
     # canonical binary-tree NoPEGQAKernels (1M context, single bounded workspace), direct compressed FP8 MoE prefill
     # (sequential down write + ascending-ID fmaf gather-combine), deterministic fused Cascade3Residual (2-rounding MoE)
     # & 2-stage FP32 Router+Top-6, family-local runtime/commit guards, WindowJointServing, and lossless xml_exact tools.
-    "cascade3": "af93d38513d07115aca8bfc9f3c25d861d1113b2ad893c9811788a04afeab6e5",
+    "cascade3": "22d573d985658d9f3e8735ed049587d5fc2f44fa5cd7a7ea0ec8474ddf298b8f",
 }
 #: adapters the refactor may move once (the coordinator's OK, 2026-10-22): Flint's knobs leave the shared
 #: table and its kernels take the generic launch option

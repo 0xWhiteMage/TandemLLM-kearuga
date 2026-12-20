@@ -85,7 +85,12 @@ class _LiteTokenizerBackend:
 
         if tpl_src is not None:
             tpl_src = re.sub(r"\{%-?\s*(?:end)?generation\s*-?%\}", "", tpl_src)
-            env = Environment(loader=BaseLoader(), autoescape=False)
+            env = Environment(
+                loader=BaseLoader(),
+                autoescape=False,
+                trim_blocks=True,
+                lstrip_blocks=True,
+            )
             env.globals["raise_exception"] = lambda msg: (_ for _ in ()).throw(ValueError(msg))
             env.filters["tojson"] = lambda v: json.dumps(v, ensure_ascii=False)
             self._tpl = env.from_string(tpl_src)
@@ -94,6 +99,7 @@ class _LiteTokenizerBackend:
 
         self.bos_token = tcfg.get("bos_token") or "<s>"
         self.eos_token = tcfg.get("eos_token") or DEFAULT_EOS_TAG
+        self.add_bos_token = bool(tcfg.get("add_bos_token", False))
         self.unk_token_id = None
         self.bos_token_id = self._rt.token_to_id(self.bos_token)
         self.eos_token_id = self._rt.token_to_id(self.eos_token)
@@ -113,8 +119,15 @@ class _LiteTokenizerBackend:
         return [self._rt.id_to_token(int(i)) for i in ids]
 
     def encode(self, text: str, add_special_tokens: bool = True, **kw) -> list[int]:
+        if self._rt.post_processor is not None:
+            return list(self._rt.encode(text, add_special_tokens=add_special_tokens).ids)
         ids = list(self._rt.encode(text, add_special_tokens=False).ids)
-        if add_special_tokens and self.bos_token_id is not None and (not ids or ids[0] != self.bos_token_id):
+        if (
+            add_special_tokens
+            and self.add_bos_token
+            and self.bos_token_id is not None
+            and (not ids or ids[0] != self.bos_token_id)
+        ):
             ids = [int(self.bos_token_id)] + ids
         return ids
 
@@ -150,16 +163,66 @@ class _LiteTokenizerBackend:
         tokenize: bool = False,
         return_tensors: str | None = None,
         return_dict: bool = False,
+        add_generation_prompt: bool = False,
+        continue_final_message: bool | str = False,
         **kw,
     ):
         if self._tpl is None:
             raise ValueError("No chat_template found in checkpoint directory")
+        if continue_final_message and add_generation_prompt:
+            raise ValueError(
+                "continue_final_message and add_generation_prompt are not compatible."
+            )
+        render_msgs = messages
+        cont_tag = "CONTINUE_FINAL_MESSAGE_TAG "
+        final_text = ""
+        if continue_final_message:
+            import copy
+
+            field = continue_final_message if isinstance(continue_final_message, str) else "content"
+            if not render_msgs:
+                raise ValueError("continue_final_message requires at least one message")
+            render_msgs = copy.deepcopy(list(render_msgs))
+            last = render_msgs[-1]
+            if not isinstance(last, dict) or last.get(field) is None:
+                raise ValueError(
+                    f'continue_final_message is set but the final message has no "{field}" to continue!'
+                )
+            val = last[field]
+            if isinstance(val, (list, tuple)):
+                found = False
+                for blk in reversed(val):
+                    if isinstance(blk, dict) and "text" in blk:
+                        final_text = str(blk["text"])
+                        blk["text"] = final_text + cont_tag
+                        found = True
+                        break
+                if not found:
+                    raise ValueError(
+                        "continue_final_message is set but no text block was found in the final message!"
+                    )
+            else:
+                final_text = str(val)
+                last[field] = final_text + cont_tag
+
         rendered = self._tpl.render(
-            messages=messages,
+            messages=render_msgs,
             bos_token=self.bos_token,
             eos_token=self.eos_token,
+            add_generation_prompt=add_generation_prompt,
             **kw,
         )
+        if continue_final_message:
+            tag_stripped = cont_tag.strip()
+            if (final_text.strip() not in rendered) or (tag_stripped not in rendered):
+                raise ValueError(
+                    "continue_final_message is set but the final message does not appear in the rendered chat!"
+                )
+            tag_loc = rendered.rindex(tag_stripped)
+            if rendered[tag_loc : tag_loc + len(cont_tag)] == cont_tag:
+                rendered = rendered[:tag_loc]
+            else:
+                rendered = rendered[:tag_loc].rstrip()
         if not tokenize and not return_tensors and not return_dict:
             return rendered
         ids = self.encode(rendered, add_special_tokens=False)
@@ -174,8 +237,11 @@ class _LiteTokenizerBackend:
 class Cascade3Tokenizer:
     """HF-compatible Cascade-3 tokenizer wrapper respecting `chat_template.jinja` and stop IDs `[11, 2]`."""
 
-    def __init__(self, tok):
+    def __init__(self, tok, *, backend_name: str | None = None):
         self._tok = tok
+        self.backend_name: str = backend_name or (
+            "lite" if isinstance(tok, _LiteTokenizerBackend) else type(tok).__module__.split(".")[0]
+        )
         self._im_start_id = self._resolve_id(tok, DEFAULT_IM_START_TAG)
         im_end = self._resolve_id(tok, DEFAULT_IM_END_TAG)
         self._im_end_id = DEFAULT_IM_END_ID if im_end is None else int(im_end)
@@ -289,6 +355,8 @@ def load_tokenizer(path: str) -> Cascade3Tokenizer:
     try:
         from transformers import AutoTokenizer
 
-        return Cascade3Tokenizer(AutoTokenizer.from_pretrained(path))
+        tok = Cascade3Tokenizer(AutoTokenizer.from_pretrained(path), backend_name="transformers")
     except ModuleNotFoundError:
-        return Cascade3Tokenizer(_LiteTokenizerBackend(path))
+        tok = Cascade3Tokenizer(_LiteTokenizerBackend(path), backend_name="lite")
+    print(f"[cascade3] tokenizer backend: {tok.backend_name}", flush=True)
+    return tok
