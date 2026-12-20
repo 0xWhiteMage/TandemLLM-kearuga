@@ -235,6 +235,27 @@ def test_when_idle_at_and_deadline():
         # a start of an engine that answers already
         t, r, calls, seen, c = _runner(b, {"mode": "now"}, [], kind="start")
         assert r._main() == 0 and calls == [] and r.job["message"] == "already healthy", r.job
+        # /health HTTP error fails closed instead of treating the engine as idle
+        job = L.create(t, "restart", {"mode": "idle"}, 30, spawn=False)
+        calls2 = []
+        r = L.Runner(t, job["id"], cmd=lambda argv, to, env=None: calls2.append(argv) or 0,
+                     http=lambda url, timeout=5.0: (503, {}), clock=c, sleep=c.sleep, port=1)
+        assert r._main() == 1 and calls2 == []
+        j = L.read_job(t, r.jid)
+        assert j["state"] == "failed" and "HTTP 503" in j["message"], j
+        # HTTP 0 with a live engine pid also fails closed
+        pidfile = os.path.join(t.logs, "engine.pid")
+        with open(pidfile, "w") as fh:
+            fh.write(str(os.getpid()))
+        try:
+            job = L.create(t, "restart", {"mode": "idle"}, 30, spawn=False)
+            r = L.Runner(t, job["id"], cmd=lambda argv, to, env=None: calls2.append(argv) or 0,
+                         http=lambda url, timeout=5.0: (0, {}), clock=c, sleep=c.sleep, port=1)
+            assert r._main() == 1 and calls2 == []
+            j = L.read_job(t, r.jid)
+            assert j["state"] == "failed" and "HTTP 0" in j["message"], j
+        finally:
+            os.unlink(pidfile)
     finally:
         R.cleanup(b)
     return "idle, deadline, at, cancel"

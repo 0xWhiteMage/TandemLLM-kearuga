@@ -61,3 +61,8 @@ def test_stream_total_deadline_is_enforced():
     assert "total deadline" in rec["error"], rec
     rec = _stream(_events(1), timeout=0)
     assert "deadline" in rec["error"]
+
+
+if __name__ == "__main__":
+    from scriptmode import run
+    run(globals())

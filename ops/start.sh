@@ -74,7 +74,9 @@ LOGLINK="$LOGS/engine.log"
 # outlive the start like the box lock did in the engine.
 START_LOCK="$LOGS/start-$PORT.lock"
 exec 200>"$START_LOCK"
-flock -w 900 200 || { echo "[start] could not take $START_LOCK"; exit 1; }
+if command -v flock >/dev/null 2>&1; then
+    flock -w 900 200 || { echo "[start] could not take $START_LOCK"; exit 1; }
+fi
 
 # chatd, the Chat tab's service, is TandemApp's (ENG-413 WP7, engine API 1.7, node/control.json
 # `chat`): this script starts and stops none, in any mode, and has no launcher of it. One line says

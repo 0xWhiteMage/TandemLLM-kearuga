@@ -207,13 +207,36 @@ def test_setup_mode_a_missing_block_and_a_read_error():
         rc, j, seq = _run(box, http=_health(None))
         _stopped_nothing(box, j, seq)
         assert "the running engine gives back about 0.0. Stop" in j["message"], j["message"]
-    # a /health that does not answer: the check is skipped, use-profile.sh's after the stop decides
+    # a /health that does not answer with no live engine: the check is skipped, use-profile.sh's after the stop decides
     with T.Box() as box:
         _need(box, 101)
         device_mod.meminfo = lambda: {"MemTotal": 121.6, "MemAvailable": 30.8}
         asked = []
         _went_through(*_run(box, http=_health(D15, asked, fail=True)))
         assert any(u.endswith(":8000/health") for u in asked), asked
+    # a /health that returns an HTTP error or non-JSON object fails closed before writing config or stopping
+    with T.Box() as box:
+        import urllib.error
+        _need(box, 101)
+        device_mod.meminfo = lambda: {"MemTotal": 121.6, "MemAvailable": 30.8}
+        def _http_503(url, body=None, timeout=10):
+            if url.endswith("/health") and timeout == 5:
+                raise urllib.error.HTTPError(url, 503, "Service Unavailable", {}, None)
+            return {"status": "ok", "weights": {"name": "exl3-4.5"}, "memory": D15}
+        rc, j, seq = _run(box, http=_http_503)
+        assert rc == 1 and j["state"] == "failed" and j["failed_step"] == "write_config", j
+        assert "could not read /health" in j["message"] and not seq, (j["message"], seq)
+    # a /health timeout while a live engine.pid exists fails closed in _wait_idle
+    with T.Box() as box:
+        os.makedirs(os.path.join(box.root, "logs"), exist_ok=True)
+        with open(os.path.join(box.root, "logs", "engine.pid"), "w") as fh:
+            fh.write(str(os.getpid()))
+        jid = T._job(T._sel())
+        runner = apply.Runner(jid, cmd=T.Recorder(), http=_health(D15, fail=True), ops=box.ops)
+        assert runner._wait_idle("write_config", 8000) is False
+        j = apply.read_job(jid)
+        wc = next(s for s in j["steps"] if s["id"] == "write_config")
+        assert wc["state"] == "failed" and "could not read /health" in (wc["detail"] or ""), wc
 
 
 #: MemAvailable with the engine down after the D15 engine's stop (2026-11-23): what use-profile.sh's check

@@ -58,3 +58,8 @@ sleep 30
                 p.kill()
                 p.wait()
         subprocess.run(["pkill", "-KILL", "-f", engine], capture_output=True)
+
+
+if __name__ == "__main__":
+    from scriptmode import run
+    run(globals())

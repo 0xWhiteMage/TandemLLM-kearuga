@@ -1,6 +1,11 @@
 """CPU memory-safety checks for the native lattice walk (no engine or GPU)."""
 from __future__ import annotations
 
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 import pytest
 import torch
 
@@ -36,3 +41,8 @@ def test_native_walk_and_lattice_reject_malformed_tensors():
         mod.walk(blob, 0, k)
     with pytest.raises(RuntimeError, match="non-negative"):
         mod.lattice(blob, logp, L, k, 1, [10], -1)
+
+
+if __name__ == "__main__":
+    from scriptmode import run
+    run(globals())

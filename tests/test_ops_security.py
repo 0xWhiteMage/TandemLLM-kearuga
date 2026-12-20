@@ -29,3 +29,8 @@ def test_use_profile_rejects_parent_profile_before_sourcing():
         assert got.returncode == 2, got.stdout + got.stderr
         assert "invalid profile name" in got.stderr
         assert not marker.exists(), "the escaped profile was sourced"
+
+
+if __name__ == "__main__":
+    from scriptmode import run
+    run(globals())

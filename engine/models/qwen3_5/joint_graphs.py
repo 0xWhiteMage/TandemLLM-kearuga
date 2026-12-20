@@ -378,6 +378,8 @@ class JointGraphs:
             with torch.cuda.stream(self.stream):
                 self._body(items, bufs, fold, None)
             torch.cuda.current_stream().wait_stream(self.stream)
+            for eng, c in zip(engs, conv_keep):
+                eng.state.conv.copy_(c)
             taps = [[] for _ in engs]
             for eng, t0, tl in zip(engs, taps0, taps):
                 eng.tap = tl.append if t0 is not None else None

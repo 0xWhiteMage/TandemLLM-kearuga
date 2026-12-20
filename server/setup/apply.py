@@ -57,6 +57,7 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 from server.setup import device as device_mod
@@ -67,6 +68,24 @@ from server.setup.idle import requests_in
 # the checkout this server runs from; serve.env's REPO must be the same folder (the plan checks),
 # since serve.env reads ${REPO}/run/setup.env and start.sh ${REPO}/run/setup-pending
 ROOT = registry.ROOT
+
+
+def _engine_alive(root: str) -> bool:
+    """Whether `logs/engine.pid` names a running engine process."""
+    try:
+        with open(os.path.join(root, "logs", "engine.pid")) as fh:
+            pid = int(fh.read().strip() or 0)
+    except (OSError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
 
 
 def run_dir() -> str:
@@ -1401,6 +1420,15 @@ class Runner:
                 if not isinstance(health, dict):
                     raise ValueError("the /health response is not a JSON object")
                 n = requests_in(health)
+            except urllib.error.HTTPError as exc:
+                return self._fail(sid, f"could not read /health (HTTPError: {exc}); "
+                                       "nothing changed")
+            except OSError as exc:
+                # No engine answers and no engine process is alive: nothing to drain.
+                if not _engine_alive(ROOT):
+                    return True
+                return self._fail(sid, f"could not read /health ({type(exc).__name__}: {exc}); "
+                                       "nothing changed")
             except Exception as exc:                                  # noqa: BLE001
                 # An unreadable health answer does not prove the engine is
                 # idle. Refuse the stop rather than draining blind.

@@ -235,6 +235,7 @@
    "unknown_version",
    "key_unknown",
    "key_ambiguous",
+   "token_drop_failed",
    "hash_mismatch",
    "too_large",
    "not_a_wheel",

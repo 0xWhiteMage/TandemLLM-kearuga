@@ -26,3 +26,8 @@ def test_bpw_cannot_inject_a_remote_command():
             assert "unknown target" in got.stderr
             assert not marker.exists(), command
             assert not called.exists(), command
+
+
+if __name__ == "__main__":
+    from scriptmode import run
+    run(globals())

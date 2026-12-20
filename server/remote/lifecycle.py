@@ -294,15 +294,23 @@ class Runner:
             if self.cancelled():
                 return False
             code, h = self.health()
-            if code != 200:
-                self.fail(f"/health returned HTTP {code}; the engine's request count is unknown, "
-                          "nothing changed")
-                return False
-            try:
-                n = requests_in(h)
-            except (AttributeError, TypeError, ValueError) as exc:
-                self.fail(f"/health did not return a readable request count ({exc}); nothing changed")
-                return False
+            if code == 200:
+                if not isinstance(h, dict):
+                    self.fail("/health did not return a JSON object; nothing changed")
+                    return False
+                try:
+                    n = requests_in(h)
+                except (AttributeError, TypeError, ValueError) as exc:
+                    self.fail(f"/health did not return a readable request count ({exc}); nothing changed")
+                    return False
+            else:
+                pid = self._pid_now()
+                if code == 0 and not (pid and _alive(pid)):
+                    n = 0
+                else:
+                    self.fail(f"/health returned HTTP {code}; the engine's request count is unknown, "
+                              "nothing changed")
+                    return False
             if n == 0:
                 return True
             if n != shown:

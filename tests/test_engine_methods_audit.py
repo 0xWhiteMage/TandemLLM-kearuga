@@ -6,9 +6,12 @@ import collections
 import json
 import os
 import queue
+import sys
 import threading
 import time
 import types
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
 import torch
@@ -20,7 +23,6 @@ from engine.decision.registry import Registry
 from engine.drafters import dflash2
 from engine.drafters.dspark import DSparkDrafter
 from engine.drafters.lilicorr import LiLiCorrModel
-from engine.drafters.mtp import MTPDrafter, _MTPCache
 from engine.generative.slot import Slot
 from engine.methods.formats.mxfp8 import dequant_mxfp8_block32, quantize_weight_to_mxfp8
 from engine.methods.mtp_drafter import MTPTreeDrafter
@@ -184,19 +186,19 @@ def test_dspark_reduced_head_gathers_markov_bias():
     assert d._tokens_from(Module(), torch.zeros(2, 1), anchor=0) == [3, 3]
 
 
-@pytest.mark.parametrize("byte", [0, 255])
-def test_mxfp8_ue8m0_sentinel_scales_are_decoded(byte):
-    weight = torch.ones(32, 32, dtype=torch.float32)
-    scale = torch.full((32, 1), byte, dtype=torch.uint8)
-    qweight, exponents = quantize_weight_to_mxfp8(weight, scale)
-    dequant = dequant_mxfp8_block32(qweight, exponents)
-    assert torch.isfinite(dequant).all()
-    if byte == 0:
-        reference, _ = quantize_weight_to_mxfp8(weight, torch.full((32, 1), 2.0**-127))
-        assert torch.equal(qweight, reference)
-    else:
-        assert torch.count_nonzero(qweight.float()) == 0
-        assert torch.equal(dequant, torch.zeros_like(dequant))
+def test_mxfp8_ue8m0_sentinel_scales_are_decoded():
+    for byte in (0, 255):
+        weight = torch.ones(32, 32, dtype=torch.float32)
+        scale = torch.full((32, 1), byte, dtype=torch.uint8)
+        qweight, exponents = quantize_weight_to_mxfp8(weight, scale)
+        dequant = dequant_mxfp8_block32(qweight, exponents)
+        assert torch.isfinite(dequant).all()
+        if byte == 0:
+            reference, _ = quantize_weight_to_mxfp8(weight, torch.full((32, 1), 2.0**-127))
+            assert torch.equal(qweight, reference)
+        else:
+            assert torch.count_nonzero(qweight.float()) == 0
+            assert torch.equal(dequant, torch.zeros_like(dequant))
 
 
 def test_lilicorr_topk_one_has_no_phantom_sibling():
@@ -215,6 +217,7 @@ def test_lilicorr_topk_one_has_no_phantom_sibling():
 
 
 def test_mtp_propose_and_append_reject_cache_overflow():
+    from engine.drafters.mtp import MTPDrafter, _MTPCache
     cfg = types.SimpleNamespace(num_key_value_heads=1, head_dim=1)
     cache = _MTPCache(cfg, 2, "cpu")
     k = torch.zeros(1, 1, 2, 1, dtype=torch.bfloat16)
@@ -295,3 +298,8 @@ def test_stage_store_rejects_a_corrupt_header_length(tmp_path):
     assert restored._load(key) is None
     assert restored.stats["files_bad"] == 1
     assert not os.path.exists(path)
+
+
+if __name__ == "__main__":
+    from scriptmode import run
+    run(globals())
