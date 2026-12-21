@@ -442,12 +442,15 @@ def prewarm_side_slot_rope(e2, out: dict, max_len: int, attn_cls) -> None:
     need_rope = max(32768, int(max_len) + 128)
     dev_t = getattr(getattr(e2, "fn", None), "device", None)
     if dev_t is not None and dev_t.type == "cuda":
+        dev_t = KMG._canon_device(dev_t)
         rt2 = getattr(e2, "fn", None)
         if rt2 is not None and getattr(rt2, "model", None) is not None:
             for op in rt2.model.ops():
                 if isinstance(op, attn_cls) and op.rope_theta > 0.0:
                     op._max_len = max(op._max_len, need_rope)
                     op._get_rope(dev_t, op._max_len)
-        dhead = getattr(out.get("w"), "_shared_dflash2_head", None)
+        eng0 = out.get("engine")
+        loaded = getattr(eng0, "loaded", None) or getattr(e2, "loaded", None) or out.get("w")
+        dhead = getattr(loaded, "_shared_dflash2_head", None)
         if dhead is not None:
             dhead._ensure_rope(int(max_len) + 64)

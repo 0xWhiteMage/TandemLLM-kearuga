@@ -363,8 +363,9 @@ GOLDEN_FP4 = {
     # ModelOpt NVFP4 static_w4a4 MLP + strict W4A16 attention/embed/true-FP32 softcapped lm_head, EXL3 mul1 support,
     # declarative MuseTapOp + 5L DFlash-2 assistant with grouped dynamic causal conv & rank-256 CandidateSelector,
     # 50L ViT-G/14 vision (use_ij_pos_encoding=True), ATEM XML tool format, and recipient-channel automaton.
-    # ENG-685: DFlash-2 capture_lock.LOCK, cuda_ops.py boundary split, registered MUSE_* knobs, _branch tree helper
-    "muse_glimmer": "39967e1a37d6b117e2b6fefb6c07a68ac47622d2a05f6ae7332c9d0450222d00",
+    # ENG-685 + Issue #192: DFlash-2 capture_lock.LOCK, cuda_ops.py boundary split, registered MUSE_* knobs,
+    # canonical CUDA RoPE device + retired CUDA-graph table retention, and side-slot _shared_dflash2_head lookup
+    "muse_glimmer": "4f46ff6bb7b984bd97e65ba15882304563de7c408f52459962d3b0273b86b976",
     # Nemotron-Labs-Cascade-3-30B-A3B (nvidia/Nemotron-Labs-Cascade-3-30B-A3B, EXL3-SC K4mix-H6 mul1 + BF16):
     # declarative 52L hybrid (23 MixMamba2 + 6 NoPE GQA 32Q/2KV D=128 + 23 non-gated ReLU2 MoE 128E top-6 + 1 shared),
     # SM121a EXL3Rows128 predicated v_cut, Mamba2SM121Kernels (per-lane mixed-width commit + fused BF16-TC chunk SSD),

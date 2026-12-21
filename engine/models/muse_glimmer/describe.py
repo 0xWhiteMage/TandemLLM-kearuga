@@ -378,9 +378,10 @@ class MuseAttnOp(Op):
     def _get_rope(self, device: torch.device, min_len: int) -> tuple[torch.Tensor | None, torch.Tensor | None]:
         if self.rope_theta <= 0.0:
             return None, None
+        dev = KMG._canon_device(device)
         need = max(self._max_len, int(min_len))
-        if self._rope_cos is None or self._rope_cos.device != device or self._rope_cos.shape[0] < need:
-            self._rope_cos, self._rope_sin = KMG.rope_tables_f32(need, self.D, self.rope_theta, device)
+        if self._rope_cos is None or self._rope_cos.device != dev or self._rope_cos.shape[0] < need:
+            self._rope_cos, self._rope_sin = KMG.rope_tables_f32(need, self.D, self.rope_theta, dev)
         return self._rope_cos, self._rope_sin
 
     def weights(self) -> dict:
@@ -888,7 +889,7 @@ def describe(
     tap_layers: tuple[int, ...] = (1, 13, 25, 37, 49),
 ) -> Model:
     """Build declarative `passes.plan.Model` for Muse Glimmer 1.5."""
-    dev = torch.device(device)
+    dev = KMG._canon_device(device)
     W = loaded.W
     dt = torch.bfloat16
 

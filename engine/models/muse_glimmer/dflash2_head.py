@@ -352,7 +352,7 @@ class MuseDFlash2Head:
         self.W = loaded.W
         self.embed_weight = embed_weight  # Raw un-normed target embed_tokens (W4A16 or BF16)
         self.lm_head_weight = lm_head_weight  # Raw target lm_head (multiplier=1.0, NO softcap!)
-        self.device = torch.device(device)
+        self.device = KMG._canon_device(device)
         self.dtype = dtype
         self._max_pool = int(max_pool_lanes)
         self._next_pool = 0

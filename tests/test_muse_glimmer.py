@@ -948,6 +948,92 @@ def test_muse_1m_context_split_plan_and_dflash_rope():
     return "1M context split-K plan and DFlash-2 RoPE growth + graph invalidation verified"
 
 
+def test_muse_rope_device_canonical_and_graph_safety():
+    """Issue #192: unindexed `cuda` must canonicalize to `cuda:<idx>`, replaced CUDA RoPE tables
+    must stay retained for captured graphs, and side-slot prewarm must find `_shared_dflash2_head`
+    on `eng.loaded` even when `out['w']` is None."""
+    from engine.models.muse_glimmer import cuda_ops as _cu
+    from engine.models.muse_glimmer.describe import MuseAttnOp
+    from tools import k_muse_glimmer as KMG
+
+    # 1. Canonicalization maps unindexed 'cuda' -> 'cuda:<idx>' and preserves explicit devices.
+    c_unindexed = KMG._canon_device(torch.device("cuda"))
+    assert c_unindexed.type == "cuda" and c_unindexed.index is not None, c_unindexed
+    assert KMG._canon_device(torch.device("cuda", 0)) == torch.device("cuda", 0)
+    assert KMG._canon_device("cpu") == torch.device("cpu")
+
+    # 2. MuseAttnOp._get_rope keeps its existing RoPE table when queried with unindexed `cuda`
+    #    after `_ROPE_CACHE` has been overwritten by a larger table (exact Issue #192 step 4).
+    class _FakeCudaTensor:
+        def __init__(self, rows: int, dev: torch.device):
+            self.shape = (rows, 64)
+            self.device = dev
+
+    op = MuseAttnOp.__new__(MuseAttnOp)
+    op.rope_theta = 500000.0
+    op.D = 128
+    op._max_len = 131200
+    old_cos = _FakeCudaTensor(131200, c_unindexed)
+    old_sin = _FakeCudaTensor(131200, c_unindexed)
+    op._rope_cos = old_cos
+    op._rope_sin = old_sin
+    got_cos, got_sin = op._get_rope(torch.device("cuda"), 131200)
+    assert got_cos is old_cos and got_sin is old_sin, "unindexed cuda must not replace an existing sufficient RoPE table"
+
+    # 3. Replacing a CUDA entry in KMG._ROPE_CACHE retains the superseded pair in KMG._ROPE_RETIRED.
+    saved_cache = dict(KMG._ROPE_CACHE)
+    saved_retired = list(KMG._ROPE_RETIRED)
+    try:
+        if not torch.cuda.is_available():
+            # Exercise the CUDA retirement branch on CPU-only CI hosts via a fake CUDA entry.
+            key = (str(c_unindexed), 16, 12345.0)
+            old_pair = (_FakeCudaTensor(4096, c_unindexed), _FakeCudaTensor(4096, c_unindexed))
+            KMG._ROPE_CACHE[key] = old_pair
+            orig_arange = torch.arange
+
+            def _fake_arange(*args, **kwargs):
+                kwargs["device"] = torch.device("cpu")
+                return orig_arange(*args, **kwargs)
+
+            torch.arange = _fake_arange
+            try:
+                new_pair = KMG.rope_tables_f32(8192, 16, 12345.0, torch.device("cuda"))
+            finally:
+                torch.arange = orig_arange
+            assert new_pair[0].shape[0] >= 8192
+            assert old_pair in KMG._ROPE_RETIRED
+        else:
+            real_old = KMG.rope_tables_f32(4096, 16, 12346.0, torch.device("cuda"))
+            # Cache key must match across unindexed 'cuda' and explicit 'cuda:<idx>'.
+            same_pair = KMG.rope_tables_f32(4096, 16, 12346.0, c_unindexed)
+            assert same_pair[0] is real_old[0] and same_pair[1] is real_old[1]
+            new_pair = KMG.rope_tables_f32(8192, 16, 12346.0, torch.device("cuda"))
+            assert new_pair[0].shape[0] >= 8192
+            assert real_old in KMG._ROPE_RETIRED
+    finally:
+        KMG._ROPE_CACHE.clear()
+        KMG._ROPE_CACHE.update(saved_cache)
+        KMG._ROPE_RETIRED.clear()
+        KMG._ROPE_RETIRED.extend(saved_retired)
+
+    # 4. prewarm_side_slot_rope reads _shared_dflash2_head from out["engine"].loaded when out["w"] is None.
+    ensured = []
+
+    class _FakeHead:
+        def _ensure_rope(self, n: int):
+            ensured.append(n)
+
+    fake_loaded = type("Loaded", (), {"_shared_dflash2_head": _FakeHead()})()
+    fake_eng0 = type("Eng0", (), {"loaded": fake_loaded})()
+    fake_model = type("Model", (), {"ops": lambda self: [op]})()
+    fake_fn = type("RT", (), {"device": torch.device("cuda"), "model": fake_model})()
+    fake_e2 = type("Eng2", (), {"fn": fake_fn, "loaded": None})()
+    _cu.prewarm_side_slot_rope(fake_e2, {"engine": fake_eng0, "w": None}, 131072, MuseAttnOp)
+    assert op._rope_cos is old_cos and op._rope_sin is old_sin
+    assert ensured == [131072 + 64], ensured
+    return "Muse RoPE canonicalization, CUDA-graph table retention, and side-slot DFlash-2 prewarm verified"
+
+
 if __name__ == "__main__":
     from scriptmode import run
     run(globals())

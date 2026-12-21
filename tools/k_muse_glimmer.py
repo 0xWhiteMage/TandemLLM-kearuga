@@ -1555,17 +1555,32 @@ def sigmoid_mul_bf16(o: torch.Tensor, gate: torch.Tensor) -> torch.Tensor:
 
 # ------------------------------------------------------------------ RoPE Tables & Attention Entry Points
 _ROPE_CACHE: dict[tuple, tuple[torch.Tensor, torch.Tensor]] = {}
+# Retained CUDA RoPE tables superseded by a larger allocation so previously captured CUDA graphs
+# baking in raw device pointers never read freed/reused VRAM (Issue #192).
+_ROPE_RETIRED: list[tuple[torch.Tensor, torch.Tensor]] = []
+
+
+def _canon_device(device: torch.device | str) -> torch.device:
+    """Resolve unindexed `torch.device('cuda')` to concrete `cuda:<index>` for stable cache/device checks."""
+    dev = torch.device(device)
+    if dev.type == "cuda" and dev.index is None:
+        idx = torch.cuda.current_device() if torch.cuda.is_available() else 0
+        return torch.device("cuda", idx)
+    return dev
 
 
 def rope_tables_f32(max_len: int, head_dim: int, theta: float, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
     """Cached FP32 NeoX `(cos, sin)` tables `[cap, head_dim // 2]` matching `apply_neox_rope`."""
-    key = (str(device), int(head_dim), float(theta))
+    dev = _canon_device(device)
+    key = (str(dev), int(head_dim), float(theta))
     cur = _ROPE_CACHE.get(key)
     need = max(4096, int(max_len))
     if cur is None or cur[0].shape[0] < need:
+        if cur is not None and cur[0].device.type == "cuda":
+            _ROPE_RETIRED.append(cur)
         cap = max(need, cur[0].shape[0] * 2 if cur is not None else need)
-        inv_freq = 1.0 / (float(theta) ** (torch.arange(0, head_dim, 2, device=device, dtype=torch.float32) / head_dim))
-        pos = torch.arange(cap, device=device, dtype=torch.float32)
+        inv_freq = 1.0 / (float(theta) ** (torch.arange(0, head_dim, 2, device=dev, dtype=torch.float32) / head_dim))
+        pos = torch.arange(cap, device=dev, dtype=torch.float32)
         angles = pos[:, None] * inv_freq[None, :]
         cur = _ROPE_CACHE[key] = (angles.cos().contiguous(), angles.sin().contiguous())
     return cur
