@@ -78,12 +78,47 @@ def main(argv: list[str]) -> int:
     which = pair if argv[:1] == ["--pair"] else files
     if argv[:1] == ["--pair"]:
         argv = argv[1:]
-    if argv[:1] == ["--summary"] and len(argv) == 2:
-        return summary(argv[1], which())
-    if argv:
-        print(__doc__)
+    exclude: list[str] = []
+    only: list[str] = []
+    summary_path: str | None = None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--summary" and i + 1 < len(argv):
+            summary_path = argv[i + 1]
+            i += 2
+        elif a == "--exclude":
+            i += 1
+            while i < len(argv) and not argv[i].startswith("--"):
+                exclude.append(argv[i])
+                i += 1
+        elif a == "--only":
+            i += 1
+            while i < len(argv) and not argv[i].startswith("--"):
+                only.append(argv[i])
+                i += 1
+        else:
+            print(__doc__)
+            return 2
+    if exclude and only:
+        print("cannot combine --exclude and --only", file=sys.stderr)
         return 2
-    for rel in which():
+    want = which()
+    want_set = set(want)
+    for group_name, items in (("--exclude", exclude), ("--only", only)):
+        bad = [x for x in items if x not in want_set]
+        if bad:
+            print(f"{group_name} names unknown test file(s): {' '.join(bad)}", file=sys.stderr)
+            return 2
+    if exclude:
+        ex = set(exclude)
+        want = [f for f in want if f not in ex]
+    elif only:
+        on = set(only)
+        want = [f for f in want if f in on]
+    if summary_path is not None:
+        return summary(summary_path, want)
+    for rel in want:
         print(rel)
     return 0
 

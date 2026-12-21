@@ -48,6 +48,11 @@ jobs:
         env:
           PY: python
           SUITE_JOBS: "4"
+          SUITE_TIMEOUT: "900"
+          SUITE_EXCLUDE: "tests/test_k_mla_exact.py tests/test_lfm2_moe_stage.py"
+          OMP_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
         run: bash tools/engine_suite.sh results/suite
 
       - name: Keep the logs
@@ -55,5 +60,85 @@ jobs:
         uses: actions/upload-artifact@v4.4.3
         with:
           name: cpu-suite-logs
+          path: results/suite
+          retention-days: 7
+
+  cpu-mla-exact:
+    name: cpu mla exact
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4.2.2
+
+      - name: Set up Python
+        uses: actions/setup-python@v5.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the engine's packages (CPU builds)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.13.0 torchvision==0.28.0
+          python -m pip install numpy==2.3.5 safetensors==0.8.0 tokenizers==0.22.2 transformers==5.12.1 \
+            huggingface-hub==1.30.0 pyyaml==6.0.1 pillow==11.3.0 jinja2==3.1.6 regex==2026.9.3 \
+            pyarrow==25.0.1 triton==3.7.1 mistral-common==1.13.1 opencv-python-headless==5.1.0.95 fastapi httpx python-multipart==0.0.37 cryptography psutil pytest jsonschema zstandard
+
+      - name: Run the MLA exact CPU twin
+        env:
+          PY: python
+          SUITE_JOBS: "1"
+          SUITE_TIMEOUT: "2700"
+          SUITE_ONLY: "tests/test_k_mla_exact.py"
+          OMP_NUM_THREADS: "2"
+          MKL_NUM_THREADS: "2"
+          OPENBLAS_NUM_THREADS: "2"
+        run: bash tools/engine_suite.sh results/suite
+
+      - name: Keep the logs
+        if: failure()
+        uses: actions/upload-artifact@v4.4.3
+        with:
+          name: cpu-mla-exact-logs
+          path: results/suite
+          retention-days: 7
+
+  cpu-lfm2-stage:
+    name: cpu lfm2 stage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4.2.2
+
+      - name: Set up Python
+        uses: actions/setup-python@v5.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the engine's packages (CPU builds)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.13.0 torchvision==0.28.0
+          python -m pip install numpy==2.3.5 safetensors==0.8.0 tokenizers==0.22.2 transformers==5.12.1 \
+            huggingface-hub==1.30.0 pyyaml==6.0.1 pillow==11.3.0 jinja2==3.1.6 regex==2026.9.3 \
+            pyarrow==25.0.1 triton==3.7.1 mistral-common==1.13.1 opencv-python-headless==5.1.0.95 fastapi httpx python-multipart==0.0.37 cryptography psutil pytest jsonschema zstandard
+
+      - name: Run the LFM2 MoE stage CPU suite
+        env:
+          PY: python
+          SUITE_JOBS: "1"
+          SUITE_TIMEOUT: "2700"
+          SUITE_ONLY: "tests/test_lfm2_moe_stage.py"
+          OMP_NUM_THREADS: "2"
+          MKL_NUM_THREADS: "2"
+          OPENBLAS_NUM_THREADS: "2"
+        run: bash tools/engine_suite.sh results/suite
+
+      - name: Keep the logs
+        if: failure()
+        uses: actions/upload-artifact@v4.4.3
+        with:
+          name: cpu-lfm2-stage-logs
           path: results/suite
           retention-days: 7

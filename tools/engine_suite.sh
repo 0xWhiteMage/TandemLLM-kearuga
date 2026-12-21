@@ -14,11 +14,27 @@ mkdir -p "$1"
 OUT="$(cd "$1" && pwd)"
 PY="${PY:-python3}"
 JOBS="${SUITE_JOBS:-4}"
+TIMEOUT="${SUITE_TIMEOUT:-900}"
+if [ -z "${OMP_NUM_THREADS:-}" ]; then
+    if [ "$JOBS" -gt 1 ]; then
+        export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+    else
+        export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
+    fi
+fi
+FILTER=()
+if [ -n "${SUITE_ONLY:-}" ]; then
+    # shellcheck disable=SC2206
+    FILTER=(--only ${SUITE_ONLY})
+elif [ -n "${SUITE_EXCLUDE:-}" ]; then
+    # shellcheck disable=SC2206
+    FILTER=(--exclude ${SUITE_EXCLUDE})
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 mkdir -p "$OUT/logs"
-"$PY" tools/engine_tests.py > "$OUT/FILES"
+"$PY" tools/engine_tests.py ${FILTER[@]+"${FILTER[@]}"} > "$OUT/FILES"
 : > "$OUT/RESULT"
 env -u TANDEMAPP_SRC xargs -P "$JOBS" -I{} sh -c \
-    '"$0" tests/script_suite.py --all --timeout 900 --out "$1/logs" "$2" | tail -1 >> "$1/RESULT"' \
-    "$PY" "$OUT" {} < "$OUT/FILES"
-"$PY" tools/engine_tests.py --summary "$OUT/RESULT"
+    '"$0" tests/script_suite.py --all --timeout "$3" --out "$1/logs" "$2" | tail -1 >> "$1/RESULT"' \
+    "$PY" "$OUT" {} "$TIMEOUT" < "$OUT/FILES"
+"$PY" tools/engine_tests.py ${FILTER[@]+"${FILTER[@]}"} --summary "$OUT/RESULT"

@@ -116,7 +116,9 @@ def run_all(args: list) -> int:
         os.makedirs(out, exist_ok=True)
     # TANDEMAPP_SRC: the TandemApp checkout a pair test reads (tests/pairapp.py, tools/pair_suite.sh)
     env = {k: v for k, v in os.environ.items()
-           if k in ("HOME", "PATH", "LANG", "TMPDIR", "USER", realnode.OPT_IN, "TANDEMAPP_SRC")}
+           if k in ("HOME", "PATH", "LANG", "TMPDIR", "USER", realnode.OPT_IN, "TANDEMAPP_SRC",
+                    "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+                    "LINGSANTE_X_SHARD", "LINGSANTE_X_TWIN", "LINGSANTE_X_OUT")}
     env.update(PYTHONPATH=os.pathsep.join(p for p in (ROOT, os.environ.get("SUITE_PYTHONPATH")) if p),
                CUDA_VISIBLE_DEVICES="", TZ="Europe/Berlin", PYTHONDONTWRITEBYTECODE="1")
     bad, skipped, total = [], [], 0

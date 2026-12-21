@@ -53,7 +53,7 @@ def _yaml(path: str) -> dict:
 
 def test_the_ci_runs_the_engine_only():
     wf = _yaml(os.path.join(WF, "tests.yml"))
-    assert set(wf["jobs"]) == {"cpu"}, sorted(wf["jobs"])
+    assert set(wf["jobs"]) == {"cpu", "cpu-mla-exact", "cpu-lfm2-stage"}, sorted(wf["jobs"])
     assert wf["on"] == {"pull_request": "", "push": {"branches": ["main"]}}, wf["on"]
     assert wf["permissions"] == {"contents": "read"}
     assert not os.path.exists(os.path.join(WF, "dashboard-dist.yml"))
@@ -62,25 +62,42 @@ def test_the_ci_runs_the_engine_only():
     for gone in (r"\bapp/tests", "dashboard-dist", "download-artifact", "npm ", "TandemApp.git",
                  "TANDEMAPP_SRC", r"(?<!opencv-python-)headless"):
         assert not re.search(gone, text), gone
-    return "cpu only"
+    return "cpu + isolated mla-exact & lfm2-stage only"
 
 
 def test_the_cpu_job():
     wf = _yaml(os.path.join(WF, "tests.yml"))
-    steps = wf["jobs"]["cpu"]["steps"]
-    install = [s for s in steps if "pip install" in s.get("run", "")]
-    assert len(install) == 1 and "torch==" in install[0]["run"]
-    run = next(s for s in steps if "engine_suite.sh" in s.get("run", ""))
-    assert run["run"] == "bash tools/engine_suite.sh results/suite", run["run"]
-    assert set(run["env"]) == {"PY", "SUITE_JOBS"}
-    assert steps.index(install[0]) < steps.index(run)
-    keep = steps[-1]
-    assert keep["if"] == "failure()" and keep["uses"].startswith("actions/upload-artifact@")
-    assert keep["with"]["path"] == "results/suite"
-    for s in steps:
-        if "uses" in s:
-            assert re.fullmatch(r"[\w-]+/[\w-]+@v\d+\.\d+\.\d+", s["uses"]), s["uses"]
-    return f"{len(steps)} steps: install, the engine suite, the logs"
+    all_files = H.files()
+    covered: list[str] = []
+    for job_name, job in wf["jobs"].items():
+        steps = job["steps"]
+        install = [s for s in steps if "pip install" in s.get("run", "")]
+        assert len(install) == 1 and "torch==" in install[0]["run"], job_name
+        assert "python-multipart==" in install[0]["run"], job_name
+        run = next(s for s in steps if "engine_suite.sh" in s.get("run", ""))
+        assert run["run"] == "bash tools/engine_suite.sh results/suite", (job_name, run["run"])
+        env = run["env"]
+        assert {"PY", "SUITE_JOBS", "SUITE_TIMEOUT", "OMP_NUM_THREADS", "MKL_NUM_THREADS",
+                "OPENBLAS_NUM_THREADS"} <= set(env), (job_name, env)
+        assert steps.index(install[0]) < steps.index(run), job_name
+        keep = steps[-1]
+        assert keep["if"] == "failure()" and keep["uses"].startswith("actions/upload-artifact@"), job_name
+        assert keep["with"]["path"] == "results/suite", job_name
+        for s in steps:
+            if "uses" in s:
+                assert re.fullmatch(r"[\w-]+/[\w-]+@v\d+\.\d+\.\d+", s["uses"]), s["uses"]
+        if "SUITE_ONLY" in env:
+            part = env["SUITE_ONLY"].split()
+        elif "SUITE_EXCLUDE" in env:
+            ex = set(env["SUITE_EXCLUDE"].split())
+            part = [f for f in all_files if f not in ex]
+        else:
+            part = list(all_files)
+        covered.extend(part)
+    # Disjoint complete partition: every engine test file runs in exactly one CI job.
+    assert len(covered) == len(set(covered)), "duplicate test files across CI jobs"
+    assert sorted(covered) == sorted(all_files), sorted(set(covered) ^ set(all_files))
+    return f"{len(wf['jobs'])} jobs covering all {len(all_files)} engine files with zero gaps or duplicates"
 
 
 def test_no_ci_file_names_app_paths():
@@ -193,6 +210,15 @@ def test_the_suite_scripts():
         with open(os.path.join(out, "FILES")) as f:
             assert f.read().split() == ["tests/test_a.py", "tests/test_b.py"]
         assert p.stdout.splitlines()[-1] == "files=2 ok=2 fail=0 skipped=0 tests=2", p.stdout
+        # partitioned engine suite (--exclude / --only)
+        p_ex = _run("engine_suite.sh", t, "out_ex", SUITE_EXCLUDE="tests/test_b.py")
+        assert p_ex.returncode == 0, (p_ex.stdout, p_ex.stderr)
+        with open(os.path.join(d, "out_ex", "FILES")) as f:
+            assert f.read().split() == ["tests/test_a.py"]
+        p_on = _run("engine_suite.sh", t, "out_on", SUITE_ONLY="tests/test_b.py")
+        assert p_on.returncode == 0, (p_on.stdout, p_on.stderr)
+        with open(os.path.join(d, "out_on", "FILES")) as f:
+            assert f.read().split() == ["tests/test_b.py"]
         # the pair suite: refused without TandemApp, run with it
         p = _run("pair_suite.sh", t, os.path.join(d, "outp0"))
         assert p.returncode == 2 and "TANDEMAPP_SRC must name" in p.stderr, (p.returncode, p.stderr)
