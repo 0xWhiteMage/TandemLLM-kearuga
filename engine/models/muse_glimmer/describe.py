@@ -31,9 +31,11 @@ from engine.methods.ops.pick import Pick
 from engine.methods.passes.plan import Model, Site
 from engine.methods.serving import build
 from engine.models.adapter import Capabilities
+from engine.models.muse_glimmer import cuda_ops as _cu
 from engine.models.muse_glimmer import knobs as _knobs  # noqa: F401
 from engine.models.muse_glimmer import vision as MV
 from engine.models.muse_glimmer.config import MuseGlimmerConfig, load_muse_glimmer_config
+from engine.models.muse_glimmer.cuda_ops import MuseNVFP4Format
 from engine.models.muse_glimmer.exl3_format import MuseExl3Format
 from engine.models.muse_glimmer.names import (
     LoadedMuseGlimmer,
@@ -74,6 +76,7 @@ MODULES = (
     "engine/methods/passes/state.py",
     "engine/models/muse_glimmer/arch.py",
     "engine/models/muse_glimmer/config.py",
+    "engine/models/muse_glimmer/cuda_ops.py",
     "engine/models/muse_glimmer/describe.py",
     "engine/models/muse_glimmer/dflash2_graph.py",
     "engine/models/muse_glimmer/dflash2_head.py",
@@ -145,89 +148,7 @@ def apply_neox_rope(x: torch.Tensor, pos: torch.Tensor, theta: float) -> torch.T
     return torch.cat((x1 * cos - x2 * sin, x2 * cos + x1 * sin), dim=-1).to(x.dtype)
 
 
-# ------------------------------------------------------------------ ModelOpt NVFP4 Format
-class MuseNVFP4Format(Format):
-    """Strict ModelOpt NVFP4 format (`static_w4a4`, `dynamic_w4a4`, or `w4a16`) with exact row-invariant fallback."""
-
-    name = "muse_nvfp4"
-
-    def __init__(self, rows_max: int = BLOCK_ROWS):
-        self.rows_max = int(rows_max)
-
-    def handles(self, w) -> bool:
-        return isinstance(w, MuseNVFP4Weight)
-
-    def bind(self, w: MuseNVFP4Weight, regime: str, device=None, rows: int | None = None) -> Product:
-        dev = torch.device(device) if device is not None else w.device
-        fast_static = bool(
-            dev.type == "cuda"
-            and w.product == "static_w4a4"
-            and w.input_scale is not None
-            and w.w_s2.numel() == 1
-            and w.N % 128 == 0
-            and w.K % 128 == 0
-            and KMG._have_flashinfer_fp4()
-        )
-        fast_w4a16 = bool(
-            dev.type == "cuda"
-            and w.product == "w4a16"
-            and w.w_s2.numel() == 1
-            and w.K % 128 == 0
-            and KMG.HAVE_TRITON
-        )
-        if fast_static:
-            KMG.warmup_nvfp4_weight(w)
-
-            def run(x2: torch.Tensor, out: torch.Tensor | None = None, f32: bool = False):
-                y = KMG.nvfp4_static_w4a4(x2, w, out=None if f32 else out)
-                if f32:
-                    y = y.to(torch.float32)
-                    return y if out is None else out.copy_(y)
-                return y
-
-            launch_tag = "muse_nvfp4.fi_cutlass_w4a4"
-        elif fast_w4a16:
-            use_fp8_attn = bool(
-                regime == "chunk"
-                and not w.out_fp32
-                and w.N <= 16384
-                and os.environ.get("QWEN38_MUSE_NVFP4_FP8_ATTN", "1") != "0"
-            )
-            if use_fp8_attn:
-                PFP8.prepare_nvfp4_fp8_cache(w)
-
-                def run(x2: torch.Tensor, out: torch.Tensor | None = None, f32: bool = False):
-                    if not f32 and int(x2.shape[0]) >= 512:
-                        return PFP8.nvfp4_attn_prefill_fp8(x2, w, out=out)
-                    return KMG.nvfp4_w4a16(x2, w, out=out, f32=bool(f32 or w.out_fp32))
-
-                launch_tag = "muse_nvfp4.fp8_attn_prefill"
-            else:
-                def run(x2: torch.Tensor, out: torch.Tensor | None = None, f32: bool = False):
-                    return KMG.nvfp4_w4a16(x2, w, out=out, f32=bool(f32 or w.out_fp32))
-
-                launch_tag = "muse_nvfp4.sm121_w4a16"
-        else:
-            def run(x2: torch.Tensor, out: torch.Tensor | None = None, f32: bool = False):
-                y = w.matmul_ref(x2, mode=w.product, f32=bool(f32 or w.out_fp32))
-                return y if out is None else out.copy_(y)
-
-            launch_tag = f"muse_nvfp4.{w.product}_ref"
-
-        props = Props(True, "R", regime == "chunk")
-        return Product(
-            run,
-            props,
-            launches=(launch_tag,),
-            scalars={
-                "format": self.name,
-                "product": w.product,
-                "N": w.N,
-                "K": w.K,
-                "has_input_scale": w.input_scale is not None,
-                "out_fp32": bool(w.out_fp32),
-            },
-        )
+# ------------------------------------------------------------------ ModelOpt NVFP4 Format (in cuda_ops.py)
 
 
 # ------------------------------------------------------------------ Muse Glimmer Residual Seam
@@ -541,50 +462,11 @@ class MuseAttnOp(Op):
         return q, k, v, gate
 
     def _attend_rows_lane(self, p, qkvg_lane: torch.Tensor, *, write: bool) -> torch.Tensor:
+        fast = _cu.attend_rows_lane_cuda(self, p, qkvg_lane, write=write)
+        if fast is not None:
+            return fast
         d, st = p.d, p.state
         M = int(qkvg_lane.shape[0])
-        if qkvg_lane.is_cuda and KMG.HAVE_TRITON and qkvg_lane.dtype == torch.bfloat16:
-            qd = self.hq * self.D
-            gate = qkvg_lane[:, -qd:]
-            pos = d["pos"]
-            slot = d["slot"]
-            cos, sin = self._get_rope(qkvg_lane.device, st.cap + 64)
-            bufs = p.rb.setdefault("attn", {})
-            if self.window is not None:
-                W = self.window
-                sc = p.rb["scratch"]
-                bk, bv = sc[self.bk], sc[self.bv]
-                q = KMG.attn_prep_cuda(
-                    qkvg_lane, pos, slot, bk, bv,
-                    hq=self.hq, hk=self.hk, d=self.D,
-                    qk_eps=self.qk_eps, qk_scale=self.qk_scale,
-                    cos=cos, sin=sin, use_slot=False,
-                )
-                gated = KMG.attn_rows_cuda(
-                    q, gate, st[self.k], st[self.v], bk, bv,
-                    d["ctl"], d["anc"], KMG.SWA_NS, window=W, bufs=bufs,
-                )
-                if write:
-                    slot_l = slot.to(torch.long)
-                    dst = slot_l % W
-                    st[self.k].index_copy_(1, dst, bk[:, :M, :])
-                    st[self.v].index_copy_(1, dst, bv[:, :M, :])
-                    st[self.wpos].index_copy_(0, dst, slot_l + 1)
-                return gated
-            kc, vc = st[self.k], st[self.v]
-            q = KMG.attn_prep_cuda(
-                qkvg_lane, pos, slot, kc, vc,
-                hq=self.hq, hk=self.hk, d=self.D,
-                qk_eps=self.qk_eps, qk_scale=self.qk_scale,
-                cos=cos, sin=sin, use_slot=True,
-            )
-            ns = p.cls.get(self.cls_key) if getattr(p, "cls", None) else None
-            if ns is None:
-                ns = KMG.class_of(st.length + M, st.cap)
-            return KMG.attn_rows_cuda(
-                q, gate, kc, vc, None, None,
-                d["ctl"], d["anc"], int(ns), window=None, bufs=bufs,
-            )
 
         pos = d["pos"].to(torch.long)
         q, k, v, gate = self._split_prep(qkvg_lane, pos)
@@ -671,52 +553,16 @@ class MuseAttnOp(Op):
                 out[m] = torch.matmul(pr_m, vall).squeeze(1).to(q.dtype)
 
         o_flat = out.reshape(M, self.hq * self.D)
-        if o_flat.is_cuda:
-            return (o_flat.float() * torch.sigmoid(gate.float())).to(o_flat.dtype)
-        return torch.cat(
-            [(o_flat[i:i + 1].float() * torch.sigmoid(gate[i:i + 1].float())).to(o_flat.dtype) for i in range(M)],
-            dim=0,
-        )
+        return _cu.apply_gate(o_flat, gate)
 
     def _attend_chunk_lane(self, p, qkvg_lane: torch.Tensor, snap=None) -> torch.Tensor:
         d, st = p.d, p.state
         T = int(qkvg_lane.shape[0])
         start = getattr(p, "start", None)
         L = int(st.length if start is None else start)
-        if qkvg_lane.is_cuda and KMG.HAVE_TRITON and qkvg_lane.dtype == torch.bfloat16:
-            qd = self.hq * self.D
-            gate = qkvg_lane[:, -qd:]
-            pos = d["pos"]
-            slot = d["slot"]
-            cos, sin = self._get_rope(qkvg_lane.device, max(st.cap + 64, L + T + 64))
-            if self.window is not None:
-                W = self.window
-                k_new = torch.empty((self.hk, T, self.D), dtype=self.dtype, device=qkvg_lane.device)
-                v_new = torch.empty_like(k_new)
-                q = KMG.attn_prep_cuda(
-                    qkvg_lane, pos, slot, k_new, v_new,
-                    hq=self.hq, hk=self.hk, d=self.D,
-                    qk_eps=self.qk_eps, qk_scale=self.qk_scale,
-                    cos=cos, sin=sin, use_slot=False,
-                )
-                gated = KMG.attn_swa_chunk_cuda(q, gate, st[self.k], st[self.v], k_new, v_new, L, window=W)
-                keep = min(T, W)
-                tail_slot = slot[T - keep:].to(torch.long)
-                tail_ring = tail_slot % W
-                st[self.k].index_copy_(1, tail_ring, k_new[:, T - keep:, :])
-                st[self.v].index_copy_(1, tail_ring, v_new[:, T - keep:, :])
-                st[self.wpos].index_copy_(0, tail_ring, tail_slot + 1)
-                if snap is not None:
-                    snap(p, (self.k, self.v, self.wpos), st)
-                return gated
-            kc, vc = st[self.k], st[self.v]
-            q = KMG.attn_prep_cuda(
-                qkvg_lane, pos, slot, kc, vc,
-                hq=self.hq, hk=self.hk, d=self.D,
-                qk_eps=self.qk_eps, qk_scale=self.qk_scale,
-                cos=cos, sin=sin, use_slot=True,
-            )
-            return KMG.attn_global_chunk_cuda(q, gate, kc, vc, L, T)
+        fast = _cu.attend_chunk_lane_cuda(self, p, qkvg_lane, L, snap=snap)
+        if fast is not None:
+            return fast
 
         pos = d["pos"].to(torch.long)
         slot = d["slot"].to(torch.long)
@@ -792,98 +638,11 @@ class MuseAttnOp(Op):
             out = o_sdpa.squeeze(0).transpose(0, 1).to(q.dtype)
 
         o_flat = out.reshape(T, self.hq * self.D)
-        if o_flat.is_cuda:
-            return (o_flat.float() * torch.sigmoid(gate.float())).to(o_flat.dtype)
-        return torch.cat(
-            [(o_flat[i:i + 1].float() * torch.sigmoid(gate[i:i + 1].float())).to(o_flat.dtype) for i in range(T)],
-            dim=0,
-        )
+        return _cu.apply_gate(o_flat, gate)
 
     def _attend_rows_multi(self, parts: list, qkvg: torch.Tensor) -> torch.Tensor | None:
         """Packed 3-launch multi-lane target attention (`1,248 -> 156` launches at C8, bit-identical)."""
-        if not (qkvg.is_cuda and KMG.HAVE_TRITON and qkvg.dtype == torch.bfloat16):
-            return None
-        dev = qkvg.device
-        has_blk = self.window is not None
-        D = self.D
-        na0 = int(parts[0].d["anc"].shape[1])
-        G = 8 if (self.hq // self.hk) >= 8 else 4
-        max_cap = 0
-        eff_ns = KMG.SWA_NS if has_blk else 1
-        sig_items = []
-        desc_rows = []
-        row_lanes = []
-        row_locals = []
-        rg_lanes = []
-        rg_r0s = []
-
-        for b, p in enumerate(parts):
-            d, st = p.d, p.state
-            kc, vc = st[self.k], st[self.v]
-            if has_blk:
-                sc = p.rb["scratch"]
-                kb, vb = sc[self.bk], sc[self.bv]
-                kdst, vdst = kb, vb
-            else:
-                kb, vb = kc, vc
-                kdst, vdst = kc, vc
-                ns_b = p.cls.get(self.cls_key) if getattr(p, "cls", None) else None
-                if ns_b is None:
-                    ns_b = KMG.class_of(st.length + p.M, st.cap)
-                if int(ns_b) > eff_ns:
-                    eff_ns = int(ns_b)
-            if (kc.stride(1) != D or kc.stride(2) != 1 or vc.stride(1) != D or vc.stride(2) != 1
-                    or kb.stride(1) != D or kb.stride(2) != 1 or vb.stride(1) != D or vb.stride(2) != 1
-                    or int(d["anc"].shape[1]) != na0):
-                return None
-            if st.cap > max_cap:
-                max_cap = int(st.cap)
-            row0 = int(p.sl.start)
-            M_b = int(p.M)
-            row_tup = (
-                row0, M_b,
-                int(d["pos"].data_ptr()), int(d["slot"].data_ptr()),
-                int(kc.data_ptr()), int(vc.data_ptr()),
-                int(kb.data_ptr()), int(vb.data_ptr()),
-                int(d["ctl"].data_ptr()), int(d["anc"].data_ptr()),
-                int(kc.stride(0)), int(vc.stride(0)),
-                int(kb.stride(0)), int(vb.stride(0)),
-                int(d["ctl"].stride(0)), int(d["anc"].stride(0)),
-                int(kdst.data_ptr()), int(vdst.data_ptr()),
-            )
-            sig_items.append(row_tup)
-            desc_rows.append(row_tup)
-            for r in range(M_b):
-                row_lanes.append(b)
-                row_locals.append(r)
-            for r0 in range(0, M_b, G):
-                rg_lanes.append(b)
-                rg_r0s.append(r0)
-
-        sig = tuple(sig_items)
-        cached = self._multi_desc_cache.get(sig)
-        if cached is None:
-            if torch.cuda.is_current_stream_capturing():
-                return None
-            cached = (
-                torch.tensor(row_lanes, dtype=torch.int32, device=dev),
-                torch.tensor(row_locals, dtype=torch.int32, device=dev),
-                torch.tensor(rg_lanes, dtype=torch.int32, device=dev),
-                torch.tensor(rg_r0s, dtype=torch.int32, device=dev),
-                torch.tensor(desc_rows, dtype=torch.int64, device=dev),
-            )
-            if len(self._multi_desc_cache) >= 256:
-                self._multi_desc_cache.pop(next(iter(self._multi_desc_cache)))
-            self._multi_desc_cache[sig] = cached
-        row_lane_t, row_local_t, rg_lane_t, rg_r0_t, desc_t = cached
-        cos, sin = self._get_rope(dev, max_cap + 64)
-        bufs = _SHARED_MULTI_ATTN_BUFS.setdefault(str(dev), {})
-        return KMG.attn_multi_rows_cuda(
-            qkvg, row_lane_t, row_local_t, rg_lane_t, rg_r0_t, desc_t,
-            hq=self.hq, hk=self.hk, d=D,
-            qk_eps=self.qk_eps, qk_scale=self.qk_scale,
-            cos=cos, sin=sin, window=self.window, ns=eff_ns, na=na0, bufs=bufs,
-        )
+        return _cu.attend_rows_multi_cuda(self, parts, qkvg, _SHARED_MULTI_ATTN_BUFS)
 
     def bind(self, regime: str, device=None, rows: int | None = None) -> list[Step]:
         check_regime(regime)
@@ -946,16 +705,7 @@ class MuseMLPOp(Op):
         dev = torch.device(device) if device is not None else None
         gu_w = self.gate_up.w if not self.gate_up.parts else None
         down_w = self.down_proj.w if not self.down_proj.parts else None
-        use_fused_silu_fp4 = bool(
-            dev is not None
-            and dev.type == "cuda"
-            and isinstance(down_w, MuseNVFP4Weight)
-            and down_w.product == "static_w4a4"
-            and down_w.input_scale is not None
-            and down_w.w_s2.numel() == 1
-            and down_w.N % 128 == 0
-            and KMG._have_flashinfer_silu_fp4()
-        )
+        use_fused_silu_fp4 = _cu.use_fused_silu_fp4(dev, down_w)
         use_fused_silu_exl3 = bool(
             not use_fused_silu_fp4
             and dev is not None
@@ -986,7 +736,7 @@ class MuseMLPOp(Op):
             from tools import exl3_linear as _X
             from tools import exl3_slab_gemm as _SG
             use_fp8_down = bool(
-                regime == "chunk" and os.environ.get("QWEN38_MUSE_EXL3_FP8_PREFILL", "1") != "0"
+                regime == "chunk" and _S.get("MUSE_EXL3_FP8_PREFILL") != "0"
             )
             use_fp8_bridge = bool(
                 use_fp8_down
@@ -1055,15 +805,7 @@ class MuseHeadOp(Op):
         check_regime(regime)
         p = self.product(regime, device, rows)
         dev = torch.device(device) if device is not None else (self.w.device if hasattr(self.w, "device") else None)
-        fused_nvfp4 = bool(
-            dev is not None
-            and dev.type == "cuda"
-            and isinstance(self.w, MuseNVFP4Weight)
-            and self.w.w_s2.numel() == 1
-            and self.w.N == self.vocab_size
-            and self.w.K % 128 == 0
-            and KMG.HAVE_TRITON
-        )
+        fused_nvfp4 = _cu.use_fused_nvfp4_head(dev, self.w, self.vocab_size)
         fused_exl3 = bool(
             not fused_nvfp4
             and dev is not None
@@ -1080,8 +822,9 @@ class MuseHeadOp(Op):
             w, vcut, mult, softcap = self.w, self.vocab_size, self.mult, self.softcap
 
             def run(ctx, n, out=None):
-                if n.is_cuda and n.dtype == torch.bfloat16 and int(n.shape[0]) <= BLOCK_ROWS:
-                    return KEX.muse_exl3_rows(n, w, out=out, f32=True, v_cut=vcut, mult=mult, softcap=softcap)
+                fast = _cu.try_exl3_head_rows(n, w, out, vcut, mult, softcap, BLOCK_ROWS)
+                if fast is not None:
+                    return fast
                 lg = self._transform(p(n, None, True))
                 return lg if out is None else out.copy_(lg)
         else:
@@ -1188,8 +931,7 @@ def describe(
             dtype=dt,
         )
         attn._max_len = max(32768, int(max_len) + 128)
-        if dev.type == "cuda" and theta > 0.0:
-            attn._get_rope(dev, attn._max_len)
+        _cu.prewarm_attn_rope(attn, dev)
         mlp = MuseMLPOp(
             li,
             _lin(W[ml + "gate_up"], fmts, label=f"L{li}.gate_up"),
@@ -1323,102 +1065,7 @@ FAMILY = build.Family(
 
 def _make_muse_fast_commit_fn(rt):
     """Build a 1-launch SM121a CUDA fast commit across all 39 SWA layers + moved Global layers + 5-tap TapSink."""
-    attn_ops = [op for op in rt.model.ops() if isinstance(op, MuseAttnOp)]
-    swa_ops = [a for a in attn_ops if a.window is not None]
-    glb_ops = [a for a in attn_ops if a.window is None]
-    if not swa_ops:
-        return None
-    W = int(swa_ops[0].window)
-    Hk, D = int(swa_ops[0].hk), int(swa_ops[0].D)
-    if (D & 7) != 0 or any(int(a.window) != W or int(a.hk) != Hk or int(a.D) != D for a in swa_ops):
-        return None
-    if any(int(a.hk) != Hk or int(a.D) != D for a in glb_ops):
-        return None
-
-    desc_cache: dict = {}
-    stage_cache: dict = {}
-
-    def fast_commit(st, path: list) -> bool:
-        if st.block is None or rt.parked(st):
-            return False
-        _tokens, parents, _paths, rbkey = st.block
-        p_list = [int(r) for r in path]
-        if p_list and (p_list[0] != 0 or any(parents[b] != a for a, b in zip(p_list, p_list[1:]))):
-            raise ValueError(f"{p_list} is not a root path of the last block")
-        n = len(p_list)
-        if n == 0:
-            return True
-        moved = any(p_list[j] != j for j in range(n))
-        kr0 = st[swa_ops[0].k]
-        if not (kr0.is_cuda and kr0.dtype == torch.bfloat16 and KMG._have_sm121_e2m1()):
-            return False
-        rb = rt._rb.get(rbkey)
-        if rb is None or "scratch" not in rb:
-            return False
-        sc = rb["scratch"]
-        dev = kr0.device
-        sink = getattr(st, "tap_sink", None)
-        tap_sig = (
-            (sink.ring.data_ptr(), sink.scratch.data_ptr(), sink.pos.data_ptr(), sink.num_taps, sink.cap, sink.hidden_size)
-            if (sink is not None and sink.ring.is_cuda and sink.ring.dtype == torch.bfloat16 and (sink.hidden_size & 7) == 0)
-            else None
-        )
-        ckey = (id(st), rbkey)
-        desc = desc_cache.get(ckey)
-        sig = (
-            kr0.data_ptr(),
-            sc[swa_ops[0].bk].data_ptr(),
-            st[glb_ops[0].k].data_ptr() if glb_ops else 0,
-            st[glb_ops[0].k].stride(0) if glb_ops else 0,
-            tap_sig,
-        )
-        if desc is None or desc["sig"] != sig:
-            i64 = lambda vals: torch.tensor(vals, dtype=torch.int64, device=dev)
-            desc = {
-                "sig": sig,
-                "bk_rows": int(sc[swa_ops[0].bk].shape[1]),
-                "kr": i64([st[a.k].data_ptr() for a in swa_ops]),
-                "vr": i64([st[a.v].data_ptr() for a in swa_ops]),
-                "bk": i64([sc[a.bk].data_ptr() for a in swa_ops]),
-                "bv": i64([sc[a.bv].data_ptr() for a in swa_ops]),
-                "wp": i64([st[a.wpos].data_ptr() for a in swa_ops]),
-                "gk": i64([st[a.k].data_ptr() for a in glb_ops]) if glb_ops else i64([]),
-                "gv": i64([st[a.v].data_ptr() for a in glb_ops]) if glb_ops else i64([]),
-                "gsh": i64([st[a.k].stride(0) for a in glb_ops]) if glb_ops else i64([]),
-                "tap": tap_sig or (0, 0, 0, 0, 1, 0),
-            }
-            if len(desc_cache) >= 256:
-                desc_cache.pop(next(iter(desc_cache)))
-            desc_cache[ckey] = desc
-
-        sb = stage_cache.get(n)
-        if sb is None:
-            hbuf = torch.zeros(3 * n, dtype=torch.int64, pin_memory=True)
-            dbuf = torch.zeros(3 * n, dtype=torch.int64, device=dev)
-            ev = torch.cuda.Event()
-            ev.record()
-            sb = stage_cache[n] = (hbuf, dbuf, ev)
-        hbuf, dbuf, ev = sb
-        ev.synchronize()
-        L = int(st.length)
-        hv = hbuf.numpy()
-        hv[:n] = p_list
-        hv[n:2 * n] = [L + r for r in p_list]
-        hv[2 * n:3 * n] = range(L, L + n)
-        dbuf.copy_(hbuf, non_blocking=True)
-        ev.record()
-        tr_p, tsc_p, tp_p, n_taps, tap_cap, tap_H = desc["tap"]
-        KMG.commit_muse_all_cuda(
-            desc["kr"], desc["vr"], desc["bk"], desc["bv"], desc["wp"],
-            desc["gk"], desc["gv"], desc["gsh"],
-            tr_p, tsc_p, tp_p,
-            dbuf[:n], dbuf[n:2 * n], dbuf[2 * n:3 * n],
-            Hk, W, desc["bk_rows"], D, n_taps, tap_cap, tap_H, moved,
-        )
-        st.length += n
-        return True
-
-    return fast_commit
+    return _cu.make_muse_fast_commit_fn(rt, MuseAttnOp)
 
 
 def serve(a, ctx) -> dict:
@@ -1443,15 +1090,7 @@ def serve(a, ctx) -> dict:
             drafter0.cut.frozen = True
     if eng is not None:
         rt = getattr(eng, "fn", None)
-        if rt is not None and rt.device.type == "cuda" and _graphs_enabled():
-            rt._joint_graphs = True
-            rt._joint_policy = {
-                "max_rows": BLOCK_ROWS,
-                "shares": {2: 16, 3: 16, 4: 16, 5: 12, 6: 10, 7: 9, 8: 8},
-            }
-            fc = _make_muse_fast_commit_fn(rt)
-            if fc is not None:
-                rt._fast_commit_fn = fc
+        _cu.configure_cuda_serving(rt, BLOCK_ROWS, _graphs_enabled(), MuseAttnOp)
         lane_plain_on = _S.get("MUSE_LANE_PLAIN") == "1"
         eng.lane_plain = lane_plain_on
         orig_side_slot = eng.side_slot
@@ -1460,18 +1099,7 @@ def serve(a, ctx) -> dict:
             e2, d2 = orig_side_slot(max_len, drafter0)
             e2.lane_plain = lane_plain_on
             # Ensure target & DFlash-2 RoPE tables cover side slots that exceed slot 0's initial cap (up to 1M+).
-            need_rope = max(32768, int(max_len) + 128)
-            dev_t = getattr(getattr(e2, "fn", None), "device", None)
-            if dev_t is not None and dev_t.type == "cuda":
-                rt2 = getattr(e2, "fn", None)
-                if rt2 is not None and getattr(rt2, "model", None) is not None:
-                    for op in rt2.model.ops():
-                        if isinstance(op, MuseAttnOp) and op.rope_theta > 0.0:
-                            op._max_len = max(op._max_len, need_rope)
-                            op._get_rope(dev_t, op._max_len)
-                dhead = getattr(out.get("w"), "_shared_dflash2_head", None)
-                if dhead is not None:
-                    dhead._ensure_rope(int(max_len) + 64)
+            _cu.prewarm_side_slot_rope(e2, out, max_len, MuseAttnOp)
             if has_dflash2 and d2 is not None and getattr(d2, "cut", None) is not None:
                 d2.cut.frozen = True
             return e2, d2

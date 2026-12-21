@@ -841,3 +841,8 @@ def test_gpu_direct_compressed_fp8_moe_poisoned_tail_1856_1920():
     y_bad = bad_bank.moe_relu2_chunk_bf16(x, ids)
     assert torch.isfinite(y_bad).all(), "Poisoned tail leaked NaN/Inf!"
     assert torch.equal(y_clean, y_bad), "Poisoned tail [1856..1920) bled into routed MoE output!"
+
+
+if __name__ == "__main__":
+    from scriptmode import run_pytest
+    run_pytest(__file__)

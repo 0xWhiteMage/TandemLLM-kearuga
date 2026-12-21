@@ -319,6 +319,8 @@ def test_every_capture_in_the_engine_and_the_server_holds_the_lock():
                              "engine/models/lfm2_moe/engine.py"] * 4 + [
                              # MiniCPM5-MoE: lone + packed DSpark draft (dspark_head.py)
                              "engine/models/minicpm5_moe/dspark_head.py"] * 2 + [
+                             # Muse Glimmer 1.5: context feed + packed proposal DFlash-2 draft (dflash2_graph.py)
+                             "engine/models/muse_glimmer/dflash2_graph.py"] * 2 + [
                              "engine/models/nemotron_h/engine.py"] * 4 + [
                              "engine/models/qwen3_5/joint_graphs.py"] + [
                              "engine/models/qwen4_moe/dflash2_head.py"] * 2 + [
@@ -375,6 +377,78 @@ def test_the_drafters_capture_runs_with_the_lock_held():
             setattr(torch.cuda, k, v)
     assert seen == [("capture", True), ("replay", False), ("replay", False)], seen
     assert not capture_lock.LOCK._is_owned()
+
+
+def test_muse_dflash2_graph_cache_holds_lock_and_restores_on_failure():
+    from engine.models.muse_glimmer.dflash2_graph import DFlash2GraphCache
+
+    seen = []
+
+    class Graph:
+        def replay(self):
+            seen.append(("replay", capture_lock.LOCK._is_owned(), capture_lock.LOCK._depth))
+
+    class Capture:
+        def __init__(self, g, stream=None, pool=None):
+            pass
+
+        def __enter__(self):
+            seen.append(("capture", capture_lock.LOCK._is_owned(), capture_lock.LOCK._depth))
+            if fail[0]:
+                raise RuntimeError("injected capture failure")
+
+        def __exit__(self, *exc):
+            return False
+
+    class Stream:
+        def wait_stream(self, other):
+            pass
+
+    class On:
+        def __init__(self, stream):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    fail = [False]
+    saved = {k: getattr(torch.cuda, k) for k in ("graph", "CUDAGraph", "stream", "current_stream", "synchronize")}
+    torch.cuda.graph, torch.cuda.CUDAGraph = Capture, Graph
+    torch.cuda.stream, torch.cuda.current_stream = On, lambda dev=None: Stream()
+    torch.cuda.synchronize = lambda dev=None: None
+    try:
+        head = types.SimpleNamespace(
+            device=torch.device("cpu"),
+            dtype=torch.bfloat16,
+            cfg=types.SimpleNamespace(hidden_size=4, block_size=2, mask_token_id=0),
+            _feed_body_pooled=lambda *a, **k: None,
+            _propose_core_pooled=lambda *a, **k: (torch.zeros(1), torch.zeros(1), torch.zeros(1), torch.zeros(1)),
+        )
+        gc = DFlash2GraphCache(head)
+        gc._stream = Stream()
+        gc._pool = object()
+        gc.run_feed(torch.zeros((1, 20), dtype=torch.bfloat16), torch.zeros((1,), dtype=torch.long),
+                    torch.zeros((1,), dtype=torch.int32), torch.zeros((1,), dtype=torch.long))
+        gc.run_propose(torch.zeros((1,), dtype=torch.long), [0], [0], [0], slots=1)
+        fail[0] = True
+        raised = False
+        try:
+            gc._build_feed_graph(2)
+        except RuntimeError as exc:
+            raised = "injected capture failure" in str(exc)
+        assert raised
+    finally:
+        for k, v in saved.items():
+            setattr(torch.cuda, k, v)
+    assert seen == [
+        ("capture", True, 1), ("replay", False, 0),
+        ("capture", True, 1), ("replay", False, 0),
+        ("capture", True, 1),
+    ], seen
+    assert not capture_lock.LOCK._is_owned() and capture_lock.LOCK._depth == 0
 
 
 def test_a_capture_stream_has_one_owner_at_a_time():

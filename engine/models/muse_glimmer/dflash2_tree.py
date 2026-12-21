@@ -16,12 +16,20 @@ plus an exact pure-PyTorch CPU/fallback implementation:
 
 from __future__ import annotations
 
-import os
 from typing import Sequence
 
 import torch
 
+from engine.settings import SETTINGS as _S
 from engine.tree import DraftTree
+
+
+def _branch(parent: int, next_node: int, length: int, depth: int = 0) -> list[tuple[int, int]]:
+    """Build a contiguous DFS branch of `length` edges hanging off `parent` at `depth`."""
+    edges = [(int(parent), int(depth))]
+    for step in range(1, int(length)):
+        edges.append((int(next_node) + step - 1, int(depth) + step))
+    return edges
 
 
 def _dfs_spec(edges: Sequence[tuple[int, int]]) -> tuple[tuple[int, int], ...]:
@@ -60,11 +68,11 @@ MUSE_TREE_SPECS: dict[str, tuple[tuple[int, int], ...]] = {
     ),
     "tree16_11_4": _dfs_spec(
         [(i, i) for i in range(11)]
-        + [(0, 0), (12, 1), (13, 2), (14, 3)]
+        + _branch(0, 12, 4)
     ),
     "tree16_11_3_1": _dfs_spec(
         [(i, i) for i in range(11)]
-        + [(0, 0), (12, 1), (13, 2)]
+        + _branch(0, 12, 3)
         + [(0, 0)]
     ),
     "tree16_10_4_1": _dfs_spec(
@@ -80,7 +88,7 @@ MUSE_TREE_SPECS: dict[str, tuple[tuple[int, int], ...]] = {
     "tree16_10_3_1_d1": _dfs_spec(
         [(i, i) for i in range(10)]
         + [(1, 1)]
-        + [(0, 0), (12, 1), (13, 2)]
+        + _branch(0, 12, 3)
         + [(0, 0)]
     ),
     "tree16_9_4_2": _dfs_spec(
@@ -97,7 +105,7 @@ MUSE_TREE_SPECS: dict[str, tuple[tuple[int, int], ...]] = {
     "tree16_9_3_1_d12": _dfs_spec(
         [(i, i) for i in range(9)]
         + [(1, 1), (10, 2)]
-        + [(0, 0), (12, 1), (13, 2)]
+        + _branch(0, 12, 3)
         + [(0, 0)]
     ),
     "tree16_8_4_2_1": _dfs_spec(
@@ -156,7 +164,7 @@ _TREE_DEV_CACHE: dict[tuple[str, str], tuple[torch.Tensor, torch.Tensor, list[in
 
 def tree_spec_for_lanes(lanes: int) -> str:
     """Resolve tree topology name for `lanes` concurrent requests (`QWEN38_MUSE_DFLASH_TREE` override)."""
-    raw = os.environ.get("QWEN38_MUSE_DFLASH_TREE", "auto").strip()
+    raw = (_S.get("MUSE_DFLASH_TREE") or "auto").strip()
     b = max(1, int(lanes))
     if raw and raw not in ("auto", "1"):
         if raw == "0" or raw == "chain":

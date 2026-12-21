@@ -1026,3 +1026,8 @@ def test_cuda_cascade3_router_gemv_and_topk_adversarial_ties_and_invariance():
     assert torch.equal(id_f[0], id_1[0]) and torch.equal(wt_f[0], wt_1[0])
     id_s, wt_s = C3K.router_topk_renorm_cuda(C3K.router_gemv_cuda(x16, w128, apply_sigmoid=False), b128, 6, apply_sigmoid=True)
     assert torch.equal(id_f, id_s) and torch.equal(wt_f, wt_s)
+
+
+if __name__ == "__main__":
+    from scriptmode import run_pytest
+    run_pytest(__file__)

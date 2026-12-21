@@ -169,49 +169,34 @@ def describe(
     fp8_moe_prefill: bool | None = None,
 ) -> Model:
     """Build declarative `passes.plan.Model` for Cascade-3 (`M` Mamba-2, `*` NoPE GQA, `E` ReLU^2 MoE)."""
+    from engine.models.cascade3 import kernels as C3K
+
     dev = torch.device(device)
-    is_cuda = dev.type == "cuda"
     W = loaded.W
     dt = W["embeddings.weight"].dtype
     use_exact_chunk = (_S.get("CASCADE3_EXACT_CHUNK") == "1") if exact_chunk is None else bool(exact_chunk)
-    sm121_on = is_cuda and (_S.get("CASCADE3_SM121_KERNELS") != "0")
-    mamba_bf16_bmm = _S.get("CASCADE3_MAMBA_BF16_BMM") != "0"
-    fp8_prefill_on = is_cuda and (_S.get("CASCADE3_FP8_PREFILL") != "0")
     fp8_dense_skip = parse_fp8_dense_skip(_S.get("CASCADE3_FP8_DENSE_SKIP") or "")
-    fp8_moe_on = (
-        (is_cuda and (_S.get("CASCADE3_FP8_MOE_PREFILL") != "0"))
-        if fp8_moe_prefill is None
-        else (is_cuda and bool(fp8_moe_prefill))
+    is_cuda, sm121_on, fp8_prefill_on, fp8_moe_on, mamba_kernels, attn_kernels, exl3_kernels = (
+        C3K.resolve_backend_kernels(
+            cfg,
+            loaded,
+            dev,
+            max_len,
+            BLOCK_ROWS,
+            sm121_flag=_S.get("CASCADE3_SM121_KERNELS") != "0",
+            mamba_bf16_bmm=_S.get("CASCADE3_MAMBA_BF16_BMM") != "0",
+            fp8_prefill_flag=_S.get("CASCADE3_FP8_PREFILL") != "0",
+            fp8_dense_skip=fp8_dense_skip,
+            fp8_dense_skip_all=_FP8_DENSE_SKIP_TAGS,
+            fp8_moe_prefill=fp8_moe_prefill,
+            fp8_moe_flag=_S.get("CASCADE3_FP8_MOE_PREFILL") != "0",
+            dense_fp8_cache_on=_S.get("CASCADE3_DENSE_FP8_CACHE") != "0",
+            mamba_kernels=mamba_kernels,
+            attn_kernels=attn_kernels,
+            exl3_kernels=exl3_kernels,
+            make_exl3_kernels_fn=make_exl3_kernels,
+        )
     )
-    dense_fp8_cache_on = _S.get("CASCADE3_DENSE_FP8_CACHE") != "0"
-
-    if mamba_kernels is None and sm121_on:
-        from tools.k_mamba2_sm121 import Mamba2SM121Kernels
-
-        # Single shared instance across all 23 Mamba-2 layers (required by MixMamba2.commit_layers_multi).
-        mamba_kernels = Mamba2SM121Kernels(n_groups=cfg.n_groups, bf16_bmm=mamba_bf16_bmm)
-    if attn_kernels is None and sm121_on:
-        from tools.k_nope_gqa import NoPEGQAKernels
-
-        # Single shared instance + bounded preallocated split-K workspace across all 6 attention layers.
-        # Pass the concrete tensor device (`cuda:0`, not indexless `cuda`) so init & runtime share one key.
-        ws_dev = W["embeddings.weight"].device if W["embeddings.weight"].is_cuda else dev
-        attn_kernels = NoPEGQAKernels(
-            hq=cfg.num_attention_heads,
-            hk=cfg.num_key_value_heads,
-            d=cfg.head_dim,
-            max_rows=BLOCK_ROWS,
-            max_len=max_len,
-            device=ws_dev,
-        )
-    if exl3_kernels is None and (sm121_on or fp8_prefill_on):
-        # Single shared EXL3 kernel bundle + DenseFP8Cache across all 52 layers.
-        any_fp8_dense = fp8_prefill_on and (fp8_dense_skip != _FP8_DENSE_SKIP_TAGS)
-        exl3_kernels = make_exl3_kernels(
-            sm121_rows=sm121_on,
-            fp8_prefill=any_fp8_dense,
-            dense_fp8_cache=(dense_fp8_cache_on and any_fp8_dense),
-        )
     loaded._exl3_kernels = exl3_kernels
     loaded._attn_kernels = attn_kernels
     loaded._fp8_dense_skip = fp8_dense_skip
@@ -391,56 +376,9 @@ def _prefill_window_setting() -> int:
 
 def _cascade3_precapture(srv, drafter) -> None:
     """Prewarm DenseFP8Cache (dense projections only) and pre-capture C1 `{1, 2, 4, 8, 16}` graphs."""
-    rt = srv.fn
-    if rt.device.type != "cuda":
-        return
-    loaded = getattr(srv, "loaded", None)
-    exl3_k = getattr(loaded, "_exl3_kernels", None) if loaded is not None else None
-    cache = getattr(exl3_k, "fp8_cache", None) if exl3_k is not None else None
-    if cache is not None and cache.enabled and loaded is not None:
-        skip_tags = getattr(loaded, "_fp8_dense_skip", frozenset()) or frozenset()
+    from engine.models.cascade3 import kernels as C3K
 
-        def _key_skipped(k: str) -> bool:
-            if not skip_tags:
-                return False
-            if k.endswith(".mixer.in_proj"):
-                return "mamba_in" in skip_tags
-            if k.endswith(".mixer.out_proj"):
-                return "mamba_out" in skip_tags
-            if k.endswith(".mixer.qkv"):
-                return "attn_qkv" in skip_tags
-            if k.endswith(".mixer.o_proj"):
-                return "attn_o" in skip_tags
-            if ".mixer.shared_experts." in k:
-                return "shared" in skip_tags
-            return False
-
-        dense_ws = []
-        for k, w in loaded.W.items():
-            if _key_skipped(k):
-                continue
-            if isinstance(w, Cascade3Exl3Weight) and not w.out_fp32:
-                dense_ws.append(w)
-            elif isinstance(w, (list, tuple)):
-                for p in w:
-                    if isinstance(p, Cascade3Exl3Weight) and not p.out_fp32:
-                        dense_ws.append(p)
-        if dense_ws:
-            cache.prewarm(dense_ws)
-
-    if srv.gc is None:
-        return
-    srv._in_precapture = True
-    try:
-        srv.restart()
-        srv._ensure(BLOCK_ROWS + 8)
-        rt.decode(1, srv.st, key=srv._key(1), graphs=srv.gc)
-        for b in (2, 4, 8, 16):
-            if b <= BLOCK_ROWS:
-                rt.verify([1] * b, list(range(-1, b - 1)), srv.st, key=srv._key(b), graphs=srv.gc)
-        srv.restart()
-    finally:
-        srv._in_precapture = False
+    C3K.precapture(srv, drafter, BLOCK_ROWS, Cascade3Exl3Weight)
 
 
 def _attn_workspace_bytes(srv) -> int:

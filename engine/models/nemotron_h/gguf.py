@@ -211,19 +211,23 @@ def _string(f) -> str:
     return _read_bounded(f, n, "GGUF string").decode("utf-8", errors="replace")
 
 
+_GGUF_TYPE_STRING = 8
+_GGUF_TYPE_ARRAY = 9
+
+
 def _value(f, vt: int):
     if vt in _SCALAR:
         fmt = _SCALAR[vt]
         return struct.unpack(fmt, _read_bounded(f, struct.calcsize(fmt), "GGUF scalar"))[0]
-    if vt == 8:
+    if vt == _GGUF_TYPE_STRING:
         return _string(f)
-    if vt == 9:
+    if vt == _GGUF_TYPE_ARRAY:
         it, n = struct.unpack("<IQ", _read_bounded(f, 12, "GGUF array header"))
         if it in _SCALAR and it != 7:
             fmt = _SCALAR[it]
             sz = struct.calcsize(fmt)
             return list(np.frombuffer(_read_bounded(f, sz * n, "GGUF array"), dtype=np.dtype(fmt)).tolist())
-        if it not in _SCALAR and it not in (8, 9):
+        if it not in _SCALAR and it not in (_GGUF_TYPE_STRING, _GGUF_TYPE_ARRAY):
             raise ValueError(f"GGUF metadata array item type {it} is not in the format")
         if n > _remaining(f):
             raise ValueError(f"GGUF array count {n} exceeds the remaining GGUF bytes")

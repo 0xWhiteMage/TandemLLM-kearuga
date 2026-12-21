@@ -1120,3 +1120,58 @@ def dflash2_topk16_select_greedy(
         int(B), int(S), float(out_mult), float(softcap)
     )
     return ws["sel_out"]
+
+
+if _HAVE_TRITON:
+
+    @triton.jit
+    def _qwen4_hc_mix_up_kernel(
+        A, N_ptr, W, OUT,
+        M, H, R,
+        s_am, s_nm, s_wn, s_om,
+        BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
+    ):
+        """Fused chunk HC up-projection + sigmoid*n + 4-stream mean (zero `[M, 4H]` intermediate)."""
+        pm = tl.program_id(0)
+        pn = tl.program_id(1)
+        rm = pm * BM + tl.arange(0, BM)
+        rn = pn * BN + tl.arange(0, BN)
+        mm = rm < M
+        mn = rn < H
+        acc_x = tl.zeros((BM, BN), dtype=tl.float32)
+        for s in tl.static_range(4):
+            row_w = s * H + rn
+            u = tl.zeros((BM, BN), dtype=tl.float32)
+            for k0 in range(0, R, BK):
+                rk = k0 + tl.arange(0, BK)
+                mk = rk < R
+                a_blk = tl.load(A + rm[:, None] * s_am + rk[None, :], mask=mm[:, None] & mk[None, :], other=0.0).to(tl.bfloat16)
+                w_blk = tl.load(W + row_w[:, None] * s_wn + rk[None, :], mask=mn[:, None] & mk[None, :], other=0.0).to(tl.bfloat16)
+                u = tl.dot(a_blk, tl.trans(w_blk), u)
+            sig_u = tl.sigmoid(u.to(tl.bfloat16).to(tl.float32)).to(tl.bfloat16).to(tl.float32)
+            n_blk = tl.load(N_ptr + rm[:, None] * s_nm + (s * H + rn)[None, :], mask=mm[:, None] & mn[None, :], other=0.0).to(tl.float32)
+            acc_x += sig_u * n_blk
+        out_blk = (acc_x * 0.25).to(tl.bfloat16)
+        tl.store(OUT + rm[:, None] * s_om + rn[None, :], out_blk, mask=mm[:, None] & mn[None, :])
+
+
+def hc_mix_up_chunk(a: torch.Tensor, n: torch.Tensor, wu: torch.Tensor, hc: int) -> torch.Tensor:
+    """Fast chunk HC up-mix: Triton fused TC kernel on CUDA bf16 (`hc == 4`), else torch."""
+    M = int(a.shape[0])
+    H = int(n.shape[1]) // hc
+    R = int(a.shape[1])
+    if _HAVE_TRITON and a.is_cuda and a.dtype == torch.bfloat16 and n.dtype == torch.bfloat16 and hc == 4 and R >= 16:
+        ac = a.contiguous()
+        nc = n.contiguous()
+        wc = wu.contiguous()
+        out = torch.empty((M, H), dtype=torch.bfloat16, device=a.device)
+        BM, BN, BK = 64, 64, 64
+        grid = ((M + BM - 1) // BM, (H + BN - 1) // BN)
+        _qwen4_hc_mix_up_kernel[grid](
+            ac, nc, wc, out, M, H, R,
+            ac.stride(0), nc.stride(0), wc.stride(0), out.stride(0),
+            BM=BM, BN=BN, BK=BK, num_warps=4, num_stages=2,
+        )
+        return out
+    u = torch.nn.functional.linear(a, wu.to(a.dtype))
+    return (torch.sigmoid(u.float()) * n.float()).view(M, hc, H).mean(1).to(a.dtype)

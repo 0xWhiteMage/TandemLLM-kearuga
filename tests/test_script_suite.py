@@ -112,6 +112,37 @@ def test_scriptmode_runs_a_pytest_module_with_its_fixtures():
         assert r.returncode == 1 and "no test ran" in r.stdout, r.stdout
 
 
+def test_scriptmode_run_pytest_counts_passes_skips_and_fails_empty():
+    with tempfile.TemporaryDirectory() as d:
+        good = _module(
+            d,
+            "test_py_good.py",
+            f"import sys\nsys.path.insert(0, {HERE!r})\nimport pytest\n"
+            "@pytest.mark.parametrize('x', [1, 2])\ndef test_p(x): assert x > 0\n"
+            "@pytest.mark.skip(reason='gpu only')\ndef test_s(): assert False\n"
+            "if __name__ == '__main__':\n    from scriptmode import run_pytest\n    run_pytest(__file__)\n",
+        )
+        only_skip = _module(
+            d,
+            "test_py_skip.py",
+            f"import sys\nsys.path.insert(0, {HERE!r})\nimport pytest\n"
+            "@pytest.mark.skip(reason='gpu only')\ndef test_s(): assert False\n"
+            "if __name__ == '__main__':\n    from scriptmode import run_pytest\n    run_pytest(__file__)\n",
+        )
+        empty = _module(
+            d,
+            "test_py_empty.py",
+            f"import sys\nsys.path.insert(0, {HERE!r})\n"
+            "if __name__ == '__main__':\n    from scriptmode import run_pytest\n    run_pytest(__file__)\n",
+        )
+        r = _suite(good, only_skip, empty)
+        out = r.stdout
+        assert r.returncode == 1, out
+        assert "test_py_good.py" in out and "2 tests" in out, out
+        assert "test_py_skip.py" in out and "SKIPPED" in out, out
+        assert "test_py_empty.py" in out and "FAIL" in out, out
+
+
 if __name__ == "__main__":
     from scriptmode import run
     run(globals())

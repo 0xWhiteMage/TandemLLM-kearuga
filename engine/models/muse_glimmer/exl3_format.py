@@ -6,13 +6,12 @@ Strictly scoped to `engine/models/muse_glimmer/` so shared `engine/methods/forma
 
 from __future__ import annotations
 
-import os
-
 import torch
 import torch.nn.functional as F
 
 from engine.methods.formats.base import Format, Product
 from engine.methods.ops.base import Props
+from engine.settings import SETTINGS as _S
 from tools import exl3_linear as X
 from tools import k_muse_exl3_prefill as PFP8
 from tools import k_muse_exl3_rows as KEX
@@ -47,7 +46,7 @@ class MuseExl3Format(Format):
         use_fp8_prefill = bool(
             inline_ok
             and not w.out_fp32
-            and os.environ.get("QWEN38_MUSE_EXL3_FP8_PREFILL", "1") != "0"
+            and _S.get("MUSE_EXL3_FP8_PREFILL") != "0"
         )
 
         def run(x2: torch.Tensor, out: torch.Tensor | None = None, f32: bool = False):

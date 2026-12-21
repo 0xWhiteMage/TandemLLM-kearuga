@@ -2516,7 +2516,8 @@ def test_profile_of_maps_k6mix_hf_snapshots_and_aliases():
 
 
 if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))
+    from scriptmode import run_pytest
+    run_pytest(__file__)
 
 
 

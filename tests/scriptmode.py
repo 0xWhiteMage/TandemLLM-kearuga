@@ -159,3 +159,47 @@ def run(globs: dict) -> None:
         if passed + skipped == 0:
             print("no test ran", flush=True)
         sys.exit(1)
+
+
+def run_pytest(path: str, args: list[str] | None = None) -> None:
+    """Run a pytest-authored module in script mode with exact call-phase counts for `script_suite.py`."""
+    import pytest
+
+    class _Counter:
+        def __init__(self) -> None:
+            self.passed = 0
+            self.skipped = 0
+            self.failed = 0
+
+        def pytest_runtest_logreport(self, report) -> None:
+            if report.when == "call":
+                if report.passed:
+                    self.passed += 1
+                elif report.skipped:
+                    self.skipped += 1
+                elif report.failed:
+                    self.failed += 1
+            elif report.when == "setup":
+                if report.skipped:
+                    self.skipped += 1
+                elif report.failed:
+                    self.failed += 1
+            elif report.when == "teardown" and report.failed:
+                self.failed += 1
+
+    counter = _Counter()
+    argv = [os.path.abspath(path), "-v", *(args or ())]
+    rc = int(pytest.main(argv, plugins=[counter]))
+    realnode.check()
+    if counter.passed > 0 and counter.failed == 0 and rc == 0:
+        print(f"{counter.passed} passed" + (f", {counter.skipped} skipped" if counter.skipped else ""), flush=True)
+        return
+    if counter.passed == 0 and counter.failed == 0 and counter.skipped > 0 and rc in (0, 5):
+        print(f"skipped: {counter.skipped} tests skipped", flush=True)
+        return
+    if counter.passed == 0 and counter.skipped == 0 and counter.failed == 0:
+        print("no test ran", flush=True)
+        sys.exit(1)
+    print(f"{counter.passed} passed" + (f", {counter.skipped} skipped" if counter.skipped else "")
+          + (f", {counter.failed} FAILED" if counter.failed else ""), flush=True)
+    sys.exit(rc if rc != 0 else 1)

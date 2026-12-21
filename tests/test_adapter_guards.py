@@ -236,8 +236,9 @@ GOLDEN_FP4 = {
     # serving.py). A named bit-moving step: the prompt pass's rows move once, Hy4-flash is unreleased, no cache sweep,
     # no SAME_ROWS entry: hy_v4_flash
     "qwen4_exp": "2319f116da904ceff17e17d08c055f0536cc6ce7fd73a961079d3e744654a485",
-    # shared EXL3 Relu2Bank parallel grouping + prefill; PRs #189/#190 hardening
-    "nemotron_h": "8e4e529c8d78ad8c99547191ce6c1823ff0b33e510cbea022896dc53be9ab753",
+    # shared EXL3 Relu2Bank parallel grouping + prefill; PRs #189/#190 hardening;
+    # ENG-685: named GGUF string/array type tag constants (8/9) in nemotron_h/gguf.py (zero arithmetic change)
+    "nemotron_h": "9a948252e1499ce61451e992c8a4237de5677bd63b42582d1e6d77c16bf7351e",
     "lfm2_moe": "e6a0a9f098967fd0b5172c1b3848a41710d714cdc6dbdda3f6fb594e04310b95",
     "qwen3_5_moe": "84edba15c842f1340450fcceeda51bdf7f820dda3eeb9d1897213576695341c9",
     "flint": "af2727fb8c2379ca4477af2ec73778fe3e7c27c468ad05b8a8ac54c62418bcf9",
@@ -323,21 +324,22 @@ GOLDEN_FP4 = {
     # shared graph pools + bounded GraphCache + per-lane row-buffer slab + layer-shared GDN tiles + 129-slot multi-lane
     # pools reset on joint drop + capture-guarded M<=64 decode workspaces (no bit change);
     # shares=(...) added in qwen4_moe/arch.py for loop4hc_qwen4_moe reuse (metadata only, zero arithmetic change).
-    # shared methods/ops/passes/serving additions (0-bit verified: 11/11 P1 equal)
-    "qwen4_moe": "39111277680893f2cbbbd7a5c167733025529e7712cf8d587e2f62e233044b58",
+    # shared methods/ops/passes/serving additions (0-bit verified: 11/11 P1 equal);
+    # ENG-685: move Triton hc_mix_up_chunk out of describe.py into kernels.py (zero arithmetic change)
+    "qwen4_moe": "2d1f5528ceb1a8f2ea1205b3d7c6ed4525004ce07f8fcac9a4e9d31164b46b71",
     # Loop4-HC v3.0/v3.1: Zero-LoRA unquantized Depth-AttnRes recurrent-depth sidecar over frozen Qwen4-35B-A3B-NVFP4
     # (72 virtual layers at T=3 / 56 at T=2: L0..11 Prelude, Tx L12..27 Core with isolated QSA KV & GDN states, L28..39
     # Coda; row-invariant pure-FP32 Triton bridge kernels for M<=32 decode/verify + BF16-TC chunked prefill + CUDAGraph
     # safety; v3.1 optional un-RMS-matched delta & per-token FP32 bailout gate, v3.0 76-tensor sidecar bit-identical).
-    # shared methods/ops/passes/serving additions (0-bit verified: 11/11 P1 equal)
-    "loop4hc_qwen4_moe": "de0ed4fb20b149ff93b13bfae0c705b0449896ee2c5cda722d5a9ac7465c52d0",
+    # shared methods/ops/passes/serving additions (0-bit verified: 11/11 P1 equal); ENG-685 qwen4_moe kernels move
+    "loop4hc_qwen4_moe": "9ad4af09624d4d8e73a4a0921e7b2aeaeca768086c3a178a5a8ee0ae6652de12",
     # HC-Cascade v4.0: 40 physical layers (1.00x KV/GDN) over frozen Qwen4-35B-A3B-NVFP4 with unquantized FP32
     # FourStreamHCRouterRefine (L12..39) + StatelessTwoHopMoECascade (L12..27, orthogonal HC lanes 2,3), dual-plan
     # phase-gated execution, per-row staged phase_mask, native DFlash2 block-8 speculation, row-invariant kernels,
     # capture-unique _MonotonicMultiEntPool slots sized past max_graphs (zero cross-cls pointer aliasing), and
     # standalone QWEN38_HCCASCADE_ADAPTER_PATH detection over unmodified Qwen4-MoE base checkpoints.
-    # shared methods/ops/passes/serving additions (0-bit verified: 11/11 P1 equal)
-    "hc_cascade_qwen4_moe": "cc8dd8272ce7a696339fc90867081ea25a771176ec0d6391397ebf79ecfd78f0",
+    # shared methods/ops/passes/serving additions (0-bit verified: 11/11 P1 equal); ENG-685 qwen4_moe kernels move
+    "hc_cascade_qwen4_moe": "2ffac6a85e72a4ae76af9cc93ed795920600b542af55a988099d2599d58bb821",
     # PaddleOCR-VL-1.8 (PaddlePaddle/PaddleOCR-VL-1.8): 0.9B VLM declarative description over shared ops/passes/serving
     # (18L ERNIE-4.5-0.3B 16Q/2KV GQA D=128 no QK-norm, dense SwiGLU H=1024/I=3072, 3D contiguous NeoX M-RoPE [16,24,24],
     # 27L SigLIP/NaViT FP32 ViT + mlp_AR 2x2 projector, SM121a BF16 MMA rows + k_rope_prep GQA, JointServing 8 lanes).
@@ -360,14 +362,16 @@ GOLDEN_FP4 = {
     # ModelOpt NVFP4 static_w4a4 MLP + strict W4A16 attention/embed/true-FP32 softcapped lm_head, EXL3 mul1 support,
     # declarative MuseTapOp + 5L DFlash-2 assistant with grouped dynamic causal conv & rank-256 CandidateSelector,
     # 50L ViT-G/14 vision (use_ij_pos_encoding=True), ATEM XML tool format, and recipient-channel automaton.
-    "muse_glimmer": "a5f9ae28aed327c0843e5c3e902fc4a415c28855d87dab1eab18d20ad6d23310",
+    # ENG-685: DFlash-2 capture_lock.LOCK, cuda_ops.py boundary split, registered MUSE_* knobs, _branch tree helper
+    "muse_glimmer": "39967e1a37d6b117e2b6fefb6c07a68ac47622d2a05f6ae7332c9d0450222d00",
     # Nemotron-Labs-Cascade-3-30B-A3B (nvidia/Nemotron-Labs-Cascade-3-30B-A3B, EXL3-SC K4mix-H6 mul1 + BF16):
     # declarative 52L hybrid (23 MixMamba2 + 6 NoPE GQA 32Q/2KV D=128 + 23 non-gated ReLU2 MoE 128E top-6 + 1 shared),
     # SM121a EXL3Rows128 predicated v_cut, Mamba2SM121Kernels (per-lane mixed-width commit + fused BF16-TC chunk SSD),
     # canonical binary-tree NoPEGQAKernels (1M context, single bounded workspace), direct compressed FP8 MoE prefill
     # (sequential down write + ascending-ID fmaf gather-combine), deterministic fused Cascade3Residual (2-rounding MoE)
     # & 2-stage FP32 Router+Top-6, family-local runtime/commit guards, WindowJointServing, and lossless xml_exact tools.
-    "cascade3": "8d42919bd9ab701d4f8734d4448e5257fbfb9fd21b9e3d9ba2f1b2d48c40c1f4",
+    # ENG-685: move CUDA kernel/precapture dispatch out of describe.py into kernels.py (zero arithmetic change)
+    "cascade3": "908365ee77cc0e71ff58144548cac1aa4f48be994853c2755be8ef835d1f21ae",
 }
 #: adapters the refactor may move once (the coordinator's OK, 2026-10-22): Flint's knobs leave the shared
 #: table and its kernels take the generic launch option

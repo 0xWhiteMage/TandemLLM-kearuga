@@ -181,9 +181,120 @@ def router_forward_cuda(
     return router_topk_renorm_cuda(scores, bias, k, scale=scale, eps=eps, apply_sigmoid=False)
 
 
+def resolve_backend_kernels(
+    cfg,
+    loaded,
+    dev: torch.device,
+    max_len: int,
+    block_rows: int,
+    *,
+    sm121_flag: bool,
+    mamba_bf16_bmm: bool,
+    fp8_prefill_flag: bool,
+    fp8_dense_skip: frozenset[str],
+    fp8_dense_skip_all: frozenset[str],
+    fp8_moe_prefill: bool | None,
+    fp8_moe_flag: bool,
+    dense_fp8_cache_on: bool,
+    mamba_kernels=None,
+    attn_kernels=None,
+    exl3_kernels=None,
+    make_exl3_kernels_fn=None,
+):
+    """Resolve CUDA backend availability and shared per-family kernel workspaces off the model description."""
+    is_cuda = dev.type == "cuda"
+    sm121_on = is_cuda and sm121_flag
+    fp8_prefill_on = is_cuda and fp8_prefill_flag
+    fp8_moe_on = (is_cuda and fp8_moe_flag) if fp8_moe_prefill is None else (is_cuda and bool(fp8_moe_prefill))
+
+    if mamba_kernels is None and sm121_on:
+        from tools.k_mamba2_sm121 import Mamba2SM121Kernels
+
+        # Single shared instance across all 23 Mamba-2 layers (required by MixMamba2.commit_layers_multi).
+        mamba_kernels = Mamba2SM121Kernels(n_groups=cfg.n_groups, bf16_bmm=mamba_bf16_bmm)
+    if attn_kernels is None and sm121_on:
+        from tools.k_nope_gqa import NoPEGQAKernels
+
+        # Pass the concrete tensor device (`cuda:0`, not indexless `cuda`) so init & runtime share one key.
+        emb = loaded.W["embeddings.weight"]
+        ws_dev = emb.device if emb.is_cuda else dev
+        attn_kernels = NoPEGQAKernels(
+            hq=cfg.num_attention_heads,
+            hk=cfg.num_key_value_heads,
+            d=cfg.head_dim,
+            max_rows=block_rows,
+            max_len=max_len,
+            device=ws_dev,
+        )
+    if exl3_kernels is None and (sm121_on or fp8_prefill_on) and make_exl3_kernels_fn is not None:
+        any_fp8_dense = fp8_prefill_on and (fp8_dense_skip != fp8_dense_skip_all)
+        exl3_kernels = make_exl3_kernels_fn(
+            sm121_rows=sm121_on,
+            fp8_prefill=any_fp8_dense,
+            dense_fp8_cache=(dense_fp8_cache_on and any_fp8_dense),
+        )
+    return is_cuda, sm121_on, fp8_prefill_on, fp8_moe_on, mamba_kernels, attn_kernels, exl3_kernels
+
+
+def precapture(srv, drafter, block_rows: int, exl3_weight_cls) -> None:
+    """Prewarm DenseFP8Cache (dense projections only) and pre-capture C1 `{1, 2, 4, 8, 16}` graphs."""
+    rt = srv.fn
+    if rt.device.type != "cuda":
+        return
+    loaded = getattr(srv, "loaded", None)
+    exl3_k = getattr(loaded, "_exl3_kernels", None) if loaded is not None else None
+    cache = getattr(exl3_k, "fp8_cache", None) if exl3_k is not None else None
+    if cache is not None and cache.enabled and loaded is not None:
+        skip_tags = getattr(loaded, "_fp8_dense_skip", frozenset()) or frozenset()
+
+        def _key_skipped(k: str) -> bool:
+            if not skip_tags:
+                return False
+            if k.endswith(".mixer.in_proj"):
+                return "mamba_in" in skip_tags
+            if k.endswith(".mixer.out_proj"):
+                return "mamba_out" in skip_tags
+            if k.endswith(".mixer.qkv"):
+                return "attn_qkv" in skip_tags
+            if k.endswith(".mixer.o_proj"):
+                return "attn_o" in skip_tags
+            if ".mixer.shared_experts." in k:
+                return "shared" in skip_tags
+            return False
+
+        dense_ws = []
+        for k, w in loaded.W.items():
+            if _key_skipped(k):
+                continue
+            if isinstance(w, exl3_weight_cls) and not w.out_fp32:
+                dense_ws.append(w)
+            elif isinstance(w, (list, tuple)):
+                for p in w:
+                    if isinstance(p, exl3_weight_cls) and not p.out_fp32:
+                        dense_ws.append(p)
+        if dense_ws:
+            cache.prewarm(dense_ws)
+
+    if srv.gc is None:
+        return
+    srv._in_precapture = True
+    try:
+        srv.restart()
+        srv._ensure(block_rows + 8)
+        rt.decode(1, srv.st, key=srv._key(1), graphs=srv.gc)
+        for b in (2, 4, 8, 16):
+            if b <= block_rows:
+                rt.verify([1] * b, list(range(-1, b - 1)), srv.st, key=srv._key(b), graphs=srv.gc)
+        srv.restart()
+    finally:
+        srv._in_precapture = False
+
+
 __all__ = [
     "add2_rms_cuda",
     "add_rms_cuda",
+    "precapture",
+    "resolve_backend_kernels",
     "rmsnorm_cuda",
     "router_forward_cuda",
     "router_gemv_cuda",

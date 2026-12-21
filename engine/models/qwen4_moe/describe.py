@@ -316,66 +316,9 @@ def _build_rope_tables(max_len: int, rotary_dim: int, theta: float, device, dtyp
 
 
 # ------------------------------------------------------------------ 4-stream Hyper-Connections Residual
-try:
-    import triton as _triton
-    import triton.language as _tl
-    _HAVE_TRITON = True
-except Exception:  # noqa: BLE001
-    _HAVE_TRITON = False
-
-if _HAVE_TRITON:
-
-    @_triton.jit
-    def _qwen4_hc_mix_up_kernel(
-        A, N_ptr, W, OUT,
-        M, H, R,
-        s_am, s_nm, s_wn, s_om,
-        BM: _tl.constexpr, BN: _tl.constexpr, BK: _tl.constexpr,
-    ):
-        """Fused chunk HC up-projection + sigmoid*n + 4-stream mean (zero `[M, 4H]` intermediate)."""
-        pm = _tl.program_id(0)
-        pn = _tl.program_id(1)
-        rm = pm * BM + _tl.arange(0, BM)
-        rn = pn * BN + _tl.arange(0, BN)
-        mm = rm < M
-        mn = rn < H
-        acc_x = _tl.zeros((BM, BN), dtype=_tl.float32)
-        for s in _tl.static_range(4):
-            row_w = s * H + rn
-            u = _tl.zeros((BM, BN), dtype=_tl.float32)
-            for k0 in range(0, R, BK):
-                rk = k0 + _tl.arange(0, BK)
-                mk = rk < R
-                a_blk = _tl.load(A + rm[:, None] * s_am + rk[None, :], mask=mm[:, None] & mk[None, :], other=0.0).to(_tl.bfloat16)
-                w_blk = _tl.load(W + row_w[:, None] * s_wn + rk[None, :], mask=mn[:, None] & mk[None, :], other=0.0).to(_tl.bfloat16)
-                u = _tl.dot(a_blk, _tl.trans(w_blk), u)
-            sig_u = _tl.sigmoid(u.to(_tl.bfloat16).to(_tl.float32)).to(_tl.bfloat16).to(_tl.float32)
-            n_blk = _tl.load(N_ptr + rm[:, None] * s_nm + (s * H + rn)[None, :], mask=mm[:, None] & mn[None, :], other=0.0).to(_tl.float32)
-            acc_x += sig_u * n_blk
-        out_blk = (acc_x * 0.25).to(_tl.bfloat16)
-        _tl.store(OUT + rm[:, None] * s_om + rn[None, :], out_blk, mask=mm[:, None] & mn[None, :])
-
-
 def _hc_mix_up_chunk(a: torch.Tensor, n: torch.Tensor, wu: torch.Tensor, hc: int) -> torch.Tensor:
-    """Fast chunk HC up-mix: Triton fused TC kernel on CUDA bf16 (`hc == 4`), else torch."""
-    M = int(a.shape[0])
-    H = int(n.shape[1]) // hc
-    R = int(a.shape[1])
-    if _HAVE_TRITON and a.is_cuda and a.dtype == torch.bfloat16 and n.dtype == torch.bfloat16 and hc == 4 and R >= 16:
-        ac = a.contiguous()
-        nc = n.contiguous()
-        wc = wu.contiguous()
-        out = torch.empty((M, H), dtype=torch.bfloat16, device=a.device)
-        BM, BN, BK = 64, 64, 64
-        grid = ((M + BM - 1) // BM, (H + BN - 1) // BN)
-        _qwen4_hc_mix_up_kernel[grid](
-            ac, nc, wc, out, M, H, R,
-            ac.stride(0), nc.stride(0), wc.stride(0), out.stride(0),
-            BM=BM, BN=BN, BK=BK, num_warps=4, num_stages=2,
-        )
-        return out
-    u = F.linear(a, wu.to(a.dtype))
-    return (torch.sigmoid(u.float()) * n.float()).view(M, hc, H).mean(1).to(a.dtype)
+    from engine.models.qwen4_moe import kernels as KQ
+    return KQ.hc_mix_up_chunk(a, n, wu, hc)
 
 
 def _hc_w_f32(w) -> torch.Tensor:

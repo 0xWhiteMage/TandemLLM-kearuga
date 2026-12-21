@@ -64,7 +64,7 @@ class DFlash2GraphCache:
             torch.cuda.synchronize(dev)
 
             g = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(g, pool=self._pool, stream=self._stream):
+            with capture_lock.LOCK, torch.cuda.graph(g, pool=self._pool, stream=self._stream):
                 body()
             torch.cuda.synchronize(dev)
 
@@ -131,7 +131,7 @@ class DFlash2GraphCache:
             torch.cuda.synchronize(dev)
 
             g = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(g, pool=self._pool, stream=self._stream):
+            with capture_lock.LOCK, torch.cuda.graph(g, pool=self._pool, stream=self._stream):
                 body()
             torch.cuda.synchronize(dev)
 

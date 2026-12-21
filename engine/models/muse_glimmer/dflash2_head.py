@@ -36,6 +36,7 @@ from engine.models.muse_glimmer.dflash2_tree import (
     walk_tree_batch,
 )
 from engine.models.muse_glimmer.names import LoadedMuseAssistant, MuseNVFP4Weight
+from engine.settings import SETTINGS as _S
 from tools import k_muse_exl3_rows as KEX
 from tools import k_muse_glimmer as KMG
 
@@ -360,8 +361,8 @@ class MuseDFlash2Head:
         self._v_pool: torch.Tensor | None = None
         self._rope_cos: torch.Tensor | None = None
         self._rope_sin: torch.Tensor | None = None
-        self._use_fp4 = os.environ.get("QWEN38_MUSE_DFLASH_FP4", "1") != "0"
-        self._use_graphs = os.environ.get("QWEN38_MUSE_DFLASH_GRAPHS", "1") != "0"
+        self._use_fp4 = _S.get("MUSE_DFLASH_FP4") != "0"
+        self._use_graphs = _S.get("MUSE_DFLASH_GRAPHS") != "0"
         self._graphs: DFlash2GraphCache | None = None
         if self.device.type == "cuda":
             c = self.cfg
