@@ -110,14 +110,14 @@ def test_switching_from_lfm25():
         assert diff == set(by), (sorted(diff ^ set(by)))
         # the keys by name, not a count: since SRV-534 the narrator is off by default, so leaving
         # LFM2.5's setup (narrator on) also turns it off, which the list had not named when it said 16
-        assert by["QWEN38_NARRATOR_MODEL"]["current"] == "qwen3.5-2b" and \
-            by["QWEN38_NARRATOR_MODEL"]["next"] == "", by["QWEN38_NARRATOR_MODEL"]
+        assert by["TANDEM_ENGINE_NARRATOR_MODEL"]["current"] == "qwen3.5-2b" and \
+            by["TANDEM_ENGINE_NARRATOR_MODEL"]["next"] == "", by["TANDEM_ENGINE_NARRATOR_MODEL"]
         # SRV-707: serve.env sets the 27B's side-slot keys (graphs off, 1.5 GiB, the hard floor, the
         # barrier) for its 8 lanes, so the overlay's equal values are no change
         assert set(by) == {"QSE_PARALLEL", "MAX_LEN", "QSE_SIDE_MAX_LEN", "QSE_KV_POOL",
-                           "QWEN38_SUFFIX_STORE", "QWEN38_NARRATOR_MODEL", "QWEN38_NARRATOR_DIR",
-                           "QWEN38_SHADOW_MODEL", "VISION", "RESPONSE_CACHE",
-                           "TEMPERATURE", "TOP_K", "REP_PENALTY"}, sorted(by)
+                           "TANDEM_ENGINE_SUFFIX_STORE", "TANDEM_ENGINE_NARRATOR_MODEL",
+                           "TANDEM_ENGINE_NARRATOR_DIR", "TANDEM_ENGINE_SHADOW_MODEL",
+                           "VISION", "RESPONSE_CACHE", "TEMPERATURE", "TOP_K", "REP_PENALTY"}, sorted(by)
         assert p["ok"], p["errors"]
         assert len(p["changes"]) == len(diff), len(diff)
 
@@ -128,7 +128,7 @@ def test_keys_equal_to_the_unset_value():
         p = T._plan(_qwen_sel())
         listed = {c["key"] for c in p["changes"]}
         assert "SESSION_SPILL" in apply.overlay_values(M, _qwen_sel())
-        assert not listed & {"SESSION_SPILL", "QWEN38_DRAFT_TEMP"}, sorted(listed)
+        assert not listed & {"SESSION_SPILL", "TANDEM_ENGINE_DRAFT_TEMP", "QWEN38_DRAFT_TEMP"}, sorted(listed)
 
 
 def test_same_model_new_profile():

@@ -217,11 +217,11 @@ def test_the_overlay():
         assert "QSE_DISK_CACHE" not in text                  # on: the profile's folder stands
         apply.write_overlay(M, sel)
         got = apply.resolve_env(["QSE_PARALLEL", "VISION", "QSE_DISK_CACHE", "SERVED_MODEL",
-                                 "QWEN38_EXL3", "QSE_CONDUCTOR_CONFIG"])
+                                 "TANDEM_ENGINE_EXL3", "QSE_CONDUCTOR_CONFIG"])
         assert got["QSE_PARALLEL"] == "2" and got["VISION"] == "off", got
         assert got["SERVED_MODEL"] == "my-model"
         assert got["QSE_DISK_CACHE"].endswith("/cache/disk-exl3-6.0"), got   # the profile's
-        assert got["QWEN38_EXL3"] == os.path.join(box.home, "exl3-quants", "6.0")
+        assert got["TANDEM_ENGINE_EXL3"] == os.path.join(box.home, "exl3-quants", "6.0")
         assert got["QSE_CONDUCTOR_CONFIG"] == os.path.join(box.home, ".qwen38-spark-engine",
                                                            "conductor")
         bad = json.loads(json.dumps(M))
@@ -265,7 +265,7 @@ def test_the_plan():
         # SRV-707: serve.env runs 8 lanes
         assert keys["QSE_PARALLEL"]["current"] == "8" and keys["QSE_PARALLEL"]["next"] == "4"
         assert keys["QSE_PARALLEL"]["from"] == "parallelism.slots"
-        assert keys["QWEN38_NARRATOR_MODEL"]["next"] == "qwen3.5-2b"
+        assert keys["TANDEM_ENGINE_NARRATOR_MODEL"]["next"] == "qwen3.5-2b"
         assert "PORT" not in keys                              # unchanged keys are not listed
         assert p["profile"] == {"current": "exl3-6.0", "next": "exl3-4.5", "on_disk": True,
                                 "download_gb": 0.0}, p["profile"]
@@ -753,33 +753,33 @@ def test_the_current_selection_of_unset_keys():
         # Review from there does not list them: the overlay writes what the engine runs with anyway
         p = _plan(estimate.check(M, b["selection"]))
         listed = {c["key"] for c in p["changes"]}
-        assert not listed & {"QWEN38_SUFFIX_STORE", "VISION", "RESPONSE_CACHE", "SESSION_SPILL"}, \
+        assert not listed & {"TANDEM_ENGINE_SUFFIX_STORE", "VISION", "RESPONSE_CACHE", "SESSION_SPILL"}, \
             p["changes"]
         # the overlay of that selection leaves the engine's environment as it was: every key it
-        # resolves to the same value, and no QWEN38_* variable is set that was not (the disk tier's
+        # resolves to the same value, and no TANDEM_ENGINE_* variable is set that was not (the disk tier's
         # fingerprint counts them, and a new one swept the profile's saved chats at the switch)
         sel = estimate.check(M, b["selection"])
         keys = list(apply.overlay_values(M, sel))
         before = apply.resolve_env(keys)
         apply.write_overlay(M, sel)
         text = open(apply.overlay_path()).read()
-        for k in ("QWEN38_SUFFIX_STORE", "VISION", "RESPONSE_CACHE", "SESSION_SPILL"):
+        for k in ("TANDEM_ENGINE_SUFFIX_STORE", "VISION", "RESPONSE_CACHE", "SESSION_SPILL"):
             assert f"\n{k}=" not in text, text
         written = sum(1 for x in text.splitlines() if x and not x.startswith("#"))
         assert f"write run/setup.env ({written} keys;" in p["commands"][0], (written, p["commands"])
         after = apply.resolve_env(keys)
-        assert {k: v for k, v in after.items() if k.startswith("QWEN38_")} == \
-            {k: v for k, v in before.items() if k.startswith("QWEN38_")}
+        assert {k: v for k, v in after.items() if k.startswith("TANDEM_ENGINE_")} == \
+            {k: v for k, v in before.items() if k.startswith("TANDEM_ENGINE_")}
         assert apply.current_selection(M)["selection"] == b["selection"]
         # a change the user asks for is written: the store off
         apply.write_overlay(M, estimate.check(M, dict(b["selection"], components=dict(
             comps, lookup=False))))
-        assert "QWEN38_SUFFIX_STORE=''" in open(apply.overlay_path()).read()
+        assert "TANDEM_ENGINE_SUFFIX_STORE=''" in open(apply.overlay_path()).read()
         assert apply.current_selection(M)["selection"]["components"]["lookup"] is False
         os.unlink(apply.overlay_path())
         # an explicit empty folder in serve.env is the store off, as before
         with open(env_file, "a") as fh:
-            fh.write("QWEN38_SUFFIX_STORE=\n")
+            fh.write("TANDEM_ENGINE_SUFFIX_STORE=\n")
         assert apply.current_selection(M)["selection"]["components"]["lookup"] is False
 
 
@@ -813,9 +813,9 @@ def test_benchmarks_ignore_the_overlay():
         env_file = os.path.join(box.ops, "serve.env")
         before = exl3_fastrun.env_from_file(env_file)
         apply.write_overlay(M, _sel(methods={"draft_temperature": 0.9}))
-        assert apply.resolve_env(["QWEN38_DRAFT_TEMP"])["QWEN38_DRAFT_TEMP"] == "0.9"
+        assert apply.resolve_env(["TANDEM_ENGINE_DRAFT_TEMP"])["TANDEM_ENGINE_DRAFT_TEMP"] == "0.9"
         after = exl3_fastrun.env_from_file(env_file)
-        assert after == before and after.get("QWEN38_DRAFT_TEMP") != "0.9", after
+        assert after == before and after.get("TANDEM_ENGINE_DRAFT_TEMP") != "0.9", after
 
 
 class Req(app.Handler):
@@ -884,15 +884,16 @@ def test_an_apply_keeps_the_keys_no_owner_names():
         text = open(apply.overlay_path()).read()
         assert "\nQWEN38_NOTES_HEAD='on'\n" in text and "\nQWEN38_NOTES_HEAD_ORDER='index'\n" in text, text
         assert "MEM_CEILING_GIB" not in text and "MEM_PEAK_GIB" not in text and "s3cret" not in text, text
-        got = apply.resolve_env(["QWEN38_NOTES_HEAD", "QWEN38_NOTES_HEAD_ORDER", "QWEN38_FN_KV_FP8"])
-        assert got == {"QWEN38_NOTES_HEAD": "on", "QWEN38_NOTES_HEAD_ORDER": "index", "QWEN38_FN_KV_FP8": "1"}, got
+        got = apply.resolve_env(["TANDEM_ENGINE_NOTES_HEAD", "TANDEM_ENGINE_NOTES_HEAD_ORDER", "TANDEM_ENGINE_FN_KV_FP8"])
+        assert got == {"TANDEM_ENGINE_NOTES_HEAD": "on", "TANDEM_ENGINE_NOTES_HEAD_ORDER": "index",
+                       "TANDEM_ENGINE_FN_KV_FP8": "1"}, got
         # back to Hy4-flash: Flash-Next's own knob stays with Flash-Next, the owner's keys stay, once each
         apply.write_overlay(hy4, hy4_sel)
         apply.write_overlay(hy4, hy4_sel)
         text = open(apply.overlay_path()).read()
-        assert "QWEN38_FN_KV_FP8" not in text, text
+        assert "TANDEM_ENGINE_FN_KV_FP8" not in text and "QWEN38_FN_KV_FP8" not in text, text
         assert text.count("QWEN38_NOTES_HEAD=") == 1 and text.count("QWEN38_NOTES_HEAD_ORDER=") == 1, text
-        assert apply.resolve_env(["QWEN38_NOTES_HEAD"]) == {"QWEN38_NOTES_HEAD": "on"}
+        assert apply.resolve_env(["TANDEM_ENGINE_NOTES_HEAD"]) == {"TANDEM_ENGINE_NOTES_HEAD": "on"}
         # a registry file that did not load: an owner may be missing, so nothing is carried
         load_all = registry.load_all
         registry.load_all = lambda *a, **k: (load_all(*a, **k)[0], [{"path": "models/x/model.yaml", "message": "bad"}])
@@ -906,7 +907,7 @@ def test_an_apply_keeps_the_keys_no_owner_names():
 
 def test_flints_fp8_cache_switch():
     fl = registry.get("flint")
-    key = "QWEN38_FLINT_KV_FP8"
+    key = "TANDEM_ENGINE_FLINT_KV_FP8"
     c = next(x for x in fl["components"] if x["id"] == "kv_fp8")
     assert c["default"] is False and c["knobs"] == {key: {"on": "1", "off": "0"}}, c
     off = estimate.check(fl, {"model": "flint", "profile": "flint-exl3-4.0"})
@@ -953,7 +954,8 @@ def test_every_fp8_cache_switch():
         assert c["label"] == "Long-context cache (FP8)" and c["group"] == "features", (mid, c)
         assert c["default"] is False and not c["required"] and len(c["knobs"]) == 1, (mid, c)
         key, vals = next(iter(c["knobs"].items()))
-        assert key.startswith("QWEN38_") and key[7:] in KNOBS and KNOBS[key[7:]][0] == "0", (mid, key)
+        assert key.startswith("TANDEM_ENGINE_") and key[len("TANDEM_ENGINE_"):] in KNOBS \
+            and KNOBS[key[len("TANDEM_ENGINE_"):]][0] == "0", (mid, key)
         assert vals == {"on": "1", "off": "0"}, (mid, vals)
         off = estimate.check(m, {"model": mid})
         on = estimate.check(m, {"model": mid, "components": dict(off["components"], kv_fp8=True)})

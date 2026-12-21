@@ -196,13 +196,13 @@ def test_box_that_has_the_full_fp8_base():
         assert p["profile"]["on_disk"] is True and p["downloads"] == [], p["downloads"]
         assert registry.asset_present(registry.asset(M, "base-plain"), box.root, M)
         assert not registry.asset_present(registry.asset(M, "base-plain"), box.root)
-        got = apply.resolve_env(["QWEN38_MODEL"], profile="exl3-6.0")
-        assert "QWEN38_MODEL" not in got, got                   # engine/config.py: the snapshot
+        got = apply.resolve_env(["TANDEM_ENGINE_MODEL"], profile="exl3-6.0")
+        assert "TANDEM_ENGINE_MODEL" not in got, got            # engine/config.py: the snapshot
         _drop_assets(box, ["base-fp8"])
-        got = apply.resolve_env(["QWEN38_MODEL"], profile="exl3-6.0")
-        assert got["QWEN38_MODEL"] == os.path.join(box.home, ".qwen38-spark-engine", "weights",
-                                                   "base-plain"), got
-        assert "QWEN38_MODEL" not in apply.resolve_env(["QWEN38_MODEL"], profile="nvfp4")
+        got = apply.resolve_env(["TANDEM_ENGINE_MODEL"], profile="exl3-6.0")
+        assert got["TANDEM_ENGINE_MODEL"] == os.path.join(box.home, ".qwen38-spark-engine", "weights",
+                                                          "base-plain"), got
+        assert "TANDEM_ENGINE_MODEL" not in apply.resolve_env(["TANDEM_ENGINE_MODEL"], profile="nvfp4")
 
 
 def test_an_unfinished_full_base_does_not_serve():

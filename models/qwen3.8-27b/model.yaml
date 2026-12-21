@@ -3,7 +3,7 @@
 # One folder per base model under models/. The dashboard's setup guide (#/setup) reads this file
 # through GET /v1/setup/models/qwen3.8-27b; server/setup/registry.py loads and checks it
 # (`python -m server.setup.registry --check`), and tests/test_setup_registry.py holds it to the
-# repository: every serve.env key named here is read by something (QWEN38_* in engine/settings.py,
+# repository: every serve.env key named here is read by something (TANDEM_ENGINE_* in engine/settings.py,
 # the others in ops/serve.env, a profile or ops/start.sh), every ops/profiles/<name>.env has an entry
 # under `profiles`, and the measured table equals measurements/0.6.2-summary.json, the raw file.
 #
@@ -496,7 +496,7 @@ components:
     depends_on: []
     conflicts: []
     knobs:
-      QWEN38_SUFFIX_STORE: {"on": "${HOME}/.qwen38-spark-engine/suffix", "off": ""}
+      TANDEM_ENGINE_SUFFIX_STORE: {"on": "${HOME}/.qwen38-spark-engine/suffix", "off": ""}
     assets: []
     docs: docs/speculative-decoding.md
     note: 192 MiB of token ids at most (--suffix-store-mb), in host memory.
@@ -532,8 +532,8 @@ components:
     depends_on: [conductor]
     conflicts: []
     knobs:
-      QWEN38_NARRATOR_MODEL: {"on": "qwen3.5-2b", "off": ""}
-      QWEN38_NARRATOR_DIR: {"on": "${HOME}/.qwen38-spark-engine/models/qwen3.5-2b", "off": ""}
+      TANDEM_ENGINE_NARRATOR_MODEL: {"on": "qwen3.5-2b", "off": ""}
+      TANDEM_ENGINE_NARRATOR_DIR: {"on": "${HOME}/.qwen38-spark-engine/models/qwen3.5-2b", "off": ""}
     assets: [qwen3.5-2b]
     docs: docs/server.md
     note: Qwen3.5-2B, 3.60 GiB in the live memory split. When memory runs short it goes after the shadow reader and loads again later. Off by default since 0.11.3 (SRV-534); turned on, it serves the model, and the lines come with the roles document's narrator mode and a profile's ui.narrator.
@@ -551,7 +551,7 @@ components:
     depends_on: [conductor]
     conflicts: []
     knobs:
-      QWEN38_DECIDER_MODELS: {"on": "laya-english,laya-multilingual,laya-typed-decisions", "off": ""}
+      TANDEM_ENGINE_DECIDER_MODELS: {"on": "laya-english,laya-multilingual,laya-typed-decisions", "off": ""}
     assets: [laya]
     docs: docs/server.md
     note: Without them the big model answers those questions itself, which costs a turn each time.
@@ -569,10 +569,10 @@ components:
     depends_on: [conductor]
     conflicts: []
     knobs:
-      QWEN38_SHADOW_MODEL: {"on": "qwen3.5-0.8b", "off": ""}
+      TANDEM_ENGINE_SHADOW_MODEL: {"on": "qwen3.5-0.8b", "off": ""}
     assets: [qwen3.5-0.8b]
     docs: docs/shadow-reader.md
-    note: Qwen3.5-0.8B (1.52 GiB in the live memory split) and up to 4 GiB of session states (QWEN38_SHADOW_GB). The first to unload when memory runs short.
+    note: Qwen3.5-0.8B (1.52 GiB in the live memory split) and up to 4 GiB of session states (TANDEM_ENGINE_SHADOW_GB). The first to unload when memory runs short.
   - id: vision
     label: Vision
     group: features
@@ -688,12 +688,12 @@ components:
     depends_on: []
     conflicts: []
     knobs:
-      QWEN38_KV_FP8:
+      TANDEM_ENGINE_KV_FP8:
         'on': '1'
         'off': '0'
     assets: []
     docs: docs/caches.md
-    note: 'Off by default: off keeps the exact model. On, the 16 attention layers keep e4m3 codes with one fp32 scale a head: 74,496 bytes a token of window instead of 106,752 (the drafters stay bf16). This cache is never paged, so each slot holds its whole window from the start, and the verify graphs and joint graphs stay off. Speed and quality are not measured. Turn it on here (Tools, Features), or put QWEN38_KV_FP8=1 at the end of ~/TandemLLM/run/ops/serve.env and run ~/TandemLLM/bin/tandem restart; /health then shows weights.kv_cache e4m3.'
+    note: 'Off by default: off keeps the exact model. On, the 16 attention layers keep e4m3 codes with one fp32 scale a head: 74,496 bytes a token of window instead of 106,752 (the drafters stay bf16). This cache is never paged, so each slot holds its whole window from the start, and the verify graphs and joint graphs stay off. Speed and quality are not measured. Turn it on here (Tools, Features), or put TANDEM_ENGINE_KV_FP8=1 at the end of ~/TandemLLM/run/ops/serve.env and run ~/TandemLLM/bin/tandem restart; /health then shows weights.kv_cache e4m3.'
     kv_bytes_per_token: 74496
 
 # Parallel requests and the KV memory. kv_bytes_per_token: server/slots.py slot_bytes, 106,752 bytes
@@ -772,7 +772,7 @@ methods:
     max: 1.0
     default: 0.3
     recommended: 0.3
-    knob: QWEN38_DRAFT_TEMP
+    knob: TANDEM_ENGINE_DRAFT_TEMP
     docs: docs/speculative-decoding.md
   - id: request_timeout
     label: Request time limit

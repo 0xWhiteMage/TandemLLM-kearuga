@@ -23,9 +23,9 @@ def test_every_flashnext_switch_is_in_the_reference():
     table = open(os.path.join(ROOT, "docs", "reference", "variables.md")).read()
     fn = sorted(k for k in KNOBS if k.startswith("FN_"))
     assert len(fn) >= 10, fn
-    missing = [k for k in fn if f"| `QWEN38_{k}` | `{KNOBS[k][0] if KNOBS[k][0] not in (None, '') else 'none'}` |" not in table]
+    missing = [k for k in fn if f"| `TANDEM_ENGINE_{k}` | `{KNOBS[k][0] if KNOBS[k][0] not in (None, '') else 'none'}` |" not in table]
     assert not missing, f"not in docs/reference/variables.md (run tools/gen_reference.py): {missing}"
-    return f"{len(fn)} QWEN38_FN_* switches with their defaults"
+    return f"{len(fn)} TANDEM_ENGINE_FN_* switches with their defaults"
 
 
 def test_wren_finds_each_packs_window_and_table():

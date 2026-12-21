@@ -676,13 +676,19 @@ class WorkerPool:
         env["PYTHONPATH"] = self.repo_dir + (f":{env['PYTHONPATH']}" if env.get("PYTHONPATH") else "")
         # Stateless OCR workers serve independent pages, not multi-turn chats: disable chat-carry
         # heuristics (SIDE_NEW_WAIT_S=20s, SIDE_SLOT0_WAIT_S=3s, SIDE_CARRY=600s) that stall new pages.
-        env.setdefault("QWEN38_SIDE_NEW_FIRST", "off")
-        env.setdefault("QWEN38_SIDE_CARRY", "off")
-        env.setdefault("QWEN38_SIDE_NEW_WAIT_S", "0")
-        env.setdefault("QWEN38_SIDE_SLOT0_WAIT_S", "0")
-        env.setdefault("QWEN38_SIDE_RESIDENT_GB", "0")
-        env.setdefault("QWEN38_SIDE_STASH_GB", "0")
-        env.update({str(k): str(v) for k, v in spec.env.items()})
+        spec_env = {str(k): str(v) for k, v in spec.env.items()}
+        for bare, default in (
+            ("SIDE_NEW_FIRST", "off"),
+            ("SIDE_CARRY", "off"),
+            ("SIDE_NEW_WAIT_S", "0"),
+            ("SIDE_SLOT0_WAIT_S", "0"),
+            ("SIDE_RESIDENT_GB", "0"),
+            ("SIDE_STASH_GB", "0"),
+        ):
+            if (f"TANDEM_ENGINE_{bare}" not in env and f"QWEN38_{bare}" not in env
+                    and f"TANDEM_ENGINE_{bare}" not in spec_env and f"QWEN38_{bare}" not in spec_env):
+                env[f"TANDEM_ENGINE_{bare}"] = default
+        env.update(spec_env)
 
         log_fh = open(log_path, "ab")
         try:

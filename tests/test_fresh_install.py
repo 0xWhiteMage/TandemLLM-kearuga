@@ -231,7 +231,7 @@ def _box(name: str = "plain", hf_home: str | None = None) -> dict | None:
     return _BOX[name]
 
 
-def _resolve(box: dict, profile: str, keys=("QWEN38_MODEL",), extra: dict | None = None) -> dict:
+def _resolve(box: dict, profile: str, keys=("TANDEM_ENGINE_MODEL",), extra: dict | None = None) -> dict:
     script = "set -a; . \"$1\"; " + "; ".join(f'echo "{k}=${{{k}-<unset>}}"' for k in keys)
     env = dict(box["env"], QSE_PROFILE_OVERRIDE=profile, **(extra or {}))
     out = subprocess.run(["bash", "-c", script, "-", os.path.join(box["dir"], "run/ops/serve.env")], env=env,
@@ -246,27 +246,27 @@ def test_a_setup_install_resolves_the_base():
         return
     home = box["home"]
     text = open(os.path.join(box["dir"], "run/ops/serve.env")).read()
-    model = text.index("\nQWEN38_MODEL=")
-    assert model < text.index("\nQSE_PROFILE_NAME="), "QWEN38_MODEL is written after the weight profile"
-    assert text.count("\nQWEN38_MODEL=") == 1
+    model = text.index("\nTANDEM_ENGINE_MODEL=")
+    assert model < text.index("\nQSE_PROFILE_NAME="), "TANDEM_ENGINE_MODEL is written after the weight profile"
+    assert text.count("\nTANDEM_ENGINE_MODEL=") == 1
     snaps = os.path.join(home, BASE_SNAP)
-    assert _resolve(box, "")["QWEN38_MODEL"] == snaps
-    assert _resolve(box, "nvfp4")["QWEN38_MODEL"] == snaps
+    assert _resolve(box, "")["TANDEM_ENGINE_MODEL"] == snaps
+    assert _resolve(box, "nvfp4")["TANDEM_ENGINE_MODEL"] == snaps
     for p in ("exl3-2.5", "exl3-4.0", "exl3-6.0"):
-        assert _resolve(box, p)["QWEN38_MODEL"] == os.path.join(home, PLAIN), p
+        assert _resolve(box, p)["TANDEM_ENGINE_MODEL"] == os.path.join(home, PLAIN), p
     # a standalone community pack reads its own folder (server/setup/community.py)
     from server.setup import community, registry
     m, c = next((m, c) for m in registry.load_all()[0].values()
                 for c in registry.community_packs(m) if c["load"] == "standalone")
     with tempfile.TemporaryDirectory() as cdir:
         _write(os.path.join(cdir, c["profile"] + ".env"), community.env(m, c).encode())
-        got = _resolve(box, c["profile"], extra={"QSE_COMMUNITY_ENV_DIR": cdir})["QWEN38_MODEL"]
+        got = _resolve(box, c["profile"], extra={"QSE_COMMUNITY_ENV_DIR": cdir})["TANDEM_ENGINE_MODEL"]
     assert got == os.path.join(home, ".tandemllm/community", c["id"]), got
     # with the full FP8 snapshot in this install's HF cache, the EXL3 profiles read it
     snap = os.path.join(snaps, "c0ffee")
     _write(os.path.join(snap, "config.json"), b"{}")
     try:
-        assert _resolve(box, "exl3-4.0")["QWEN38_MODEL"] == snaps
+        assert _resolve(box, "exl3-4.0")["TANDEM_ENGINE_MODEL"] == snaps
     finally:
         shutil.rmtree(os.path.join(home, ".cache/huggingface/hub/models--Qwen--Qwen3.8-27B-FP8"))
 
@@ -407,10 +407,10 @@ def test_a_setup_install_with_hf_home_keeps_one_cache():
     text = open(os.path.join(box["dir"], "run/ops/serve.env")).read()
     assert f"\nHF_HUB_CACHE='{hub}'\n" in text and text.index("\nHF_HUB_CACHE=") < text.index("\nQSE_PROFILE_NAME=")
     snaps = os.path.join(hub, "models--Qwen--Qwen3.8-27B-FP8", "snapshots")
-    assert _resolve(box, "exl3-4.0")["QWEN38_MODEL"] == os.path.join(home, PLAIN)
+    assert _resolve(box, "exl3-4.0")["TANDEM_ENGINE_MODEL"] == os.path.join(home, PLAIN)
     _write(os.path.join(snaps, "c0ffee", "config.json"), b"{}")
-    got = _resolve(box, "exl3-4.0", keys=("QWEN38_MODEL", "HF_HUB_CACHE"))
-    assert got == {"QWEN38_MODEL": snaps, "HF_HUB_CACHE": hub}, got
+    got = _resolve(box, "exl3-4.0", keys=("TANDEM_ENGINE_MODEL", "HF_HUB_CACHE"))
+    assert got == {"TANDEM_ENGINE_MODEL": snaps, "HF_HUB_CACHE": hub}, got
     from server.setup import registry
     m = registry.load_all(os.path.join(src, "models"))[0]["qwen3.8-27b"]
     for aid in ("exl3-drafters-k3", "exl3-draft-head-k4", "nvfp4-drafters"):

@@ -86,7 +86,9 @@ COND="$(pv QSE_CONDUCTOR_CONFIG)"
         [ -n "$SMOKE_MODEL" ] && [ "$SMOKE_MODEL" != "auto" ] || SMOKE_MODEL="$NAME"
     fi
 }
-DRAFT="$(pv QWEN38_DRAFT_EXL3)"; DHEAD="$(pv QWEN38_DRAFT_HEAD_EXL3)"; C8="$(pv CKPT8)"; C16="$(pv CKPT16)"
+DRAFT="$(pv TANDEM_ENGINE_DRAFT_EXL3)"; [ -n "$DRAFT" ] || DRAFT="$(pv QWEN38_DRAFT_EXL3)"
+DHEAD="$(pv TANDEM_ENGINE_DRAFT_HEAD_EXL3)"; [ -n "$DHEAD" ] || DHEAD="$(pv QWEN38_DRAFT_HEAD_EXL3)"
+C8="$(pv CKPT8)"; C16="$(pv CKPT16)"
 
 # 1. files: the target's weights (fetched when missing), and the files the profile reads besides them:
 #    a 27B profile's assets in its registry entry (the K3 drafters, the K4 draft head, the BF16 drafters
@@ -128,8 +130,9 @@ else
         ${QSE_FETCH_ASSETS:+--also "$QSE_FETCH_ASSETS"}
     RC=$?
     [ "$RC" -eq 0 ] || { say "REFUSING: $NAME's files besides its weights did not fetch (fetch_weights.py exit $RC)"; exit "$RC"; }
-    # the base snapshot as engine/config.py resolves it: QWEN38_MODEL, else the default HF cache folder
-    BASE="$(pv QWEN38_MODEL)"; BASE="${BASE:-$HOME/.cache/huggingface/hub/models--Qwen--Qwen3.8-27B-FP8/snapshots}"
+    # the base snapshot as engine/config.py resolves it: TANDEM_ENGINE_MODEL (or legacy QWEN38_MODEL), else the default HF cache folder
+    BASE="$(pv TANDEM_ENGINE_MODEL)"; [ -n "$BASE" ] || BASE="$(pv QWEN38_MODEL)"
+    BASE="${BASE:-$HOME/.cache/huggingface/hub/models--Qwen--Qwen3.8-27B-FP8/snapshots}"
     # a community pack's files besides its own are exactly its entry's assets, which fetch_weights.py
     # --assets has fetched and checked above (a standalone pack is its own base, fetched below)
     if [ "$MODE" != "--dry-run" ] && [ "$COMMUNITY" = 0 ]; then

@@ -51,17 +51,25 @@ def test_the_defaults_leave_the_suffix_corpus_alone():
 
 
 def test_the_exl3_weights_join_the_defaults_when_set():
-    keys = ("QWEN38_EXL3", "QWEN38_DRAFT_EXL3", "QWEN38_DRAFT_HEAD_EXL3")
+    keys = ("TANDEM_ENGINE_EXL3", "TANDEM_ENGINE_DRAFT_EXL3", "TANDEM_ENGINE_DRAFT_HEAD_EXL3",
+            "QWEN38_EXL3", "QWEN38_DRAFT_EXL3", "QWEN38_DRAFT_HEAD_EXL3")
     old = {k: os.environ.get(k) for k in keys}
     try:
         for k in keys:
             os.environ.pop(k, None)
         base = [str(p) for p in default_paths()]
         assert len(base) == 4, base
-        os.environ.update({"QWEN38_EXL3": "/w/exl3-quants/4.5", "QWEN38_DRAFT_EXL3": "/w/k3",
-                           "QWEN38_DRAFT_HEAD_EXL3": "/w/head-k4"})
+        os.environ.update({"TANDEM_ENGINE_EXL3": "/w/exl3-quants/4.5", "TANDEM_ENGINE_DRAFT_EXL3": "/w/k3",
+                           "TANDEM_ENGINE_DRAFT_HEAD_EXL3": "/w/head-k4"})
         names = [str(p) for p in default_paths()]
         assert names[:len(base)] == base and names[len(base):] == ["/w/exl3-quants/4.5", "/w/k3", "/w/head-k4"]
+        # Legacy QWEN38_* fallback still works
+        for k in ("TANDEM_ENGINE_EXL3", "TANDEM_ENGINE_DRAFT_EXL3", "TANDEM_ENGINE_DRAFT_HEAD_EXL3"):
+            os.environ.pop(k, None)
+        os.environ.update({"QWEN38_EXL3": "/w/legacy-4.5", "QWEN38_DRAFT_EXL3": "/w/legacy-k3",
+                           "QWEN38_DRAFT_HEAD_EXL3": "/w/legacy-head-k4"})
+        names = [str(p) for p in default_paths()]
+        assert names[len(base):] == ["/w/legacy-4.5", "/w/legacy-k3", "/w/legacy-head-k4"]
     finally:
         for k, v in old.items():
             if v is None:

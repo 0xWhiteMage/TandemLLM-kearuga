@@ -1283,14 +1283,16 @@ def bind(state=None, inflight=None, cache_stats=None, info: dict | None = None,
 
 
 def flags_hash(args: dict, env: dict | None = None) -> str:
-    """Sha256 over the effective flags and every QWEN38_* variable: two processes with the same
-    hash ran the same configuration. The values themselves are in /v1/dashboard/system."""
+    """Sha256 over the effective flags and every TANDEM_ENGINE_* / QWEN38_* variable: two processes
+    with the same hash ran the same configuration. The values themselves are in /v1/dashboard/system."""
     import hashlib
     import json
     import os
+    from engine.settings import LEGACY_PREFIX, canonical_knob_env
     env = os.environ if env is None else env
+    knobs = {LEGACY_PREFIX + k: v for k, v in sorted(canonical_knob_env(env).items())}
     blob = json.dumps({"args": {k: str(v) for k, v in sorted(args.items())},
-                       "env": {k: v for k, v in sorted(env.items()) if k.startswith("QWEN38_")}},
+                       "env": knobs},
                       sort_keys=True)
     return hashlib.sha256(blob.encode()).hexdigest()
 

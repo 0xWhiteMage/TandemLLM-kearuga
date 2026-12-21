@@ -1,16 +1,16 @@
-"""Every QWEN38_* knob the engine reads, in one registry, read through one object.
+"""Every TANDEM_ENGINE_* knob the engine reads, in one registry, read through one object.
 
-The engine is configured by environment variables (`ops/serve.env` sets them). They used to be read
-by ~124 `os.environ.get("QWEN38_...", default)` calls spread over 22 modules, each with its own copy
-of the default. This module is now the only place a knob's default is written down, and
-`SETTINGS.get(name)` is the only way the engine reads one.
+The engine is configured by environment variables (`ops/serve.env` sets them). Canonical names use
+the `TANDEM_ENGINE_` prefix; legacy `QWEN38_*` names remain accepted as a fallback (with
+`TANDEM_ENGINE_*` taking precedence when both are set). This module is the only place a knob's
+default is written down, and `SETTINGS.get(name)` is the only way the engine reads one.
 
 What it does not change: WHEN a knob is read. `SETTINGS` views the live process environment, so a
 module that read its knob at import still does (into the same module global) and a function that
 read one per call still does -- every value, every parse, every default is the one the old call
 produced, and `serve.env` keeps working as it is. `tests/test_settings.py` pins that: no engine
-module reads a QWEN38_* variable any other way, and every registry default equals the default the
-removed call carried.
+module reads a TANDEM_ENGINE_* or QWEN38_* variable any other way, and every registry default equals
+the default the removed call carried.
 
 What it adds:
   * one table (`KNOBS`: name -> (default, the module that reads it)) to document, audit and diff;
@@ -528,12 +528,47 @@ def _family_knobs(models_dir: str | None = None) -> dict[str, tuple]:
 KNOBS.update(_family_knobs())
 
 
+PREFIX = "TANDEM_ENGINE_"
+LEGACY_PREFIX = "QWEN38_"
+LEGACY_PREFIXES: tuple[str, ...] = (LEGACY_PREFIX,)
+KNOB_PREFIXES: tuple[str, ...] = (PREFIX, *LEGACY_PREFIXES)
+#: Pre-existing controller/installer env vars that share the TANDEM_ENGINE_ prefix but are NOT engine knobs.
+NON_KNOB_ENV: frozenset[str] = frozenset({"TANDEM_ENGINE_INSTALL_SH", "TANDEM_ENGINE_REF"})
+
+
+def strip_knob_prefix(key: str) -> str | None:
+    """Return the bare knob name when `key` uses `TANDEM_ENGINE_` or legacy `QWEN38_`, else None."""
+    if key in NON_KNOB_ENV:
+        return None
+    for pfx in KNOB_PREFIXES:
+        if key.startswith(pfx):
+            return key[len(pfx):]
+    return None
+
+
+def canonical_knob_env(env: Mapping[str, str]) -> dict[str, str]:
+    """Bare knob name -> value from `env`, with `TANDEM_ENGINE_*` winning over legacy `QWEN38_*`."""
+    out: dict[str, str] = {}
+    for pfx in reversed(KNOB_PREFIXES):
+        for k, v in env.items():
+            if k in NON_KNOB_ENV:
+                continue
+            if k.startswith(pfx):
+                out[k[len(pfx):]] = v
+    return out
+
+
 class EngineSettings:
     """The engine's knobs over an environment mapping (the live `os.environ` by default)."""
 
-    def __init__(self, env: Mapping[str, str] | None = None, prefix: str = "QWEN38_"):
+    def __init__(self, env: Mapping[str, str] | None = None, prefix: str = PREFIX,
+                 legacy_prefixes: tuple[str, ...] | None = None):
         self._env = env
         self.prefix = prefix
+        if legacy_prefixes is None:
+            self.legacy_prefixes = LEGACY_PREFIXES if prefix == PREFIX else ()
+        else:
+            self.legacy_prefixes = tuple(legacy_prefixes)
 
     @property
     def env(self) -> Mapping[str, str]:
@@ -546,15 +581,26 @@ class EngineSettings:
             if name not in KNOBS:
                 raise KeyError(f"{self.prefix}{name} is not a registered knob (engine/settings.py KNOBS)")
             default = KNOBS[name][0]
-        return self.env.get(self.prefix + name, default)
+        env = self.env
+        key = self.prefix + name
+        if key in env:
+            return env[key]
+        for lp in self.legacy_prefixes:
+            lkey = lp + name
+            if lkey in env:
+                return env[lkey]
+        return default
 
     def is_set(self, name: str) -> bool:
-        return (self.prefix + name) in self.env
+        env = self.env
+        if (self.prefix + name) in env:
+            return True
+        return any((lp + name) in env for lp in self.legacy_prefixes)
 
     def describe(self) -> dict[str, dict]:
         return {k: {"value": self.get(k), "default": d, "set": self.is_set(k), "read_in": where}
                 for k, (d, where) in sorted(KNOBS.items())}
 
 
-#: The process's settings: the live environment, prefix QWEN38_.
+#: The process's settings: the live environment, prefix TANDEM_ENGINE_ (legacy fallback QWEN38_).
 SETTINGS = EngineSettings()

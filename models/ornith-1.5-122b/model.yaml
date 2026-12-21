@@ -244,10 +244,10 @@ components:
   - conductor
   conflicts: []
   knobs:
-    QWEN38_NARRATOR_MODEL:
+    TANDEM_ENGINE_NARRATOR_MODEL:
       'on': qwen3.5-2b
       'off': ''
-    QWEN38_NARRATOR_DIR:
+    TANDEM_ENGINE_NARRATOR_DIR:
       'on': ${HOME}/.qwen38-spark-engine/models/qwen3.5-2b
       'off': ''
   assets:
@@ -269,7 +269,7 @@ components:
   - conductor
   conflicts: []
   knobs:
-    QWEN38_DECIDER_MODELS:
+    TANDEM_ENGINE_DECIDER_MODELS:
       'on': laya-english,laya-multilingual,laya-typed-decisions
       'off': ''
   assets:
@@ -368,12 +368,12 @@ components:
   depends_on: []
   conflicts: []
   knobs:
-    QWEN38_Q35M_KV_FP8:
+    TANDEM_ENGINE_Q35M_KV_FP8:
       'on': '1'
       'off': '0'
   assets: []
   docs: docs/caches.md
-  note: 'Off by default: off keeps the exact model. On (SPD-150), the 12 attention layers keep e4m3 codes with one fp32 scale a head: 12,480 bytes a token of window instead of 24,576 (the MTP layer stays bf16). Speed and quality are not measured. Turn it on here (Tools, Features), or put QWEN38_Q35M_KV_FP8=1 at the end of ~/TandemLLM/run/ops/serve.env and run ~/TandemLLM/bin/tandem restart; /health then shows weights.kv_cache e4m3.'
+  note: 'Off by default: off keeps the exact model. On (SPD-150), the 12 attention layers keep e4m3 codes with one fp32 scale a head: 12,480 bytes a token of window instead of 24,576 (the MTP layer stays bf16). Speed and quality are not measured. Turn it on here (Tools, Features), or put TANDEM_ENGINE_Q35M_KV_FP8=1 at the end of ~/TandemLLM/run/ops/serve.env and run ~/TandemLLM/bin/tandem restart; /health then shows weights.kv_cache e4m3.'
   kv_bytes_per_token: 12480
 parallelism:
   slots:

@@ -242,7 +242,7 @@ measurements:
   method: >-
     The ENG-229 A/B's served arm on 3.05: one fresh server, prompts prose / chat / code, one greedy
     request each, thinking off, up to 512 new tokens, the MTP layer with the lookup in one tree cut by
-    StairCut (QWEN38_FN_LOOKUP=1, as the profiles serve it). One run a cell; caches, the conductor and
+    StairCut (TANDEM_ENGINE_FN_LOOKUP=1, as the profiles serve it). One run a cell; caches, the conductor and
     parallel slots off.
   source: ENG-229 A/B, 2026-10-12 03:22 (raw data spark ~/fn2/runs/e229-look.json)
   rows:
@@ -354,10 +354,10 @@ components:
   - conductor
   conflicts: []
   knobs:
-    QWEN38_NARRATOR_MODEL:
+    TANDEM_ENGINE_NARRATOR_MODEL:
       'on': qwen3.5-2b
       'off': ''
-    QWEN38_NARRATOR_DIR:
+    TANDEM_ENGINE_NARRATOR_DIR:
       'on': ${HOME}/.qwen38-spark-engine/models/qwen3.5-2b
       'off': ''
   assets:
@@ -381,7 +381,7 @@ components:
   - conductor
   conflicts: []
   knobs:
-    QWEN38_DECIDER_MODELS:
+    TANDEM_ENGINE_DECIDER_MODELS:
       'on': laya-english,laya-multilingual,laya-typed-decisions
       'off': ''
   assets:
@@ -403,13 +403,13 @@ components:
   - conductor
   conflicts: []
   knobs:
-    QWEN38_SHADOW_MODEL:
+    TANDEM_ENGINE_SHADOW_MODEL:
       'on': qwen3.5-0.8b
       'off': ''
   assets:
   - qwen3.5-0.8b
   docs: docs/shadow-reader.md
-  note: Qwen3.5-0.8B (1.52 GiB in the live memory split) and up to 4 GiB of session states (QWEN38_SHADOW_GB). The
+  note: Qwen3.5-0.8B (1.52 GiB in the live memory split) and up to 4 GiB of session states (TANDEM_ENGINE_SHADOW_GB). The
     first to unload when memory runs short.
 - id: vision
   label: Vision
@@ -544,12 +544,12 @@ components:
   depends_on: []
   conflicts: []
   knobs:
-    QWEN38_FN_KV_FP8:
+    TANDEM_ENGINE_FN_KV_FP8:
       'on': '1'
       'off': '0'
   assets: []
   docs: docs/caches.md
-  note: 'Off by default: off keeps the exact model. On (SPD-150), the 12 attention layers keep e4m3 codes with one fp32 scale a head: 18,944 bytes a token of window instead of 31,040 (the indexer keys and the MTP layer stay bf16). A decode token reads at most 2,051 keys a layer, about 50 MB in bf16 beside 4.2 GB of weights on 3.05, so the gain is memory, not speed. Speed and quality are not measured. Turn it on here (Tools, Features), or put QWEN38_FN_KV_FP8=1 at the end of ~/TandemLLM/run/ops/serve.env and run ~/TandemLLM/bin/tandem restart; /health then shows weights.kv_cache e4m3.'
+  note: 'Off by default: off keeps the exact model. On (SPD-150), the 12 attention layers keep e4m3 codes with one fp32 scale a head: 18,944 bytes a token of window instead of 31,040 (the indexer keys and the MTP layer stay bf16). A decode token reads at most 2,051 keys a layer, about 50 MB in bf16 beside 4.2 GB of weights on 3.05, so the gain is memory, not speed. Speed and quality are not measured. Turn it on here (Tools, Features), or put TANDEM_ENGINE_FN_KV_FP8=1 at the end of ~/TandemLLM/run/ops/serve.env and run ~/TandemLLM/bin/tandem restart; /health then shows weights.kv_cache e4m3.'
   kv_bytes_per_token: 18944
 parallelism:
   slots:

@@ -8,14 +8,14 @@ weight profile's (weights, drafters, corpus, the model's own flags), one serve.e
 one that may hold a secret, or QSE_BACKENDS (the engine takes only off). No other key exists here.
 
 THE FINGERPRINT. The disk tier's and the spill's rows are keyed by the engine's code and
-`fingerprint_extra` (server/diskcache.py): every QWEN38_* variable of the engine's environment but the
-prefixes `_NOT_ROWS` names, the variables `_ROW_FILES` names, and the arguments that name weight and
-drafter files, the drafter, the prefix chunk and the narrow arm, which ops/start.sh builds from NV,
-HEAD, CKPT8, CKPT16, QSE_ENGINE_FLAGS and NARROW_ARM, and FUSE_PROJ, which it exports as
-QWEN38_FUSE_PROJ. The prefixes are read from server/diskcache.py's source, so they cannot drift;
-tests/test_remote_overlay.py holds the argument list to start.sh. Setting a QWEN38_* key that was
-unset changes the fingerprint too, even to the engine's default. This file changes nothing the
-fingerprint reads.
+`fingerprint_extra` (server/diskcache.py): every TANDEM_ENGINE_* / QWEN38_* variable of the engine's
+environment but the prefixes `_NOT_ROWS` names, the variables `_ROW_FILES` names, and the arguments
+that name weight and drafter files, the drafter, the prefix chunk and the narrow arm, which
+ops/start.sh builds from NV, HEAD, CKPT8, CKPT16, QSE_ENGINE_FLAGS and NARROW_ARM, and FUSE_PROJ,
+which it exports as TANDEM_ENGINE_FUSE_PROJ. The prefixes are read from server/diskcache.py's source,
+so they cannot drift; tests/test_remote_overlay.py holds the argument list to start.sh. Setting a
+TANDEM_ENGINE_* or QWEN38_* key that was unset changes the fingerprint too, even to the engine's
+default. This file changes nothing the fingerprint reads.
 
 THE LAYERS, in serve.env's order: default (ops/serve.env), install (the keys install.sh wrote into
 run/ops/serve.env), profile (ops/profiles/<name>.env and the shared file it sources), setup
@@ -69,10 +69,10 @@ TYPES = {"QSE_EXT": "module", "QSE_ALLOW_FROM": "cidrs", "QSE_SSH_PORT": "intege
 #: a change of these keys needs no engine restart: the server applies a new value live (engine API
 #: 1.9's PATCH /v1/engine/settings, server/engine_settings.py). Every other key is read at the start
 HOT: tuple = ("QSE_ALLOW_FROM",)
-#: ops/start.sh's sources of fingerprint_extra's arguments and of QWEN38_FUSE_PROJ
+#: ops/start.sh's sources of fingerprint_extra's arguments and of TANDEM_ENGINE_FUSE_PROJ
 START_ARGS = {"NV": "--nvfp4", "HEAD": "--fp8-head", "CKPT8": "--dflash2-ckpt", "CKPT16": "--dflash2-ckpt16",
               "QSE_ENGINE_FLAGS": "--model, --drafter, --prefix-chunk", "NARROW_ARM": "--narrow-arm",
-              "FUSE_PROJ": "QWEN38_FUSE_PROJ"}
+              "FUSE_PROJ": "TANDEM_ENGINE_FUSE_PROJ"}
 #: the roots a path value may name besides the install: the engine's state directory
 STATE_DIRS = (".qwen38-spark-engine",)
 LAYERS = ("default", "install", "profile", "setup", "local", "managed", "mode")
@@ -100,7 +100,7 @@ def _fingerprint_rules(root: str) -> tuple[tuple, tuple]:
 
 
 def feeds_fingerprint(key: str, not_rows: tuple, row_files: tuple) -> bool:
-    return (key.startswith("QWEN38_") and not key.startswith(not_rows)) or key in row_files or key in START_ARGS
+    return (key.startswith(("TANDEM_ENGINE_", "QWEN38_")) and not key.startswith(not_rows)) or key in row_files or key in START_ARGS
 
 
 def _unquote(v: str) -> str:

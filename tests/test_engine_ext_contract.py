@@ -276,7 +276,8 @@ def test_the_knobs():
     from engine import settings
     with open(os.path.join(DIR, "knobs.json")) as f:
         doc = json.load(f)
-    assert doc["prefix"] == "QWEN38_", doc["prefix"]          # EngineSettings' default prefix
+    assert doc["prefix"] == settings.PREFIX == "TANDEM_ENGINE_", doc["prefix"]
+    assert doc.get("legacy_prefix") == "QWEN38_", doc.get("legacy_prefix")
     bad = []
     for name, default in doc["knobs"].items():
         row = settings.KNOBS.get(name)

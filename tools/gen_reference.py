@@ -180,7 +180,7 @@ def render_default(node, ctx: dict) -> str:
             name = first.value if isinstance(first, ast.Constant) else render_default(first, ctx)
             if fn in ("_S.get", "SETTINGS.get"):
                 d = ctx.get("knobs", {}).get(name, (None,))[0]
-                return f"{d if d not in (None, '') else 'none'} (QWEN38_{name})"
+                return f"{d if d not in (None, '') else 'none'} (TANDEM_ENGINE_{name})"
             if len(node.args) > 1:
                 return f"{render_default(node.args[1], ctx)} ({name})"
             return f"none ({name})"
@@ -444,7 +444,7 @@ EXT_KNOBS = os.path.join("contracts", "engine-ext-v1", "knobs.json")
 
 
 def ext_knobs(root: str) -> set:
-    """The QWEN38_* names the engine extension reads (engine-ext-v1 knobs.json): TandemApp's rows."""
+    """The TANDEM_ENGINE_* names the engine extension reads (engine-ext-v1 knobs.json): TandemApp's rows."""
     with open(os.path.join(root, EXT_KNOBS), encoding="utf-8") as fh:
         return set(json.load(fh)["knobs"])
 
@@ -457,9 +457,9 @@ def gen_engine_knobs(root: str, knobs: dict, served: dict) -> str:
             continue
         default, mod = knobs[name][0], knobs[name][1]
         d = "none" if default in (None, "") else str(default)
-        sv = served.get("QWEN38_" + name, "")
-        rows.append([code("QWEN38_" + name), code(d), (code(sv) + " · " if sv else "") + code(mod)])
-    return table("Every QWEN38_* switch the engine reads, with the value ops/serve.env sets (the extension's, in contracts/engine-ext-v1/knobs.json, are in TandemApp's docs)",
+        sv = served.get("TANDEM_ENGINE_" + name, served.get("QWEN38_" + name, ""))
+        rows.append([code("TANDEM_ENGINE_" + name), code(d), (code(sv) + " · " if sv else "") + code(mod)])
+    return table("Every TANDEM_ENGINE_* switch the engine reads (legacy QWEN38_* accepted as fallback), with the value ops/serve.env sets (the extension's, in contracts/engine-ext-v1/knobs.json, are in TandemApp's docs)",
                  ["Variable", "Code default", "Served value · read in"], rows)
 
 
@@ -467,7 +467,7 @@ def gen_serve_env(root: str, knobs: dict) -> str:
     pairs = read_serve_env(root)
     rows = []
     for k, v in pairs:
-        if k.startswith("QWEN38_"):
+        if k.startswith(("TANDEM_ENGINE_", "QWEN38_")):
             kind = "engine switch"
         elif k.startswith("QSE_"):
             kind = "server setting"
@@ -525,6 +525,8 @@ def gen_tandem_vars(root: str) -> str:
     rows = []
     for name in sorted(found):
         if "<" in name:
+            continue
+        if name.startswith("TANDEM_ENGINE_") and name not in ("TANDEM_ENGINE_INSTALL_SH", "TANDEM_ENGINE_REF"):
             continue
         files = sorted(found[name])
         rows.append([code(name), "read in " + code(", ".join(files[:2]))])

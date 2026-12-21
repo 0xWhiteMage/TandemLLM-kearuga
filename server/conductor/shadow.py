@@ -83,7 +83,7 @@ def pool_slack_gib() -> float:
 JOURNAL_KEEP = 5000
 MODES = ("off", "on")
 ROUTER_MODES = ("off", "shadow")
-OFF_WHY = ("this engine serves no shadow reader: QWEN38_SHADOW_MODEL is empty (set it in "
+OFF_WHY = ("this engine serves no shadow reader: TANDEM_ENGINE_SHADOW_MODEL is empty (set it in "
            "ops/serve.env, e.g. qwen3.5-0.8b, and restart)")
 # SRV-339: a model whose adapter says its reasoning was never read by the reader (`caps.shadow`)
 NOT_VALIDATED_WHY = ("the shadow reader is not started: its thought lines and router verdicts were "
@@ -837,7 +837,7 @@ def start(state: dict, gate, *, fake: bool = False, log=print):
     from engine import generative
     from engine.generative.qwen35 import NAMES
     if name not in NAMES and not name.startswith(generative.FAKE_PREFIXES):
-        raise ValueError(f"QWEN38_SHADOW_MODEL={name}: the shadow reader needs a Qwen3.5 model "
+        raise ValueError(f"TANDEM_ENGINE_SHADOW_MODEL={name}: the shadow reader needs a Qwen3.5 model "
                          f"({', '.join(NAMES)})")
     narr = state.get("narrator")
     slot = None

@@ -61,7 +61,7 @@ def env_from_file(path: str) -> dict[str, str]:
     for kv in out.split("\0"):
         if "=" in kv:
             k, v = kv.split("=", 1)
-            if k.startswith("QWEN38_"):
+            if k.startswith(("TANDEM_ENGINE_", "QWEN38_")):
                 env[k] = v
     return env
 
@@ -184,11 +184,13 @@ def main() -> None:
     for kv in a.env:
         k, v = kv.split("=", 1)
         knobs[k] = os.path.expanduser(v)
-    knobs.setdefault("QWEN38_PROBE_SNAPSHOTS", "off")
+    if "TANDEM_ENGINE_PROBE_SNAPSHOTS" not in knobs and "QWEN38_PROBE_SNAPSHOTS" not in knobs:
+        knobs["TANDEM_ENGINE_PROBE_SNAPSHOTS"] = "off"
     env.update(knobs)
     env.update({"PYTHONPATH": f"{repo}:{a.pythonpath}", "TZ": "Europe/Berlin"})
-    for k in ("QWEN38_DECIDER_MODELS", "QWEN38_NARRATOR_MODEL", "QWEN38_SHADOW_MODEL"):
-        env[k] = ""
+    for bare in ("DECIDER_MODELS", "NARRATOR_MODEL", "SHADOW_MODEL"):
+        env["TANDEM_ENGINE_" + bare] = ""
+        env.pop("QWEN38_" + bare, None)
     log = Path(os.path.expanduser(a.json)).with_suffix(".server.log")
     cmd = server_cmd(a)
     proc = None

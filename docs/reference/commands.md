@@ -30,14 +30,14 @@
 | `--reasoning-format` | `tags` | how the reasoning block reaches the client: inside &lt;think&gt;&lt;/think&gt; in content (default, and what Open WebUI folds on), as OpenAI-style reasoning\_content deltas, or both. One of: tags, reasoning\_content, both. |
 | `--drafter` | `mtp` | the drafter set. lenrouter, the served one, holds both DFlash2 widths beside the lookup drafter; none decodes one token a step. One of: mtp, router, merged, dflash2, lenrouter, lookup, none. |
 | `--tree` | `off (a switch)` | verify a draft TREE per step instead of a chain, where the drafter builds one; see docs/speculative-decoding.md. |
-| `--regenerate` | `sample (QWEN38_REGENERATE)` | : a regenerate (the same conversation again after it was answered, under a TandemLLM plan; or X-Tandem-Regenerate: 1) samples with a fresh seed; every other request keeps its own sampling (greedy by default). One of: sample, off. |
-| `--regenerate-temperature` | `0.7 (QWEN38_REGEN_TEMPERATURE)` | a regenerate's temperature (QWEN38\_REGEN\_TEMPERATURE). |
-| `--regenerate-top-p` | `0.95 (QWEN38_REGEN_TOP_P)` | a regenerate's top-p (QWEN38\_REGEN\_TOP\_P). |
-| `--regenerate-top-k` | `20 (QWEN38_REGEN_TOP_K)` | a regenerate's top-k (QWEN38\_REGEN\_TOP\_K). |
+| `--regenerate` | `sample (TANDEM_ENGINE_REGENERATE)` | : a regenerate (the same conversation again after it was answered, under a TandemLLM plan; or X-Tandem-Regenerate: 1) samples with a fresh seed; every other request keeps its own sampling (greedy by default). One of: sample, off. |
+| `--regenerate-temperature` | `0.7 (TANDEM_ENGINE_REGEN_TEMPERATURE)` | a regenerate's temperature (TANDEM\_ENGINE\_REGEN\_TEMPERATURE). |
+| `--regenerate-top-p` | `0.95 (TANDEM_ENGINE_REGEN_TOP_P)` | a regenerate's top-p (TANDEM\_ENGINE\_REGEN\_TOP\_P). |
+| `--regenerate-top-k` | `20 (TANDEM_ENGINE_REGEN_TOP_K)` | a regenerate's top-k (TANDEM\_ENGINE\_REGEN\_TOP\_K). |
 | `--sampled-tree` | `none; served: det` | let a SAMPLED request keep the tree verify. One of: det, mixed. |
 | `--budget` | `16` | nodes per tree, anchor included. |
 | `--df2-temp` | `1` | the block drafter's temperature for its own proposals. |
-| `--corpus` | `none (QWEN38_CORPUS)` | the lookup drafter's corpus: a directory of token ids with a suffix array (tools/build\_corpus.py). |
+| `--corpus` | `none (TANDEM_ENGINE_CORPUS)` | the lookup drafter's corpus: a directory of token ids with a suffix array (tools/build\_corpus.py). |
 | `--depth` | `3` | the drafter's depth for the older chain drafters. |
 | `--k` | `0` | verify block size; 0 = the drafter's depth. |
 | `--draft-head` | `none` | an optional separate head file for the drafter. |
@@ -52,8 +52,8 @@
 | `--len-latch` | `on (--no-len-latch turns it off)` | decide the block width ONCE a request, four wide blocks, up to four narrow probes, then no more switching. |
 | `--learn-cost` | `on (--no-learn-cost turns it off)` | the length router learns its verify and draft costs from the blocks it times, across requests (default). --no-learn-cost keeps the served price table; timings inside a request still size its blocks, so two runs can part at a near tie. |
 | `--len-explore` | `32` | blocks between forced wide probes when nothing suggests one. |
-| `--deep` | `0 (QWEN38_DEEP)` | with --drafter lenrouter --tree: after --deep-after wide blocks in a row commit their whole width, propose the lookup drafter's long exact continuation of this request's text as one chain of up to this many rows. 0 = off. |
-| `--deep-after` | `2 (QWEN38_DEEP_AFTER)` | full wide blocks in a row before a deep chain (2 keeps it off new text). |
+| `--deep` | `0 (TANDEM_ENGINE_DEEP)` | with --drafter lenrouter --tree: after --deep-after wide blocks in a row commit their whole width, propose the lookup drafter's long exact continuation of this request's text as one chain of up to this many rows. 0 = off. |
+| `--deep-after` | `2 (TANDEM_ENGINE_DEEP_AFTER)` | full wide blocks in a row before a deep chain (2 keeps it off new text). |
 | `--narrow-arm` | `on` | with --drafter lenrouter: build the block-8 drafter arm (on, the served default) or run the block-16 arm alone. One of: on, off. |
 | `--drop-idle` | `off (--drop-idle turns it on); served: on` | release the arm that LOSES the latch for the rest of the request: no tap, no sync, and nothing of it in the state snapshot. |
 | `--relax-tau` | `1` | Breaks the agreement rule: accept a drafted token whose probability is at least this fraction of the argmax's. 1.0, the default, keeps the rule. |
@@ -95,7 +95,7 @@
 | `--response-cache` | `off (a switch)` | OPT-IN. Answer an identical (prompt, params) request from memory. |
 | `--response-cache-mb` | `256` | the response cache's budget in MiB. |
 | `--response-cache-ttl` | `3600` | seconds a response cache entry is kept. |
-| `--suffix-store` | `~/.qwen38-spark-engine/suffix (QWEN38_SUFFIX_STORE)` | directory for the persistent suffix store of what this engine has read and written, which the lookup drafter reads as a second corpus. |
+| `--suffix-store` | `~/.qwen38-spark-engine/suffix (TANDEM_ENGINE_SUFFIX_STORE)` | directory for the persistent suffix store of what this engine has read and written, which the lookup drafter reads as a second corpus. |
 | `--suffix-store-readonly` | `off (a switch)` | read the suffix store and never append to it: a fixed benchmark measured against a store of real traffic must not write itself into it. |
 | `--suffix-store-mb` | `192` | cap on the store, in MiB of int32 token ids (192 MiB = 48 M tokens). |
 | `--disk-cache` | `off; served: (a path)` | the disk tier: a directory on the NVMe for prompt-prefix state, prefixes prefilled more than once, a session's first long request, under the caches in RAM, or off (the default). |

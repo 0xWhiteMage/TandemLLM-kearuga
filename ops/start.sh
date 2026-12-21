@@ -213,9 +213,9 @@ fi
 # the conductor's config (QSE_CONDUCTOR_CONFIG): `TandemLLM` exists on the :8000 service only. And
 # for the disk tier (QSE_DISK_CACHE, C1): a row, gate or soak server never reads or writes it, so a
 # benchmark row can never be a disk hit. And for the proxy's config database (QSE_BACKENDS).
-export PYTHONPATH TZ=Europe/Berlin QSE_OPS_DIR="$HERE" QWEN38_FUSE_PROJ="$FUSE_PROJ" \
-       QWEN38_DF2_TREE_MODE="$QWEN38_DF2_TREE_MODE" \
-       QWEN38_TREE_ALIAS_STATE="$QWEN38_TREE_ALIAS_STATE"
+export PYTHONPATH TZ=Europe/Berlin QSE_OPS_DIR="$HERE" TANDEM_ENGINE_FUSE_PROJ="$FUSE_PROJ" \
+       TANDEM_ENGINE_DF2_TREE_MODE="${TANDEM_ENGINE_DF2_TREE_MODE:-${QWEN38_DF2_TREE_MODE:-nodes}}" \
+       TANDEM_ENGINE_TREE_ALIAS_STATE="${TANDEM_ENGINE_TREE_ALIAS_STATE:-${QWEN38_TREE_ALIAS_STATE:-0}}"
 LATCH_FLAG=""; [ "${LEN_LATCH:-0}" = "1" ] && LATCH_FLAG="--len-latch"
 DROP_FLAG=""; [ "${DROP_IDLE:-0}" = "1" ] && DROP_FLAG="--drop-idle"
 # the kill switch: LIVE_ACTIVITY=off in serve.env keeps the live view at contract 1.1 with the
@@ -362,7 +362,7 @@ for i in $(seq 1 300); do
         # then the decision models the conductor's `deciders` document loads on start (ENG-179):
         # the engine loads them itself, in the background, one at a time through the residency
         # planner; a refusal is journaled and chat is served either way. /readyz says when they are warm
-        if [ -n "${QWEN38_DECIDER_MODELS:-}" ]; then
+        if [ -n "${TANDEM_ENGINE_DECIDER_MODELS:-${QWEN38_DECIDER_MODELS:-}}" ]; then
             HR=false; [ "${HOLD_RESTART:-0}" = "1" ] && HR=true
             curl -sf -m 10 -X POST -H 'Content-Type: application/json' \
                 -d "{\"service_start\": true, \"hold_restart\": $HR}" \
@@ -374,7 +374,7 @@ for i in $(seq 1 300); do
         # time), in the start's idle window, through the residency planner; the server's keeper
         # loads it again whenever it is not loaded. 0.11.3: the role is off by default, and the
         # engine answers 409 role_off without loading it
-        if [ -n "${QWEN38_NARRATOR_MODEL:-}" ]; then
+        if [ -n "${TANDEM_ENGINE_NARRATOR_MODEL:-${QWEN38_NARRATOR_MODEL:-}}" ]; then
             HR=false; [ "${HOLD_RESTART:-0}" = "1" ] && HR=true
             NC="$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
                 -d "{\"service_start\": true, \"hold_restart\": $HR}" \

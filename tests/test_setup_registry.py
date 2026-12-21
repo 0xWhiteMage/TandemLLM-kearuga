@@ -268,24 +268,26 @@ def test_every_knob_is_registered():
     m = registry.load(SEED)
     assert registry.unregistered_keys(m) == [], registry.unregistered_keys(m)
     keys = registry.env_keys(m)
-    for k in ("QSE_PARALLEL", "MAX_LEN", "QSE_KV_POOL", "QWEN38_NARRATOR_MODEL", "VISION",
+    for k in ("QSE_PARALLEL", "MAX_LEN", "QSE_KV_POOL", "TANDEM_ENGINE_NARRATOR_MODEL", "VISION",
               "RESPONSE_CACHE", "SAMPLED_TREE", "QSE_SIDE_GRAPHS"):
         assert k in keys, k
     bad = copy.deepcopy(m)
-    bad["components"][1]["knobs"] = {"QWEN38_NOT_A_KNOB": {"on": "1", "off": ""},
+    bad["components"][1]["knobs"] = {"TANDEM_ENGINE_NOT_A_KNOB": {"on": "1", "off": ""},
+                                     "QWEN38_NOT_A_KNOB": {"on": "1", "off": ""},
                                      "QSE_NOT_READ": {"on": "1", "off": ""},
                                      "NOT_IN_SERVE_ENV": {"on": "1", "off": ""}}
     got = registry.unregistered_keys(bad)
-    assert len(got) == 3 and all(k in " ".join(got) for k in
-                                 ("QWEN38_NOT_A_KNOB", "QSE_NOT_READ", "NOT_IN_SERVE_ENV")), got
+    assert len(got) == 4 and all(k in " ".join(got) for k in
+                                 ("TANDEM_ENGINE_NOT_A_KNOB", "QWEN38_NOT_A_KNOB", "QSE_NOT_READ",
+                                  "NOT_IN_SERVE_ENV")), got
 
 
 def _profile_env(name: str) -> dict:
     """What ops/profiles/<name>.env sets for the registry's fields, through bash (the _exl3 and
     _flashnext templates included). The table policy is the family's own knob: Flash-Next's
-    QWEN38_FN_TABLE, Hy4-flash's QWEN38_HY4_TABLE."""
+    TANDEM_ENGINE_FN_TABLE, Hy4-flash's TANDEM_ENGINE_HY4_TABLE."""
     out = subprocess.run(["bash", "-c", 'REPO="$1"; HOME=/h; set -a; . "$1/ops/profiles/$2.env"; '
-                          'echo "$QSE_WEIGHTS_HF|$QSE_WEIGHTS_GB|$QSE_WEIGHTS_REVISION|${QWEN38_FN_TABLE:-$QWEN38_HY4_TABLE}"',
+                          'echo "$QSE_WEIGHTS_HF|$QSE_WEIGHTS_GB|$QSE_WEIGHTS_REVISION|${TANDEM_ENGINE_FN_TABLE:-$TANDEM_ENGINE_HY4_TABLE}"',
                           "-", ROOT, name], capture_output=True, text=True, check=True).stdout.strip()
     hf, gb, rev, table = out.split("|")
     return {"hf": hf, "gb": float(gb), "revision": rev or None, "table": table or None}
@@ -630,7 +632,8 @@ def test_the_mock_copy():
 # NemotronH tables for the measured table's unit tests (not served by the mock)
 MOCKED = (
     "qwen3.8-27b", "qwen3.8-flash-next", "lfm2.5-24b-a2b",
-) + NEMOTRON_TABLES + ("inkling-2-mini", "minicpm5-15b-a2.5b", "qwen4-35b-a3b", "hc-cascade-qwen4-35b-a3b", "nemochonk-nano-95b-a7b", "muse-glimmer-1.5-30b")
+) + NEMOTRON_TABLES + ("inkling-2-mini", "minicpm5-15b-a2.5b", "qwen4-35b-a3b", "hc-cascade-qwen4-35b-a3b",
+                       "nemochonk-nano-95b-a7b", "muse-glimmer-1.5-30b", "nemotron-labs-cascade-3-30b-a3b")
 
 
 def test_tool_eval_validation():

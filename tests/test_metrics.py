@@ -700,9 +700,16 @@ def test_build_info_and_the_code_hash_row3_records():
     (name, labels, value), = fam["qse_build_info"]["samples"]
     assert value == 1.0 and set(labels) == {"version", "git_sha", "code_sha256", "flags_sha256"}
     assert labels["code_sha256"] == h and len(labels["flags_sha256"]) == 64
-    assert M.flags_hash({"max_len": 8}, env={"QWEN38_DEEP": "32"}) != \
-        M.flags_hash({"max_len": 8}, env={"QWEN38_DEEP": "0"})
+    assert M.flags_hash({"max_len": 8}, env={"TANDEM_ENGINE_DEEP": "32"}) == \
+        M.flags_hash({"max_len": 8}, env={"QWEN38_DEEP": "32"})
+    assert M.flags_hash({"max_len": 8}, env={"TANDEM_ENGINE_DEEP": "32"}) != \
+        M.flags_hash({"max_len": 8}, env={"TANDEM_ENGINE_DEEP": "0"})
+    assert M.flags_hash({"max_len": 8}, env={"TANDEM_ENGINE_DEEP": "32", "QWEN38_DEEP": "0"}) == \
+        M.flags_hash({"max_len": 8}, env={"TANDEM_ENGINE_DEEP": "32"})
     assert M.flags_hash({"a": 1}, env={"HOME": "/x"}) == M.flags_hash({"a": 1}, env={})
+    assert M.flags_hash({"a": 1}, env={"TANDEM_ENGINE_REF": "v1.0.0",
+                                       "TANDEM_ENGINE_INSTALL_SH": "/tmp/install.sh"}) == \
+        M.flags_hash({"a": 1}, env={})
     M._SOURCES.pop("build", None)
 
 

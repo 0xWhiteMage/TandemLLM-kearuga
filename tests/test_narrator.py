@@ -657,7 +657,7 @@ def test_the_routes():
         return h.sent
 
     st, out = call("GET", "/v1/conductor/narrator/status")
-    assert st == 200 and out["enabled"] is False and "QWEN38_NARRATOR_MODEL" in out["why"]
+    assert st == 200 and out["enabled"] is False and "TANDEM_ENGINE_NARRATOR_MODEL" in out["why"]
     assert call("POST", "/v1/conductor/narrator/try", {"events": [{"kind": "route"}]})[0] == 404
     s, m = fake_slot(planner=lambda name, **kw: {"allowed": True, "reason": None})
     app.STATE["narrator"] = narr_mod.Narrator(s, role=lambda: narr_mod.role_doc(app.STATE))

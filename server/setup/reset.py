@@ -116,8 +116,9 @@ def size(path: str, limit_s: float = SIZE_S) -> tuple[int, int, bool]:
 
 # the arguments and environment variables that name weights an engine reads
 WEIGHT_ARGS = ("--nvfp4", "--fp8-head", "--exl3", "--draft-exl3", "--draft-head")
-WEIGHT_ENV = ("QWEN38_EXL3", "QWEN38_NVFP4", "QWEN38_FP8_HEAD", "QSE_WEIGHTS_DIR")
-WEIGHT_ENV_PREFIX = ("QWEN38_DRAFT_",)
+WEIGHT_ENV = ("TANDEM_ENGINE_EXL3", "TANDEM_ENGINE_NVFP4", "TANDEM_ENGINE_FP8_HEAD",
+              "QWEN38_EXL3", "QWEN38_NVFP4", "QWEN38_FP8_HEAD", "QSE_WEIGHTS_DIR")
+WEIGHT_ENV_PREFIX = ("TANDEM_ENGINE_DRAFT_", "QWEN38_DRAFT_")
 ACTIVE_UNKNOWN = "the active weight profile is not known on this box, so no weights are removed"
 
 
@@ -275,8 +276,10 @@ def items(level: int, app=None) -> list[dict]:
             out.append(_item(shadow, "The shadow reader's saved sessions",
                              action="skip" if on else "remove",
                              note="kept while the shadow reader runs" if on else None))
-        suffix = _env(["QWEN38_SUFFIX_STORE"]).get("QWEN38_SUFFIX_STORE") or \
-            os.path.join(state_dir(), "suffix")
+        got_suffix = _env(["TANDEM_ENGINE_SUFFIX_STORE", "QWEN38_SUFFIX_STORE"])
+        suffix = (got_suffix.get("TANDEM_ENGINE_SUFFIX_STORE")
+                  or got_suffix.get("QWEN38_SUFFIX_STORE")
+                  or os.path.join(state_dir(), "suffix"))
         if suffix and suffix != "off" and os.path.lexists(os.path.expanduser(suffix)):
             # a running store appends to its log after every request: removing the folder under
             # it made every later request fail, so the engine empties it under its own lock

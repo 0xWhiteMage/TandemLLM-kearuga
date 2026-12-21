@@ -14772,13 +14772,13 @@ def parser() -> argparse.ArgumentParser:
                          "by default). `off`: no detection (server/regenerate.py)")
     ap.add_argument("--regenerate-temperature", type=float,
                     default=float(_S.get("REGEN_TEMPERATURE")),
-                    help="a regenerate's temperature (QWEN38_REGEN_TEMPERATURE)")
+                    help="a regenerate's temperature (TANDEM_ENGINE_REGEN_TEMPERATURE)")
     ap.add_argument("--regenerate-top-p", type=float,
                     default=float(_S.get("REGEN_TOP_P")),
-                    help="a regenerate's top-p (QWEN38_REGEN_TOP_P)")
+                    help="a regenerate's top-p (TANDEM_ENGINE_REGEN_TOP_P)")
     ap.add_argument("--regenerate-top-k", type=int,
                     default=int(_S.get("REGEN_TOP_K")),
-                    help="a regenerate's top-k (QWEN38_REGEN_TOP_K)")
+                    help="a regenerate's top-k (TANDEM_ENGINE_REGEN_TOP_K)")
     ap.add_argument("--sampled-tree", nargs="?", const="det", default="",
                     choices=("", "det", "mixed"),
                     help="let a SAMPLED request keep the tree verify. `det` (the bare "
@@ -14797,7 +14797,7 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--price-table", default=os.environ.get("QSE_PRICE_TABLE", ""),
                     help="FILE[:NAME], the routers' verify/draft/rollback prices for this "
                          "weight set (engine/prices.py); empty = the NVFP4 constants in the code. "
-                         "QWEN38_TREE_MS still overrides the tree curve")
+                         "TANDEM_ENGINE_TREE_MS still overrides the tree curve")
     ap.add_argument("--fp8-head", default=None,
                     help="e4m3 lm_head from tools/quant_head.py; halves the head's 2.54 GB in "
                          "both the verify pass and the block drafter's top-k read. `build` (or "
@@ -14836,15 +14836,15 @@ def parser() -> argparse.ArgumentParser:
                     help="with --drafter lenrouter --tree: after --deep-after wide blocks in a row "
                          "commit their whole width, propose the lookup drafter's long exact "
                          "continuation of this request's text as one chain of up to this many rows "
-                         ". 0 = off. Default from QWEN38_DEEP")
+                         ". 0 = off. Default from TANDEM_ENGINE_DEEP")
     ap.add_argument("--deep-after", type=int,
                     default=int(_S.get("DEEP_AFTER")),
                     help="full wide blocks in a row before a deep chain (2 keeps it off new "
-                         "text). Default from QWEN38_DEEP_AFTER")
+                         "text). Default from TANDEM_ENGINE_DEEP_AFTER")
     ap.add_argument("--narrow-arm", choices=("on", "off"), default="on",
                     help="with --drafter lenrouter: build the block-8 drafter arm (on, the served "
                          "default) or run the block-16 arm alone (off, SPD-75). Under "
-                         "QWEN38_LEN_MODE=wide the narrow arm is released at every request's first "
+                         "TANDEM_ENGINE_LEN_MODE=wide the narrow arm is released at every request's first "
                          "block and drafts nothing after it, yet holds about 8 GiB at a 262,144 "
                          "window and is synced through every prefill; off refuses any other mode")
     ap.add_argument("--drop-idle", action=argparse.BooleanOptionalAction, default=False,
@@ -15608,7 +15608,7 @@ def _blocking_sync() -> None:
     print(f"[server] blocking sync: driver calls {rc}, primary context flags 0x{flags.value:x} "
           f"(active {active.value})", flush=True)
     if any(rc) or not flags.value & 0x04:
-        raise SystemExit("[server] QWEN38_BLOCKING_SYNC=1 but the context flag did not take")
+        raise SystemExit("[server] TANDEM_ENGINE_BLOCKING_SYNC=1 but the context flag did not take")
 
 
 def _arch_of(model: str | None):

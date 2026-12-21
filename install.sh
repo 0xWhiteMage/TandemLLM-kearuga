@@ -1117,7 +1117,7 @@ if [ ! -f "$TEMPLATE" ] && [ "$DRY" = 1 ]; then
 fi
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }    # single-quoted for the env file
 # The keys this install sets. Every other line of the release's ops/serve.env -- StairCut, the
-# tree, the kernels, every QWEN38_* switch -- is copied as it is.
+# tree, the kernels, every TANDEM_ENGINE_* switch -- is copied as it is.
 ENV_KEYS=()
 ENV_ASSIGN=()
 setv() { ENV_KEYS+=("$1"); ENV_ASSIGN+=("TV_$1=$2"); }
@@ -1132,7 +1132,9 @@ if [ "$UPDATE" = 1 ]; then
     for k in "${KEYS_OLD[@]}"; do
         case "$k" in [A-Za-z_]*) ;; *) die "--update: $OLD_ENV names a key '$k'" ;; esac
         case "$k" in *[!A-Za-z0-9_]*) die "--update: $OLD_ENV names a key '$k'" ;; esac
-        setv "$k" "$(awk -v k="$k" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }' "$OLD_ENV")"
+        val="$(awk -v k="$k" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }' "$OLD_ENV")"
+        if [ "$k" = QWEN38_MODEL ]; then k=TANDEM_ENGINE_MODEL; fi
+        setv "$k" "$val"
     done
     CHATD_OLD="$(sed -n 's/^QSE_CHATD=//p' "$OLD_ENV" | tail -1 | tr -d "'\"")"
     NPORT_OLD="$(sed -n 's/^TANDEM_NODE_PORT=//p' "$OLD_ENV" | tail -1 | tr -dc 0-9)"
@@ -1185,7 +1187,7 @@ elif [ "$CHATD_OLD" = node ] || [ "$CHATD_OLD" = off ]; then
 fi
 setv QSE_USAGE_LEDGER "$(q "$DIR/state/usage/ledger.sqlite3")"
 setv DROP_PAGE_CACHE 0              # bin/tandem drops the weights' page cache with this install's paths
-setv QWEN38_MODEL "$(q "$SNAP_BASE")"
+setv TANDEM_ENGINE_MODEL "$(q "$SNAP_BASE")"
 # a cache of its own (HF_HOME or HF_HUB_CACHE here): the engine, the setup guide and ops/use-profile.sh
 # look for the base and fetch into the same one (OPS-143)
 [ "$HF_HUB_DIR" = "$HOME/.cache/huggingface/hub" ] || setv HF_HUB_CACHE "$(q "$HF_HUB_DIR")"
@@ -1206,12 +1208,12 @@ render_env() {
     printf '# The template is the release'"'"'s ops/serve.env (%s); these keys are this machine'"'"'s:\n' "$TANDEM_REF"
     printf '#   %s\n\n' "${ENV_KEYS[*]}"
     # The keys the template lacks go in before its weight profile (OPS-143), which may replace them: an
-    # EXL3 profile's QWEN38_MODEL is base-plain on a box without the FP8 snapshot, a standalone
+    # EXL3 profile's TANDEM_ENGINE_MODEL is base-plain on a box without the FP8 snapshot, a standalone
     # community pack's is the pack. Appended after it, install.sh's values replaced the profile's.
     # run/local.env is read just before the template's mode block (OPS-260), so a mode set there counts;
     # a template without the block reads it last, as before
     # shellcheck disable=SC2016  # the $0/$1 are awk's
-    env "${ENV_ASSIGN[@]}" LOCAL_LINE="$(printf 'if [ -f %s ]; then . %s; fi' "$(q "$RUN/local.env")" "$(q "$RUN/local.env")")" \
+    env "${ENV_ASSIGN[@]}" LOCAL_LINE="$(printf 'if [ -f %s ]; then _q38_local=%s; . %s; fi' "$(q "$RUN/local.env")" "$(q "$RUN/local.env")" "$(q "$RUN/local.env")")" \
         awk -v keys="${ENV_KEYS[*]}" '
         BEGIN { n = split(keys, k, " "); for (i = 1; i <= n; i++) want[k[i]] = 1 }
         function mine() {
@@ -1262,7 +1264,7 @@ else
         mkdir -p "$DIR/state/usage"
         # --engine-only on an install whose own launchers ran chatd: nothing runs it now, so it stops
         if [ -n "$OLD_CHATD" ] && [ "$MODE_ARG" = engine ]; then chatd_pid_stop "${OLD_CHATD#*|}"; fi
-        ok "wrote $RUN/ops/serve.env (StairCut on: QWEN38_LEN_SWITCH=$(sed -n 's/^QWEN38_LEN_SWITCH=//p' "$RUN/ops/serve.env"), QWEN38_LEN_MODE=$(sed -n 's/^QWEN38_LEN_MODE=//p' "$RUN/ops/serve.env"))"
+        ok "wrote $RUN/ops/serve.env (StairCut on: TANDEM_ENGINE_LEN_SWITCH=$(sed -n 's/^TANDEM_ENGINE_LEN_SWITCH=//p' "$RUN/ops/serve.env"), TANDEM_ENGINE_LEN_MODE=$(sed -n 's/^TANDEM_ENGINE_LEN_MODE=//p' "$RUN/ops/serve.env"))"
     fi
 fi
 
@@ -1403,7 +1405,7 @@ start() {
     local -a nv drop=()
     local f
     IFS=, read -r -a nv <<<"$NV"
-    for f in "$QWEN38_MODEL" ${nv[@]+"${nv[@]}"} "$HEAD" "$CKPT8" "$CKPT16"; do [ -n "$f" ] && drop+=("$f"); done
+    for f in "${TANDEM_ENGINE_MODEL:-${QWEN38_MODEL:-}}" ${nv[@]+"${nv[@]}"} "$HEAD" "$CKPT8" "$CKPT16"; do [ -n "$f" ] && drop+=("$f"); done
     [ "${#drop[@]}" = 0 ] || "$PY" "$REPO/tools/drop_page_cache.py" "${drop[@]}" 2>&1 | tail -1 || true
     echo "[tandem] healthy: $URL/v1"
 }

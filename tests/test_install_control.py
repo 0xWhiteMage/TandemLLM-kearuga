@@ -103,7 +103,7 @@ def test_the_template_loads_without_a_profile():
     assert r.returncode == 0 and "QSE_PROFILE_NAME=nvfp4 " in r.stdout, r.stdout + r.stderr
     # a cold Flash-Next profile: its own `$([ cold = warm ] && ...)` failed the same way
     _profile(repo, "flashnext-4.05\n")
-    r = subprocess.run(["bash", "-c", LOAD + '; echo "KEEP=[$QSE_PAGE_CACHE_KEEP] TABLE=$QWEN38_FN_TABLE"',
+    r = subprocess.run(["bash", "-c", LOAD + '; echo "KEEP=[$QSE_PAGE_CACHE_KEEP] TABLE=$TANDEM_ENGINE_FN_TABLE"',
                         "-", env_file], capture_output=True, text=True, env=env, timeout=30)
     assert r.returncode == 0 and "KEEP=[] TABLE=cold" in r.stdout, r.stdout + r.stderr
     # a community/<id> profile reads its file
@@ -210,7 +210,7 @@ def test_start_drops_only_named_paths():
     C._ctl(d, env, "stop")
     # nothing named: no call at all (with no arguments the tool drops its default paths)
     with open(os.path.join(d, "run", "ops", "serve.env"), "a") as fh:
-        fh.write("QWEN38_MODEL=\n")
+        fh.write("TANDEM_ENGINE_MODEL=\n")
     open(marks, "w").close()
     r = C._ctl(d, env, "start")
     assert r.returncode == 0 and not [ln for ln in open(marks).read().splitlines() if ln.startswith("py ")], \

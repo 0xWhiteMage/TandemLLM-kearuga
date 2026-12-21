@@ -84,7 +84,7 @@ assets:
     - draft-head-lm_head-k3.safetensors
     to: ${HOME}/models/hy4-flash-dfly2-b6-exl3-3.0
     gb: 1.44
-  source: Public on Hugging Face (no token needed); smaller standalone 3-layer DFly2-B6 (block size 6) drafter (EXL3 3.0) and K3 draft head, optional via QWEN38_HY4_DFLY_MODEL (ENG-617, OPS-341).
+  source: Public on Hugging Face (no token needed); smaller standalone 3-layer DFly2-B6 (block size 6) drafter (EXL3 3.0) and K3 draft head, optional via TANDEM_ENGINE_HY4_DFLY_MODEL (ENG-617, OPS-341).
 - id: qwen3.5-2b
   label: Qwen3.5-2B (the narrator, and Wren)
   path: ${HOME}/.qwen38-spark-engine/models/qwen3.5-2b/config.json
@@ -154,7 +154,7 @@ profiles:
     drafted (embedded DFly2 + lookup + StairCut over the pack''s price file) 32.08 and 33.02, 237 rounds for 599 tokens; the
     drafted text equals the plain text. First token after 23.6 to 29.6 s on that prompt (before the fixed-order prompt pass).
     Load 86.8 to 93.4 s, 138 to 144 s from start to healthy; profile limits 79 GiB ceiling and 81 GiB peak (ENG-609).
-    The standalone DFly2-B6 EXL3 3.0 asset (hy4-dfly2-b6-3.0) is available via QWEN38_HY4_DFLY_MODEL. Not in the measured table''s shape.'
+    The standalone DFly2-B6 EXL3 3.0 asset (hy4-dfly2-b6-3.0) is available via TANDEM_ENGINE_HY4_DFLY_MODEL. Not in the measured table''s shape.'
   hf_revision: main
   max_window: 262144
   table:
@@ -270,10 +270,10 @@ components:
   - conductor
   conflicts: []
   knobs:
-    QWEN38_NARRATOR_MODEL:
+    TANDEM_ENGINE_NARRATOR_MODEL:
       'on': qwen3.5-2b
       'off': ''
-    QWEN38_NARRATOR_DIR:
+    TANDEM_ENGINE_NARRATOR_DIR:
       'on': ${HOME}/.qwen38-spark-engine/models/qwen3.5-2b
       'off': ''
   assets:
@@ -297,7 +297,7 @@ components:
   - conductor
   conflicts: []
   knobs:
-    QWEN38_DECIDER_MODELS:
+    TANDEM_ENGINE_DECIDER_MODELS:
       'on': laya-english,laya-multilingual,laya-typed-decisions
       'off': ''
   assets:

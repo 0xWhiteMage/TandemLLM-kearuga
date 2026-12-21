@@ -264,7 +264,11 @@ def test_a_listener_binds_one_explicit_address():
 
 def test_the_key_comes_from_configuration():
     secret = "s3cret-" + "x" * 40
+    legacy_secret = "legacy-" + "y" * 40
+    assert L.KEY_ENV == "TANDEM_ENGINE_LINK_KEY"
     assert L.read_key({L.KEY_ENV: secret}) == secret.encode()
+    assert L.read_key({L.LEGACY_KEY_ENV: legacy_secret}) == legacy_secret.encode()
+    assert L.read_key({L.KEY_ENV: secret, L.LEGACY_KEY_ENV: legacy_secret}) == secret.encode()
     assert L.read_key({"OTHER": secret}, name="OTHER") == secret.encode()
     for env in ({}, None, {L.KEY_ENV: ""}):
         e = raises(ValueError, lambda: L.read_key(env))

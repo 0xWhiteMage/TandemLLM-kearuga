@@ -132,12 +132,12 @@ def start_line(head: dict, state: dict, tail: dict) -> str:
 
 def family_knobs(described: dict, package: str | None) -> dict:
     """OPS-310: the knobs a model family's own code reads (engine/settings.py `SETTINGS.describe()`, whose
-    `read_in` names the file), as QWEN38_<name> -> the value in force, for the family whose code is under
+    `read_in` names the file), as TANDEM_ENGINE_<name> -> the value in force, for the family whose code is under
     `engine/<package>/`; none without a package."""
     if not package:
         return {}
     where = f"engine/{package.strip('/')}/"
-    return {f"QWEN38_{k}": d["value"] for k, d in sorted(described.items())
+    return {f"TANDEM_ENGINE_{k}": d["value"] for k, d in sorted(described.items())
             if str(d.get("read_in") or "").startswith(where)}
 
 
@@ -157,7 +157,7 @@ def overrides_at_start(a, doc: dict | None, *, len_mode: str | None = None) -> l
         if key == "NARROW_ARM":
             want = "on" if int(v) else "off"
             if want == "off" and len_mode != "wide":
-                lines.append(f"{key}=0 skipped: the wide arm alone needs QWEN38_LEN_MODE=wide")
+                lines.append(f"{key}=0 skipped: the wide arm alone needs TANDEM_ENGINE_LEN_MODE=wide")
                 continue
             if getattr(a, dest, "on") != want:
                 lines.append(f"{key}: {getattr(a, dest, 'on')} -> {want}")

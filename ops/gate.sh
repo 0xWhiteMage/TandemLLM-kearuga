@@ -99,12 +99,13 @@ cd "$D" || exit 1
 # are this directory's.
 set -a; . "${PROFILE:-ops/serve.env}"; set +a
 PY="${GATE_PY:-$PY}"
-export QWEN38_SKINNY_TILES="$D/ops/skinny-tiles.json" QWEN38_FUSE_PROJ="$FUSE_PROJ"
+export TANDEM_ENGINE_SKINNY_TILES="$D/ops/skinny-tiles.json" TANDEM_ENGINE_FUSE_PROJ="$FUSE_PROJ"
 # the 17..32-row table too, when serve.env names one: this directory's, not the serving dir's
-[ -n "${QWEN38_SKINNY_TILES_WIDE:-}" ] && export QWEN38_SKINNY_TILES_WIDE="$D/ops/skinny-tiles-wide.json"
-export QWEN38_NVFP4="$NV" QWEN38_FP8_HEAD="$HEAD" TZ=Europe/Berlin
+[ -n "${TANDEM_ENGINE_SKINNY_TILES_WIDE:-${QWEN38_SKINNY_TILES_WIDE:-}}" ] && export TANDEM_ENGINE_SKINNY_TILES_WIDE="$D/ops/skinny-tiles-wide.json"
+export TANDEM_ENGINE_NVFP4="$NV" TANDEM_ENGINE_FP8_HEAD="$HEAD" TZ=Europe/Berlin
+unset QWEN38_SKINNY_TILES QWEN38_SKINNY_TILES_WIDE QWEN38_FUSE_PROJ QWEN38_NVFP4 QWEN38_FP8_HEAD
 export PYTHONPATH="$D:$HOME/pylibs"
-SERVED_ENV=$(env | grep -E '^QWEN38_' | grep -vE '^QWEN38_(NVFP4|FP8_HEAD)=' | sort)
+SERVED_ENV=$(env | grep -E '^(TANDEM_ENGINE|QWEN38)_' | grep -vE '^(TANDEM_ENGINE|QWEN38)_(NVFP4|FP8_HEAD)=' | grep -vE '^TANDEM_ENGINE_(INSTALL_SH|REF)=' | sort)
 ROW_ENV=""
 for kv in $SERVED_ENV $FLAGS; do ROW_ENV="$ROW_ENV --env $kv"; done
 for sa in $SARGS; do ROW_ENV="$ROW_ENV --server-arg=$sa"; done
@@ -196,9 +197,9 @@ if [ $SKIP_ID = 0 ]; then
   # both dumps run with the BASE's flag set: a flag this directory's serve.env adopted since the base
   # is not the base's, and the question here is whether the code with it off is the base's code
   UNSET=""
-  for v in $(comm -23 <(env | grep -o '^QWEN38_[A-Z0-9_]*' | sort -u) \
-                      <(grep -o '^QWEN38_[A-Z0-9_]*' "$BASE_DIR/ops/serve.env" | sort -u)); do
-    case "$v" in QWEN38_NVFP4|QWEN38_FP8_HEAD|QWEN38_FUSE_PROJ) ;; *) UNSET="$UNSET -u $v" ;; esac
+  for v in $(comm -23 <(env | grep -oE '^(TANDEM_ENGINE|QWEN38)_[A-Z0-9_]*' | sort -u) \
+                      <(grep -oE '^(TANDEM_ENGINE|QWEN38)_[A-Z0-9_]*' "$BASE_DIR/ops/serve.env" | sort -u)); do
+    case "$v" in TANDEM_ENGINE_NVFP4|TANDEM_ENGINE_FP8_HEAD|TANDEM_ENGINE_FUSE_PROJ|QWEN38_NVFP4|QWEN38_FP8_HEAD|QWEN38_FUSE_PROJ) ;; *) UNSET="$UNSET -u $v" ;; esac
   done
   [ -n "$UNSET" ] && stub "identity with the base's flags: env$UNSET"
   TAIL=3 run identity-base env $UNSET bash -c "cd '$BASE_DIR' && PYTHONPATH='$BASE_DIR:$HOME/pylibs' '$PY' -u tools/flagoff_identity_gate.py --from-env --dump $B" \

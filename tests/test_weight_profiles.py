@@ -12,12 +12,13 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KEYS = ("QSE_WEIGHTS", "QWEN38_EXL3", "QWEN38_DRAFT_EXL3", "QWEN38_DRAFT_HEAD_EXL3", "QWEN38_SAMPLE_NUCLEUS",
-        "QSE_DISK_CACHE", "NV", "HEAD", "QSE_WEIGHTS_HF", "PORT", "SERVED_MODEL", "QSE_CONDUCTOR_CONFIG",
-        "QSE_WEIGHTS_DIR", "QSE_WEIGHTS_REVISION", "QSE_ENGINE_FLAGS", "QSE_ASSETS", "QSE_MEM_NEED_GIB",
-        "QWEN38_FN_TABLE", "QSE_PAGE_CACHE_DROP", "QSE_PAGE_CACHE_KEEP", "VISION", "MAX_LEN", "QWEN38_FN_LOOKUP",
-        "RESIDENT_STASH_GB", "QSE_PARALLEL", "QSE_KV_POOL", "QSE_SIDE_MAX_LEN", "QWEN38_DECIDER_MODELS",
-        "QWEN38_DECIDER_DIR", "DEFAULT_MAX_TOKENS", "QWEN38_FN_JOINT_PREFILL", "QWEN38_FN_DRAFT_FREEZE")
+KEYS = ("QSE_WEIGHTS", "TANDEM_ENGINE_EXL3", "TANDEM_ENGINE_DRAFT_EXL3", "TANDEM_ENGINE_DRAFT_HEAD_EXL3",
+        "TANDEM_ENGINE_SAMPLE_NUCLEUS", "QSE_DISK_CACHE", "NV", "HEAD", "QSE_WEIGHTS_HF", "PORT", "SERVED_MODEL",
+        "QSE_CONDUCTOR_CONFIG", "QSE_WEIGHTS_DIR", "QSE_WEIGHTS_REVISION", "QSE_ENGINE_FLAGS", "QSE_ASSETS",
+        "QSE_MEM_NEED_GIB", "TANDEM_ENGINE_FN_TABLE", "QSE_PAGE_CACHE_DROP", "QSE_PAGE_CACHE_KEEP", "VISION",
+        "MAX_LEN", "TANDEM_ENGINE_FN_LOOKUP", "RESIDENT_STASH_GB", "QSE_PARALLEL", "QSE_KV_POOL", "QSE_SIDE_MAX_LEN",
+        "TANDEM_ENGINE_DECIDER_MODELS", "TANDEM_ENGINE_DECIDER_DIR", "DEFAULT_MAX_TOKENS",
+        "TANDEM_ENGINE_FN_JOINT_PREFILL", "TANDEM_ENGINE_FN_DRAFT_FREEZE", "QWEN38_EXL3", "QWEN38_DRAFT_EXL3")
 
 
 def _env(profile: str | None, extra: dict | None = None, chat: bool = False) -> dict:
@@ -39,13 +40,13 @@ def _env(profile: str | None, extra: dict | None = None, chat: bool = False) -> 
 
 def test_no_profile_keeps_serve_env():
     e = _env(None)
-    assert e["QSE_WEIGHTS"] == "<unset>" and e["QWEN38_EXL3"] == "<unset>", e
+    assert e["QSE_WEIGHTS"] == "<unset>" and e["TANDEM_ENGINE_EXL3"] == "<unset>", e
 
 
 def test_exl3_profile_sets_only_the_weights():
     base, e = _env(None), _env("exl3-4.5")
-    assert e["QSE_WEIGHTS"] == "exl3-4.5" and e["QWEN38_EXL3"] == "~/exl3-quants/4.5", e
-    assert e["QWEN38_DRAFT_HEAD_EXL3"].endswith("exl3-draft-head-k4") and e["QWEN38_SAMPLE_NUCLEUS"] == "1"
+    assert e["QSE_WEIGHTS"] == "exl3-4.5" and e["TANDEM_ENGINE_EXL3"] == "~/exl3-quants/4.5", e
+    assert e["TANDEM_ENGINE_DRAFT_HEAD_EXL3"].endswith("exl3-draft-head-k4") and e["TANDEM_ENGINE_SAMPLE_NUCLEUS"] == "1"
     assert e["QSE_WEIGHTS_HF"] == "0xBakeer/TandemLLM-Qwen3.8-27B-EXL3-4.5"
     assert e["QSE_DISK_CACHE"].endswith("disk-exl3-4.5")
     for k in ("PORT", "SERVED_MODEL", "QSE_CONDUCTOR_CONFIG", "NV", "HEAD"):
@@ -53,8 +54,10 @@ def test_exl3_profile_sets_only_the_weights():
 
 
 def test_nvfp4_profile_unsets_exl3():
-    e = _env("nvfp4", {"QWEN38_EXL3": "/leak", "QWEN38_DRAFT_EXL3": "/leak"})
-    assert e["QSE_WEIGHTS"] == "nvfp4" and e["QWEN38_EXL3"] == "<unset>" and e["QWEN38_SAMPLE_NUCLEUS"] == "0", e
+    e = _env("nvfp4", {"TANDEM_ENGINE_EXL3": "/leak", "TANDEM_ENGINE_DRAFT_EXL3": "/leak",
+                       "QWEN38_EXL3": "/leak", "QWEN38_DRAFT_EXL3": "/leak"})
+    assert (e["QSE_WEIGHTS"] == "nvfp4" and e["TANDEM_ENGINE_EXL3"] == "<unset>"
+            and e["QWEN38_EXL3"] == "<unset>" and e["TANDEM_ENGINE_SAMPLE_NUCLEUS"] == "0"), e
 
 
 def test_flashnext_profiles_name_their_pack_and_replace_the_27b_flags():
@@ -64,38 +67,40 @@ def test_flashnext_profiles_name_their_pack_and_replace_the_27b_flags():
     base = _env(None, chat=True)
     for bpw, table in (("2.05", "warm"), ("3.05", "cold"), ("4.05", "cold"), ("5.05", "cold"), ("6.05", "cold")):
         # OPS-260: the profile's chat values as a chat box resolves them (engine mode turns Laya off, test_engine_only)
-        e = _env(f"flashnext-{bpw}", {"QWEN38_EXL3": "/leak", "QWEN38_DRAFT_EXL3": "/leak"}, chat=True)
+        e = _env(f"flashnext-{bpw}", {"TANDEM_ENGINE_EXL3": "/leak", "TANDEM_ENGINE_DRAFT_EXL3": "/leak",
+                                      "QWEN38_EXL3": "/leak", "QWEN38_DRAFT_EXL3": "/leak"}, chat=True)
         d = f"~/flashnext-packs/{bpw}"
         assert e["QSE_WEIGHTS"] == f"flashnext-{bpw}" and e["QSE_WEIGHTS_DIR"] == d, e
         assert e["QSE_WEIGHTS_HF"] == "turboderp/Qwen3.8-Flash-Next-exl3", e
         assert e["QSE_WEIGHTS_REVISION"].startswith(f"{bpw}bpw_"), e
         assert e["QSE_ENGINE_FLAGS"] == f"--model {d} --drafter mtp", e
-        assert e["QWEN38_EXL3"] == e["QWEN38_DRAFT_EXL3"] == e["QWEN38_DRAFT_HEAD_EXL3"] == "<unset>", e
+        assert (e["TANDEM_ENGINE_EXL3"] == e["TANDEM_ENGINE_DRAFT_EXL3"] == e["TANDEM_ENGINE_DRAFT_HEAD_EXL3"]
+                == e["QWEN38_EXL3"] == e["QWEN38_DRAFT_EXL3"] == "<unset>"), e
         assert e["QSE_ASSETS"] == "" and int(e["QSE_MEM_NEED_GIB"]) > 0, e
-        assert e["QWEN38_FN_TABLE"] == table and e["QSE_PAGE_CACHE_DROP"] == d, e
+        assert e["TANDEM_ENGINE_FN_TABLE"] == table and e["QSE_PAGE_CACHE_DROP"] == d, e
         assert e["QSE_PAGE_CACHE_KEEP"] == ("ngram_embedding.safetensors" if table == "warm" else ""), e
         assert e["QSE_DISK_CACHE"].endswith(f"disk-flashnext-{bpw}") and e["VISION"] == "on", e
-        assert e["QWEN38_FN_LOOKUP"] == "1", e
+        assert e["TANDEM_ENGINE_FN_LOOKUP"] == "1", e
         # SPD-249: a prefill burst's prompts in one forward (the family's code default stays off)
-        assert e["QWEN38_FN_JOINT_PREFILL"] == "1", e
+        assert e["TANDEM_ENGINE_FN_JOINT_PREFILL"] == "1", e
         # SPD-249: the drafters keep the price file's prices where the pack has one (3.05); the others learn theirs
-        assert e["QWEN38_FN_DRAFT_FREEZE"] == ("1" if bpw == "3.05" else "<unset>"), e
+        assert e["TANDEM_ENGINE_FN_DRAFT_FREEZE"] == ("1" if bpw == "3.05" else "<unset>"), e
         has = os.path.isfile(os.path.join(ROOT, f"ops/prices/qwen3.8-flash-next/flashnext-{bpw}.dgx-spark.json"))
-        assert has == (e["QWEN38_FN_DRAFT_FREEZE"] == "1"), (bpw, has)
+        assert has == (e["TANDEM_ENGINE_FN_DRAFT_FREEZE"] == "1"), (bpw, has)
         # ENG-241: lanes on the KV pool (SRV-707: 8 of them); the side window serve.env's
         assert e["QSE_PARALLEL"] == "8" and e["QSE_KV_POOL"] == "on", e
         # 0.8.2: Laya beside it, as on the 27B box; its checkpoints where serve.env says
-        assert e["QWEN38_DECIDER_MODELS"] == "laya-english,laya-multilingual,laya-typed-decisions", e
-        assert e["QWEN38_DECIDER_DIR"] == base["QWEN38_DECIDER_DIR"], e
+        assert e["TANDEM_ENGINE_DECIDER_MODELS"] == "laya-english,laya-multilingual,laya-typed-decisions", e
+        assert e["TANDEM_ENGINE_DECIDER_DIR"] == base["TANDEM_ENGINE_DECIDER_DIR"], e
         # the guest stash as serve.env sets it (ENG-157 fixed: it was off on Flash-Next)
         for k in ("PORT", "SERVED_MODEL", "QSE_CONDUCTOR_CONFIG", "MAX_LEN", "RESIDENT_STASH_GB", "QSE_SIDE_MAX_LEN"):
             assert e[k] == base[k], k
     # a 27B profile sets none of them: start.sh's 27B flags and use-profile.sh's 27B assets stay
     e = _env("exl3-4.5")
     assert all(e[k] == "<unset>" for k in ("QSE_ENGINE_FLAGS", "QSE_ASSETS", "QSE_MEM_NEED_GIB",
-                                           "QSE_WEIGHTS_REVISION", "QSE_PAGE_CACHE_KEEP", "QWEN38_FN_JOINT_PREFILL",
-                                           "QWEN38_FN_DRAFT_FREEZE")), e
-    assert e["QWEN38_DECIDER_MODELS"] == base["QWEN38_DECIDER_MODELS"] == "", e
+                                           "QSE_WEIGHTS_REVISION", "QSE_PAGE_CACHE_KEEP",
+                                           "TANDEM_ENGINE_FN_JOINT_PREFILL", "TANDEM_ENGINE_FN_DRAFT_FREEZE")), e
+    assert e["TANDEM_ENGINE_DECIDER_MODELS"] == base["TANDEM_ENGINE_DECIDER_MODELS"] == "", e
 
 
 def _use_profile(*args: str) -> subprocess.CompletedProcess:
@@ -319,7 +324,7 @@ def test_exl3_profiles_read_the_bf16_drafters_under_train():
                              env={"HOME": "/h", "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                                   "QSE_PROFILE_OVERRIDE": n}, capture_output=True, text=True).stdout.split()
         assert out == ["/h/qwen38-spark-engine/train/ft-b8-v2", "/h/qwen38-spark-engine/train/ft-b16"], out
-        assert os.path.basename(e["QWEN38_DRAFT_EXL3"]) == "exl3-drafters-k3", e
+        assert os.path.basename(e["TANDEM_ENGINE_DRAFT_EXL3"]) == "exl3-drafters-k3", e
 
 
 class _Hub:

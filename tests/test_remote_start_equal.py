@@ -112,7 +112,23 @@ def test_an_empty_overlay_starts_the_same_engine():
         a, b = (dict(x.split(b"=", 1) for x in e.split(b"\0")) for e in (pre[1], now[1]))
         # 917c2c3d added MALLOC_ARENA_MAX=4 default to ops/start.sh after the pre_ctl snapshot.
         assert b.pop(b"MALLOC_ARENA_MAX", None) == b"4", (name, b.get(b"MALLOC_ARENA_MAX"))
-        assert a == b, (name, {k: (a.get(k), b.get(k)) for k in set(a) | set(b) if a.get(k) != b.get(k)})
+        # TANDEM_ENGINE_* replaced the legacy QWEN38_* prefix after the pre_ctl snapshot; pre_ctl/serve.env
+        # still sets QWEN38_* while the current ops/profiles/*.env it sources set TANDEM_ENGINE_*. Canonicalize
+        # both environments (TANDEM_ENGINE_* winning over QWEN38_*, as engine/settings.py reads them) to verify
+        # every effective value matches byte-for-byte.
+        def _canon(env: dict[bytes, bytes]) -> dict[bytes, bytes]:
+            out = {k: v for k, v in env.items() if not k.startswith((b"QWEN38_", b"TANDEM_ENGINE_"))}
+            for k, v in env.items():
+                if k.startswith(b"QWEN38_"):
+                    out[b"TANDEM_ENGINE_" + k[len(b"QWEN38_"):]] = v
+            for k, v in env.items():
+                if k.startswith(b"TANDEM_ENGINE_"):
+                    out[k] = v
+            return out
+        a_norm, b_norm = _canon(a), _canon(b)
+        assert a_norm == b_norm, (name, {k: (a_norm.get(k), b_norm.get(k)) for k in set(a_norm) | set(b_norm)
+                                         if a_norm.get(k) != b_norm.get(k)})
+        assert not any(k.startswith(b"QWEN38_") for k in b), (name, [k for k in b if k.startswith(b"QWEN38_")])
         assert b"--port" in now[0] and b"QSE_MANAGED" not in now[1], name
     return f"{len(CASES)} cases byte-equal"
 

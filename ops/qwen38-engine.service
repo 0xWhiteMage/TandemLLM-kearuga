@@ -20,7 +20,7 @@ Type=exec
 WorkingDirectory=%h/qwen38-spark-engine
 EnvironmentFile=%h/qwen38-spark-engine/ops/serve.env
 Environment=TZ=Europe/Berlin
-ExecStart=/bin/bash -lc 'export QWEN38_FUSE_PROJ=$FUSE_PROJ PYTHONPATH=$PYTHONPATH; LATCH_FLAG=""; [ "$LEN_LATCH" = "1" ] && LATCH_FLAG=--len-latch; exec $PY -u server/app.py --host $HOST --port $PORT --served-model $SERVED_MODEL --max-len $MAX_LEN --default-max-tokens $DEFAULT_MAX_TOKENS --reasoning-format $REASONING_FORMAT --reasoning-effort $REASONING_EFFORT --drafter lenrouter --len-fixed $LEN_FIXED $LATCH_FLAG --dflash2-path greedy --tree --budget $BUDGET --corpus $CORPUS --dflash2-ckpt $CKPT8 --dflash2-ckpt16 $CKPT16 --nvfp4 $NV --fp8-head $HEAD --cache-budget-gb $CACHE_GB --request-timeout $REQUEST_TIMEOUT --max-queue $MAX_QUEUE --queue-timeout $QUEUE_TIMEOUT --verbose'
+ExecStart=/bin/bash -lc 'export TANDEM_ENGINE_FUSE_PROJ=$FUSE_PROJ PYTHONPATH=$PYTHONPATH; LATCH_FLAG=""; [ "$LEN_LATCH" = "1" ] && LATCH_FLAG=--len-latch; exec $PY -u server/app.py --host $HOST --port $PORT --served-model $SERVED_MODEL --max-len $MAX_LEN --default-max-tokens $DEFAULT_MAX_TOKENS --reasoning-format $REASONING_FORMAT --reasoning-effort $REASONING_EFFORT --drafter lenrouter --len-fixed $LEN_FIXED $LATCH_FLAG --dflash2-path greedy --tree --budget $BUDGET --corpus $CORPUS --dflash2-ckpt $CKPT8 --dflash2-ckpt16 $CKPT16 --nvfp4 $NV --fp8-head $HEAD --cache-budget-gb $CACHE_GB --request-timeout $REQUEST_TIMEOUT --max-queue $MAX_QUEUE --queue-timeout $QUEUE_TIMEOUT --verbose'
 # SIGTERM is the drain signal the server installs; give it room to finish a long generation.
 KillSignal=SIGTERM
 TimeoutStopSec=180

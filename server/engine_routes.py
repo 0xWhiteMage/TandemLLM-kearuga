@@ -48,11 +48,11 @@ TRY_MAX_BUDGET_MS = 10_000
 TRY_MAX_TOKENS = 64
 #: what a server with no narrator says (the engine's own words since WP5; until then TandemApp's, which
 #: named an example model: a shared module names none, tests/test_adapter_guards.py)
-NARRATOR_OFF_WHY = ("this engine serves no narrator: QWEN38_NARRATOR_MODEL is empty (set it in "
+NARRATOR_OFF_WHY = ("this engine serves no narrator: TANDEM_ENGINE_NARRATOR_MODEL is empty (set it in "
                     "ops/serve.env to the narrator's model, and restart)")
 #: a narrator model is set but nothing built the narrator over its slot: it writes an extension's
 #: state lines, and no extension that writes them runs here
-NARRATOR_NO_EXT_WHY = ("this engine serves no narrator: QWEN38_NARRATOR_MODEL is set, but no extension "
+NARRATOR_NO_EXT_WHY = ("this engine serves no narrator: TANDEM_ENGINE_NARRATOR_MODEL is set, but no extension "
                        "(QSE_EXT) that writes narrated lines built one over its slot")
 DECIDER_ROUTES = ("status", "models", "autoload", "test")
 

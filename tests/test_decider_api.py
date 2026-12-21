@@ -190,7 +190,7 @@ def test_6_off_is_the_release():
                             if method == "POST" else None)
         assert st == 404, (path, st, body)
     off = _status(OFF)
-    assert off["enabled"] is False and "QWEN38_DECIDER_MODELS is empty" in off["why"]
+    assert off["enabled"] is False and "TANDEM_ENGINE_DECIDER_MODELS is empty" in off["why"]
     _ok(off, "deciders-status")
     st, _, out = _call(OFF, "POST", "/v1/conductor/deciders/models/other-decider/load", {})
     assert st == 404

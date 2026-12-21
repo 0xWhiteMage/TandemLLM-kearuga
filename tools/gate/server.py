@@ -34,14 +34,14 @@ MIN_PORT = 8100
 #: the environment an arm's setup.env sets on top of the box's (the bare harness's overrides)
 ARM_OVERRIDES = {
     "HOST": "127.0.0.1", "CONDUCTOR": "raw", "RESPONSE_CACHE": "off", "QSE_USAGE_LEDGER": "off",
-    "QWEN38_DECIDER_MODELS": "", "QWEN38_NARRATOR_MODEL": "", "QWEN38_SHADOW_MODEL": "",
-    "ROLES_AUTOLOAD": "", "QWEN38_SUFFIX_STORE": "", "QSE_SUFFIX_STORE": "", "QWEN38_NOTES_HEAD": "off",
+    "TANDEM_ENGINE_DECIDER_MODELS": "", "TANDEM_ENGINE_NARRATOR_MODEL": "", "TANDEM_ENGINE_SHADOW_MODEL": "",
+    "ROLES_AUTOLOAD": "", "TANDEM_ENGINE_SUFFIX_STORE": "", "QSE_SUFFIX_STORE": "", "TANDEM_ENGINE_NOTES_HEAD": "off",
     "QSE_STATUS_PORT": "", "QSE_DISK_CACHE": "off", "SESSION_SPILL": "off", "QSE_REQ_PEAK": "1",
     "QSE_CHATD": "off", "QSE_DASHBOARD_LOGIN": "off",
 }
 #: knobs read from the running server's environment (no secret-named key ever)
-KNOB_ENV = re.compile(r"^(QSE_[A-Z0-9_]+|QWEN38_[A-Z0-9_]+|CONDUCTOR|RESPONSE_CACHE|SESSION_SPILL|MAX_QUEUE|"
-                      r"MAX_LEN|PYTORCH_CUDA_ALLOC_CONF|MEM_[A-Z_]+|CUDA_VISIBLE_DEVICES)$")
+KNOB_ENV = re.compile(r"^(QSE_[A-Z0-9_]+|TANDEM_ENGINE_[A-Z0-9_]+|QWEN38_[A-Z0-9_]+|CONDUCTOR|RESPONSE_CACHE|"
+                      r"SESSION_SPILL|MAX_QUEUE|MAX_LEN|PYTORCH_CUDA_ALLOC_CONF|MEM_[A-Z_]+|CUDA_VISIBLE_DEVICES)$")
 SECRET = re.compile(r"TOKEN|SECRET|PASS|KEY|AUTH|LOGIN|CRED")
 FAKE_LAUNCH = ("import sys, runpy; sys.modules['triton'] = None; sys.modules['triton.language'] = None;"
                "sys.argv = ['server/app.py'] + sys.argv[1:]; runpy.run_path('server/app.py', "
@@ -218,7 +218,7 @@ def knobs(health: dict, env: dict, argv: list[str]) -> dict:
             "lanes_requested": h["lanes_requested"], "max_running": h["max_running"],
             "max_running_reason": h["max_running_reason"], "max_queue": h["max_queue"],
             "max_len": h["max_len"], "windows": h["windows"],
-            "prefill_chunk": env.get("QWEN38_FN_PREFILL_CHUNK", "default"),
+            "prefill_chunk": env.get("TANDEM_ENGINE_FN_PREFILL_CHUNK", env.get("QWEN38_FN_PREFILL_CHUNK", "default")),
             "prefix_cache": h["prefix_cache"], "prefix_chunk": h["prefix_chunk"],
             "cache_gb": round(st["budget"] / 2**30, 2) if st.get("budget") else None,
             "ceiling_gb": m.get("ceiling_gb"), "peak_gb": m.get("peak_gb"),
@@ -377,7 +377,7 @@ class OpsLauncher:
                "QSE_MODE": "chat" if self.site.get("conductor_from") else "engine",
                "QSE_CONDUCTOR_CONFIG": str(arm.home / "conductor"),
                "QSE_BACKENDS": "off",          # ENG-413 WP14b: the engine relays to no backend
-               "QWEN38_PROBE_DIR": str(arm.home / "probe"),
+               "TANDEM_ENGINE_PROBE_DIR": str(arm.home / "probe"),
                "QSE_SECRETS": str(arm.home / "secrets.env"),
                **arm.env}
         return base.rstrip("\n") + "\n# tools/gate: this arm's own settings\n" + env_lines(own)
@@ -419,7 +419,7 @@ class OpsLauncher:
         the arm's own run/setup.env named, so start and stop both resolve the arm's port. A caller's
         QSE_SETUP_ENV would point stop.sh at another server's settings, and so at its port."""
         env = {k: v for k, v in os.environ.items()
-               if not (k.startswith(("QSE_", "QWEN38_")) or k in ("REPO", "PORT"))}
+               if not (k.startswith(("QSE_", "TANDEM_ENGINE_", "QWEN38_")) or k in ("REPO", "PORT"))}
         env.update(HOLD_RESTART="1", QSE_STATUS_KEEP="1", START_REASON="a gate arm",
                    QSE_SETUP_ENV=str(arm.tree / "run" / "setup.env"))
         return env

@@ -62,7 +62,7 @@ def test_the_answers_validate():
         n = 0
         for args, schema in ((["status"], "status"), (["mode", "get"], "mode-get"),
                              (["settings", "get"], "settings-get"), (["settings", "get", "MAX_QUEUE"], "settings-get"),
-                             (["settings", "plan", "MAX_QUEUE=4", "QWEN38_DEEP=16"], "settings-plan"),
+                             (["settings", "plan", "MAX_QUEUE=4", "TANDEM_ENGINE_DEEP=16"], "settings-plan"),
                              (["settings", "versions"], "settings-versions"), (["logs"], "logs"),
                              (["logs", "--which", "launcher", "--lines", "3"], "logs"),
                              (["ext", "list"], "ext-list"), (["token", "rotate"], "token-rotate")):

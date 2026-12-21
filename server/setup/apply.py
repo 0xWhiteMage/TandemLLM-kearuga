@@ -225,6 +225,9 @@ def owned_keys() -> set | None:
         owned |= registry.serve_env_keys(ops=device_mod.ops_dir(), profiles=device_mod.repo_ops())
     except OSError:
         return None
+    from engine.settings import KNOB_PREFIXES, strip_knob_prefix
+    aliases = {pfx + bare for k in owned if (bare := strip_knob_prefix(k)) is not None for pfx in KNOB_PREFIXES}
+    owned |= aliases
     return owned
 
 
@@ -316,12 +319,13 @@ def _expand(v: str | None) -> str:
 
 
 def _unset_default(key: str) -> str | None:
-    """What the engine runs with when serve.env leaves `key` unset: a QWEN38_* knob's default in
-    engine/settings.py, else the `${KEY:-default}` the ops/start.sh that started this server
+    """What the engine runs with when serve.env leaves `key` unset: a TANDEM_ENGINE_* / QWEN38_* knob's
+    default in engine/settings.py, else the `${KEY:-default}` the ops/start.sh that started this server
     passes on. None: neither names one."""
-    if key.startswith("QWEN38_"):
-        from engine.settings import KNOBS
-        d = KNOBS.get(key[len("QWEN38_"):], (None,))[0]
+    from engine.settings import KNOBS, strip_knob_prefix
+    bare = strip_knob_prefix(key)
+    if bare is not None:
+        d = KNOBS.get(bare, (None,))[0]
         return None if d is None else os.path.expanduser(str(d))
     try:
         with open(os.path.join(device_mod.ops_dir(), "start.sh")) as fh:

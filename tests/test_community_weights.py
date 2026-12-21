@@ -375,7 +375,8 @@ def _resolve(profile_env: str, keys: tuple, setup_env: str | None = None) -> dic
         open(os.path.join(cdir, "community", "x.env"), "w").write(profile_env)
         script = f"set -a; . {ROOT}/ops/serve.env; " + "; ".join(f'echo "{k}=${{{k}-<unset>}}"' for k in keys)
         env = {"HOME": home, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "QSE_PROFILE_OVERRIDE": "community/x",
-               "QSE_COMMUNITY_ENV_DIR": cdir, "QWEN38_EXL3": "/leak", "QWEN38_DRAFT_EXL3": "/leak"}
+               "QSE_COMMUNITY_ENV_DIR": cdir, "TANDEM_ENGINE_EXL3": "/leak", "TANDEM_ENGINE_DRAFT_EXL3": "/leak",
+               "QWEN38_EXL3": "/leak", "QWEN38_DRAFT_EXL3": "/leak"}
         if setup_env is not None:
             open(os.path.join(cdir, "setup.env"), "w").write(setup_env)
             env["QSE_SETUP_ENV"] = os.path.join(cdir, "setup.env")
@@ -384,8 +385,9 @@ def _resolve(profile_env: str, keys: tuple, setup_env: str | None = None) -> dic
 
 
 KEYS = ("QSE_WEIGHTS", "QSE_WEIGHTS_HF", "QSE_WEIGHTS_REVISION", "QSE_WEIGHTS_DIR", "QSE_WEIGHTS_GB",
-        "QWEN38_MODEL", "QWEN38_EXL3", "QWEN38_DRAFT_EXL3", "QWEN38_DRAFT_HEAD_EXL3", "CKPT8", "CKPT16",
-        "QSE_ENGINE_FLAGS", "QSE_ASSETS", "VISION", "QSE_DISK_CACHE", "QWEN38_SAMPLE_NUCLEUS", "PORT", "NV")
+        "TANDEM_ENGINE_MODEL", "TANDEM_ENGINE_EXL3", "TANDEM_ENGINE_DRAFT_EXL3", "TANDEM_ENGINE_DRAFT_HEAD_EXL3",
+        "QWEN38_EXL3", "CKPT8", "CKPT16",
+        "QSE_ENGINE_FLAGS", "QSE_ASSETS", "VISION", "QSE_DISK_CACHE", "TANDEM_ENGINE_SAMPLE_NUCLEUS", "PORT", "NV")
 
 
 def test_the_profile_through_serve_env():
@@ -398,23 +400,24 @@ def test_the_profile_through_serve_env():
         assert e["QSE_WEIGHTS"] == PID and e["QSE_WEIGHTS_DIR"] == d and e["QSE_WEIGHTS_GB"] == "16.38", e
         assert e["QSE_WEIGHTS_HF"] == c["hf"]["repo"] and e["QSE_WEIGHTS_REVISION"] == REV, e
         # standalone: the pack is the model (#1's loader), no overlay; text only
-        assert e["QWEN38_MODEL"] == d and e["QWEN38_EXL3"] == "<unset>" and e["VISION"] == "off", e
-        assert e["QWEN38_DRAFT_EXL3"] == "~/.qwen38-spark-engine/weights/exl3-drafters-k3", e
-        assert e["QWEN38_DRAFT_HEAD_EXL3"] == "~/.qwen38-spark-engine/weights/exl3-draft-head-k4", e
+        assert (e["TANDEM_ENGINE_MODEL"] == d and e["TANDEM_ENGINE_EXL3"] == "<unset>"
+                and e["QWEN38_EXL3"] == "<unset>" and e["VISION"] == "off"), e
+        assert e["TANDEM_ENGINE_DRAFT_EXL3"] == "~/.qwen38-spark-engine/weights/exl3-drafters-k3", e
+        assert e["TANDEM_ENGINE_DRAFT_HEAD_EXL3"] == "~/.qwen38-spark-engine/weights/exl3-draft-head-k4", e
         assert e["CKPT8"].endswith("/train/ft-b8-v2") and e["CKPT16"].endswith("/train/ft-b16"), e
         assert e["QSE_ENGINE_FLAGS"] == "<unset>" and e["QSE_ASSETS"] == "<unset>", e
         assert e["QSE_DISK_CACHE"] == f"~/.qwen38-spark-engine/cache/disk-community-{SLUG}", e
-        assert e["QWEN38_SAMPLE_NUCLEUS"] == "1" and e["PORT"] == _resolve("", ("PORT",))["PORT"], e
-        # overlay: QWEN38_EXL3 over the base (serve.env's QWEN38_MODEL stays), the tower where images work
+        assert e["TANDEM_ENGINE_SAMPLE_NUCLEUS"] == "1" and e["PORT"] == _resolve("", ("PORT",))["PORT"], e
+        # overlay: TANDEM_ENGINE_EXL3 over the base (serve.env's TANDEM_ENGINE_MODEL stays), the tower where images work
         oc = copy.deepcopy(_entry())
         oc.update(load="overlay")
         oc["modalities"]["image"] = True
         o = _resolve(community.env(m, registry.community_entry(oc, m)), KEYS)
-        assert o["QWEN38_EXL3"] == d and o["QWEN38_MODEL"] == e_base("QWEN38_MODEL") and o["VISION"] == "on", o
+        assert o["TANDEM_ENGINE_EXL3"] == d and o["TANDEM_ENGINE_MODEL"] == e_base("TANDEM_ENGINE_MODEL") and o["VISION"] == "on", o
         # dflash2: the BF16 drafters, no K3 files; none: no drafter, the model flag only on standalone
         oc.update(drafters="dflash2")
         o = _resolve(community.env(m, registry.community_entry(oc, m)), KEYS)
-        assert o["QWEN38_DRAFT_EXL3"] == "<unset>" and o["CKPT8"].endswith("/train/ft-b8-v2"), o
+        assert o["TANDEM_ENGINE_DRAFT_EXL3"] == "<unset>" and o["CKPT8"].endswith("/train/ft-b8-v2"), o
         assert registry.community_assets(oc) == ["nvfp4-drafters", "base-fp8"]
         oc.update(drafters="none")
         o = _resolve(community.env(m, registry.community_entry(oc, m)), KEYS)
@@ -705,7 +708,7 @@ def test_a_nemotron_pack():
         keys = ("QSE_WEIGHTS", "QSE_WEIGHTS_HF", "QSE_WEIGHTS_REVISION", "QSE_WEIGHTS_DIR", "QSE_WEIGHTS_GB",
                 "QSE_NH_MODEL", "QSE_NH_DIR", "QSE_NH_HEAD", "QSE_NH_LILICORR", "QSE_ENGINE_FLAGS", "QSE_ASSETS",
                 "VISION", "QSE_DISK_CACHE", "QSE_PAGE_CACHE_DROP", "QSE_MEM_NEED_GIB", "MAX_LEN", "QSE_PARALLEL",
-                "QWEN38_SUFFIX_STORE", "QWEN38_EXL3", "QWEN38_MODEL")
+                "TANDEM_ENGINE_SUFFIX_STORE", "TANDEM_ENGINE_EXL3", "TANDEM_ENGINE_MODEL", "QWEN38_EXL3")
         e = _resolve(community.env(m, c), keys)
         d = f"~/.tandemllm/community/{NH_SLUG}"
         assert e["QSE_WEIGHTS"] == NH_PID and e["QSE_WEIGHTS_DIR"] == d == e["QSE_NH_DIR"], e
@@ -713,10 +716,11 @@ def test_a_nemotron_pack():
         assert e["QSE_WEIGHTS_GB"] == "57.8" and e["QSE_NH_MODEL"] == NH and e["QSE_NH_HEAD"] == "lilicorr", e
         assert e["QSE_ENGINE_FLAGS"] == f"--model {d} --drafter mtp --draft-head lilicorr --depth 3", e
         assert e["QSE_ASSETS"] == "~/models/nemotron-3.5-super-vl-lilicorr/model.safetensors", e
-        assert e["VISION"] == "off" and e["QSE_PAGE_CACHE_DROP"] == d and e["QWEN38_EXL3"] == "<unset>", e
+        assert (e["VISION"] == "off" and e["QSE_PAGE_CACHE_DROP"] == d
+                and e["TANDEM_ENGINE_EXL3"] == "<unset>" and e["QWEN38_EXL3"] == "<unset>"), e
         assert e["QSE_DISK_CACHE"] == f"~/.qwen38-spark-engine/cache/disk-community-{NH_SLUG}", e
         assert (e["QSE_MEM_NEED_GIB"], e["MAX_LEN"], e["QSE_PARALLEL"]) == ("92", "262144", "8"), e     # SRV-707: _nemotron.env runs 8 lanes
-        assert e["QWEN38_SUFFIX_STORE"] == "~/.qwen38-spark-engine/suffix-nemotron", e
+        assert e["TANDEM_ENGINE_SUFFIX_STORE"] == "~/.qwen38-spark-engine/suffix-nemotron", e
         # the served card is Super VL's, named after the pack, vision off
         card = model_card.find(NH_PID)
         assert card["model"] == NH and card["label"] == c["name"] and card["capabilities"]["vision"] is False, card

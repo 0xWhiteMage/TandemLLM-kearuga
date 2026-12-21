@@ -988,16 +988,17 @@ def server_env_reads(root: str | None = None) -> set[str]:
 
 
 def unregistered_keys(m: dict, root: str | None = None) -> list[str]:
-    """Keys the model names that nothing reads: a QWEN38_* key outside engine/settings.py's
+    """Keys the model names that nothing reads: a TANDEM_ENGINE_* / QWEN38_* key outside engine/settings.py's
     registry; any other key that ops/serve.env, a profile or ops/start.sh never names and, for a
     QSE_* key, that server/ never reads from its environment either."""
-    from engine.settings import KNOBS
+    from engine.settings import KNOBS, strip_knob_prefix
     known = serve_env_keys(root)
     reads = server_env_reads(root)
     bad = []
     for k, where in sorted(env_keys(m).items()):
-        if k.startswith("QWEN38_"):
-            if k[len("QWEN38_"):] not in KNOBS:
+        bare = strip_knob_prefix(k)
+        if bare is not None:
+            if bare not in KNOBS:
                 bad.append(f"{k} ({where}): not in engine/settings.py")
         elif k not in known and k not in reads:
             bad.append(f"{k} ({where}): not in ops/serve.env, a profile or ops/start.sh")

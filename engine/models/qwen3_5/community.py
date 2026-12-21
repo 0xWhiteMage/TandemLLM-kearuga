@@ -7,8 +7,8 @@ from __future__ import annotations
 
 def env(m: dict, c: dict, d: str) -> str:
     """The weight profile of community entry `c` of model `m`, as ops/serve.env sources it: the pack in its own
-    folder `d`, standalone (the pack is the model, QWEN38_MODEL, as --model; #1's loader) or an EXL3 overlay over
-    the base (QWEN38_EXL3); the drafters; the vision tower only where the entry says images work; its own
+    folder `d`, standalone (the pack is the model, TANDEM_ENGINE_MODEL, as --model; #1's loader) or an EXL3 overlay over
+    the base (TANDEM_ENGINE_EXL3); the drafters; the vision tower only where the entry says images work; its own
     disk-tier folder. Every value comes from a checked field (the registry's patterns: no quote, space or $)."""
     lines = [f"# Weight profile {c['profile']}: {c['name']} by @{c['author']['github']}, "
              f"{c['format']} {c['bpw']:g} bpw, {c['load']},",
@@ -21,14 +21,15 @@ def env(m: dict, c: dict, d: str) -> str:
              f'QSE_WEIGHTS_DIR="{d}"',
              f"QSE_WEIGHTS_GB='{c['size_gb']:g}'",
              "QSE_WEIGHTS_FILES=",
-             "unset QWEN38_EXL3 QWEN38_DRAFT_EXL3 QWEN38_DRAFT_HEAD_EXL3 QSE_ENGINE_FLAGS QSE_ASSETS"]
+             "unset TANDEM_ENGINE_EXL3 TANDEM_ENGINE_DRAFT_EXL3 TANDEM_ENGINE_DRAFT_HEAD_EXL3 "
+             "QWEN38_EXL3 QWEN38_DRAFT_EXL3 QWEN38_DRAFT_HEAD_EXL3 QSE_ENGINE_FLAGS QSE_ASSETS"]
     if c["load"] == "standalone":
-        lines.append('QWEN38_MODEL="${QSE_WEIGHTS_DIR}"')
+        lines.append('TANDEM_ENGINE_MODEL="${QSE_WEIGHTS_DIR}"')
     else:
-        lines.append('QWEN38_EXL3="${QSE_WEIGHTS_DIR}"')
+        lines.append('TANDEM_ENGINE_EXL3="${QSE_WEIGHTS_DIR}"')
     if c["drafters"] == "tandem-exl3":
-        lines += ['QWEN38_DRAFT_EXL3="${HOME}/.qwen38-spark-engine/weights/exl3-drafters-k3"',
-                  'QWEN38_DRAFT_HEAD_EXL3="${HOME}/.qwen38-spark-engine/weights/exl3-draft-head-k4"']
+        lines += ['TANDEM_ENGINE_DRAFT_EXL3="${HOME}/.qwen38-spark-engine/weights/exl3-drafters-k3"',
+                  'TANDEM_ENGINE_DRAFT_HEAD_EXL3="${HOME}/.qwen38-spark-engine/weights/exl3-draft-head-k4"']
     if c["drafters"] in ("tandem-exl3", "dflash2"):
         lines += ['CKPT8="${REPO}/train/ft-b8-v2"', 'CKPT16="${REPO}/train/ft-b16"']
     else:
@@ -38,8 +39,8 @@ def env(m: dict, c: dict, d: str) -> str:
     lines += _parallel(m)
     if c.get("format") == "exl3":
         # SPD-171: the 27B's EXL3 prefill takes up to 512 rows on the skinny kernel (ops/profiles/_exl3.env)
-        lines.append("QWEN38_EXL3_CHUNK_UNTIL=512")
-    lines += ["QWEN38_SAMPLE_NUCLEUS=1",
+        lines.append("TANDEM_ENGINE_EXL3_CHUNK_UNTIL=512")
+    lines += ["TANDEM_ENGINE_SAMPLE_NUCLEUS=1",
               # SPD-245: a sampled request that names no filter takes the card's top_k and top_p
               # (generation_config.json; server/sampling_defaults.py), unless TOP_K / TOP_P set the server's
               "# sampling: the card's top_k / top_p when a request names none (TOP_K / TOP_P override)",

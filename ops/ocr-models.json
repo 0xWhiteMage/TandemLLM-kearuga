@@ -83,17 +83,17 @@
       ],
       "env": {
         "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
-        "QWEN38_FUSED_GDNPREFILL": "1",
-        "QWEN38_DECODE_ATTN": "1",
-        "QWEN38_FUSED_COMMIT": "1",
-        "QWEN38_FUSED_GDNVERIFY": "1",
-        "QWEN38_FUSED_ADDNORM": "1",
-        "QWEN38_TREE_HOST_DEPTH": "1",
-        "QWEN38_HOST_WALK": "1",
-        "QWEN38_VERIFY_GRAPH": "1",
-        "QWEN38_COMMIT_IN_VERIFY": "1",
-        "QWEN38_GDNV_ONE_WARP": "1",
-        "QWEN38_JOINT_GRAPHS": "0"
+        "TANDEM_ENGINE_FUSED_GDNPREFILL": "1",
+        "TANDEM_ENGINE_DECODE_ATTN": "1",
+        "TANDEM_ENGINE_FUSED_COMMIT": "1",
+        "TANDEM_ENGINE_FUSED_GDNVERIFY": "1",
+        "TANDEM_ENGINE_FUSED_ADDNORM": "1",
+        "TANDEM_ENGINE_TREE_HOST_DEPTH": "1",
+        "TANDEM_ENGINE_HOST_WALK": "1",
+        "TANDEM_ENGINE_VERIFY_GRAPH": "1",
+        "TANDEM_ENGINE_COMMIT_IN_VERIFY": "1",
+        "TANDEM_ENGINE_GDNV_ONE_WARP": "1",
+        "TANDEM_ENGINE_JOINT_GRAPHS": "0"
       }
     },
     "ocria-1": {
@@ -124,17 +124,17 @@
       ],
       "env": {
         "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
-        "QWEN38_FUSED_GDNPREFILL": "1",
-        "QWEN38_DECODE_ATTN": "1",
-        "QWEN38_FUSED_COMMIT": "1",
-        "QWEN38_FUSED_GDNVERIFY": "1",
-        "QWEN38_FUSED_ADDNORM": "1",
-        "QWEN38_TREE_HOST_DEPTH": "1",
-        "QWEN38_HOST_WALK": "1",
-        "QWEN38_VERIFY_GRAPH": "1",
-        "QWEN38_COMMIT_IN_VERIFY": "1",
-        "QWEN38_GDNV_ONE_WARP": "1",
-        "QWEN38_JOINT_GRAPHS": "0"
+        "TANDEM_ENGINE_FUSED_GDNPREFILL": "1",
+        "TANDEM_ENGINE_DECODE_ATTN": "1",
+        "TANDEM_ENGINE_FUSED_COMMIT": "1",
+        "TANDEM_ENGINE_FUSED_GDNVERIFY": "1",
+        "TANDEM_ENGINE_FUSED_ADDNORM": "1",
+        "TANDEM_ENGINE_TREE_HOST_DEPTH": "1",
+        "TANDEM_ENGINE_HOST_WALK": "1",
+        "TANDEM_ENGINE_VERIFY_GRAPH": "1",
+        "TANDEM_ENGINE_COMMIT_IN_VERIFY": "1",
+        "TANDEM_ENGINE_GDNV_ONE_WARP": "1",
+        "TANDEM_ENGINE_JOINT_GRAPHS": "0"
       }
     }
   }

@@ -49,7 +49,7 @@ DEADLINE_MS, MAX_DEADLINE_MS = 30_000, 120_000
 # a forward that started before the deadline still finishes; this is how long a caller waits
 # for one past its deadline before it gives up on the answer
 FORWARD_GRACE_S = 30.0
-OFF_WHY = ("this engine serves no decision model: QWEN38_DECIDER_MODELS is empty (set it in "
+OFF_WHY = ("this engine serves no decision model: TANDEM_ENGINE_DECIDER_MODELS is empty (set it in "
            "ops/serve.env, e.g. laya-english,laya-multilingual,laya-typed-decisions, and restart)")
 
 

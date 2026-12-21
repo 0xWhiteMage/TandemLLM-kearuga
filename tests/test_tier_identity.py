@@ -69,13 +69,13 @@ class Env:
                     **more}
 
     def __enter__(self):
-        self.saved = {k: v for k, v in os.environ.items() if k.startswith("QWEN38_")}
+        self.saved = {k: v for k, v in os.environ.items() if k.startswith(("TANDEM_ENGINE_", "QWEN38_"))}
         for k in self.saved:
             del os.environ[k]
         os.environ.update(self.env)
 
     def __exit__(self, *exc):
-        for k in [k for k in os.environ if k.startswith("QWEN38_")]:
+        for k in [k for k in os.environ if k.startswith(("TANDEM_ENGINE_", "QWEN38_"))]:
             del os.environ[k]
         os.environ.update(self.saved)
 
@@ -116,7 +116,27 @@ def test_a_moved_tree_a_copied_checkpoint_and_the_shadow_knobs_keep_the_content_
                 b["env"]["QWEN38_STAIR_TABLES"], "a changed table"
         with Env(new, added=True, QWEN38_TREE_NODES="16"):
             assert diskcache.fingerprint_extra(_args(new))["env"] != c["env"], "a row knob"
-        return "moved, copied, shadow knobs: equal; a checkpoint byte, a table, a row knob: not"
+        # TANDEM_ENGINE_* and legacy QWEN38_* produce the exact same fingerprint (zero cache sweep on prefix migration)
+        saved_all = {k: v for k, v in os.environ.items() if k.startswith(("TANDEM_ENGINE_", "QWEN38_"))}
+        try:
+            for k in saved_all:
+                del os.environ[k]
+            os.environ.update({"TANDEM_ENGINE_STAIR_TABLES": os.path.join(old, "ops", "stair.json"),
+                               "TANDEM_ENGINE_TREE_NODES": "24", "TANDEM_ENGINE_SHADOW_MODEL": "qwen3.5-0.8b"})
+            te_extra = diskcache.fingerprint_extra(_args(old))
+            assert te_extra == a and mf.fingerprint(ROOT, M, te_extra) == mf.fingerprint(ROOT, M, a)
+            # TANDEM_ENGINE_* takes precedence over legacy QWEN38_* when both are set
+            os.environ["QWEN38_TREE_NODES"] = "16"
+            assert diskcache.fingerprint_extra(_args(old)) == a
+            # Fleet/installer TANDEM_ENGINE_{INSTALL_SH,REF} must NOT pollute the cache fingerprint
+            os.environ["TANDEM_ENGINE_REF"] = "v9.9.9"
+            os.environ["TANDEM_ENGINE_INSTALL_SH"] = os.path.join(old, "ops", "stair.json")
+            assert diskcache.fingerprint_extra(_args(old)) == a
+        finally:
+            for k in [k for k in os.environ if k.startswith(("TANDEM_ENGINE_", "QWEN38_"))]:
+                del os.environ[k]
+            os.environ.update(saved_all)
+        return "moved, copied, shadow knobs, and TANDEM_ENGINE_/QWEN38_ prefix: equal; byte/table/knob change: not"
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

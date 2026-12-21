@@ -33,9 +33,10 @@ def default_paths() -> list[Path]:
            REPO / "train/ft-b8-v2", REPO / "train/ft-b16"]
     # ENG-E6: an EXL3 build reads its trellis checkpoint, the EXL3 drafters and the draft head at
     # load and never again (ops/start.sh exports serve.env, so these are what the engine loaded)
-    for k in ("QWEN38_EXL3", "QWEN38_DRAFT_EXL3", "QWEN38_DRAFT_HEAD_EXL3"):
-        if os.environ.get(k):
-            out.append(Path(os.environ[k]))
+    for bare in ("EXL3", "DRAFT_EXL3", "DRAFT_HEAD_EXL3"):
+        val = os.environ.get("TANDEM_ENGINE_" + bare) or os.environ.get("QWEN38_" + bare)
+        if val:
+            out.append(Path(val))
     # OPS-99: a profile of another model names its own (a Flash-Next pack's directory)
     out += [Path(p) for p in os.environ.get("QSE_PAGE_CACHE_DROP", "").split(":") if p]
     return out

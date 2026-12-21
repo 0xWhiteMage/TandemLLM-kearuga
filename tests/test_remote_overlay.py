@@ -65,7 +65,7 @@ def test_the_schema_is_serve_envs():
     assert assigned <= set(sch), assigned - set(sch)
     unmanaged = {k for k, e in sch.items() if not e["managed"]}
     assert unmanaged == set(O.MACHINE + O.WEIGHTS + O.DERIVED + O.FIXED), unmanaged
-    for k in ("MAX_QUEUE", "QSE_PARALLEL", "QSE_MODE", "QSE_EXT", "VISION", "QWEN38_DEEP", "REP_PENALTY",
+    for k in ("MAX_QUEUE", "QSE_PARALLEL", "QSE_MODE", "QSE_EXT", "VISION", "TANDEM_ENGINE_DEEP", "REP_PENALTY",
               "DEFAULT_MAX_TOKENS", "QSE_ROLES_DYNAMIC"):
         assert sch[k]["managed"], k
     assert sch["MAX_QUEUE"]["type"] == "integer" and sch["RESIDENT_GB"]["type"] == "number"
@@ -86,22 +86,26 @@ def test_the_fingerprint_flag():
     names = {n.targets[0].id for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)}
     assert {"_NOT_ARITHMETIC", "_NOT_ROWS", "_ROW_FILES", "_ARG_FILES"} <= names
     not_rows, row_files = O._fingerprint_rules(ROOT)
-    assert "QWEN38_DECIDER" in not_rows and "QWEN38_SHADOW" in not_rows and row_files == ("QSE_NH_GGUF",)
-    assert "os.environ.items()" in src and 'k.startswith("QWEN38_") and not k.startswith(_NOT_ROWS)' in src
+    assert {"TANDEM_ENGINE_DECIDER", "TANDEM_ENGINE_SHADOW", "QWEN38_DECIDER", "QWEN38_SHADOW"} <= set(not_rows)
+    assert row_files == ("QSE_NH_GGUF",)
+    assert "os.environ.items()" in src and "_canonical_env_knobs(os.environ, _NOT_ROWS)" in src
     # the arguments fingerprint_extra reads come from these keys in start.sh
     start = open(os.path.join(ROOT, "ops", "start.sh")).read()
     for key, flag in (("NV", "--nvfp4"), ("HEAD", "--fp8-head"), ("CKPT8", "--dflash2-ckpt"),
                       ("CKPT16", "--dflash2-ckpt16")):
         assert f'{flag} "${key}"' in start, key
-    assert 'QWEN38_FUSE_PROJ="$FUSE_PROJ"' in start and "--narrow-arm off" in start and "NARROW_ARM" in start
+    assert 'TANDEM_ENGINE_FUSE_PROJ="$FUSE_PROJ"' in start and "--narrow-arm off" in start and "NARROW_ARM" in start
     assert "MODEL_HEAD=($QSE_ENGINE_FLAGS" in start
     arg_files = ast.literal_eval(re.search(r"_ARG_FILES = (\(.*?\))", src).group(1))
     assert set(arg_files) == {"model", "nvfp4", "fp8_head", "head", "dflash2_ckpt", "dflash2_ckpt16"}
     sch = O.schema(Tree(ROOT))
     fp = {k for k, e in sch.items() if e["fingerprint"]}
-    assert {"QWEN38_DEEP", "QWEN38_TREE_NODES", "FUSE_PROJ", "NARROW_ARM", "NV", "QWEN38_FN_TABLE"} <= fp
-    assert not fp & {"QWEN38_DRAFT_TEMP", "QWEN38_DECIDER_MODELS", "QWEN38_NARRATOR_MODEL", "QWEN38_SHADOW_GB",
-                     "QWEN38_PROBE_DIR", "QWEN38_CONDUCTOR_FIT", "MAX_QUEUE", "QSE_PARALLEL", "QSE_MODE"}
+    assert {"TANDEM_ENGINE_DEEP", "TANDEM_ENGINE_TREE_NODES", "FUSE_PROJ", "NARROW_ARM", "NV", "TANDEM_ENGINE_FN_TABLE"} <= fp
+    assert not fp & {"TANDEM_ENGINE_DRAFT_TEMP", "TANDEM_ENGINE_DECIDER_MODELS", "TANDEM_ENGINE_NARRATOR_MODEL",
+                     "TANDEM_ENGINE_SHADOW_GB", "TANDEM_ENGINE_PROBE_DIR", "TANDEM_ENGINE_CONDUCTOR_FIT",
+                     "MAX_QUEUE", "QSE_PARALLEL", "QSE_MODE"}
+    assert O.feeds_fingerprint("QWEN38_DEEP", not_rows, row_files) is True
+    assert O.feeds_fingerprint("QWEN38_SHADOW_GB", not_rows, row_files) is False
     return f"{len(fp)} fingerprint keys"
 
 
@@ -144,9 +148,9 @@ def test_the_plan():
                                 "restart": "engine", "fingerprint": False}], p
         assert p["restart_needed"] and p["fingerprint_keys"] == [] and "confirm_fingerprint" not in p
         assert p["confirm"] == O.token(0, {"MAX_QUEUE": "4"}) and p["confirm"] != O.token(1, {"MAX_QUEUE": "4"})
-        # a QWEN38_* key that was unset is a fingerprint change too, even at the engine's default
-        p = O.plan(t, {"QWEN38_FN_LOOKUP": "1"})
-        assert p["fingerprint_keys"] == ["QWEN38_FN_LOOKUP"] and p["effect"][0]["was_set"] is False, p
+        # a TANDEM_ENGINE_* key that was unset is a fingerprint change too, even at the engine's default
+        p = O.plan(t, {"TANDEM_ENGINE_FN_LOOKUP": "1"})
+        assert p["fingerprint_keys"] == ["TANDEM_ENGINE_FN_LOOKUP"] and p["effect"][0]["was_set"] is False, p
         assert p["confirm_fingerprint"] != p["confirm"] and "fingerprint" in p["warnings"][0]
         O.check_confirm(p, p["confirm"], p["confirm_fingerprint"])
         _refusal(lambda: O.check_confirm(p, p["confirm"], None), "confirm_required")
@@ -167,8 +171,8 @@ def test_the_plan():
                            ("PATTERN_STOP", "/etc/passwd", "path_outside")):
             _refusal(lambda: O.check_value(t, k, v, sch[k]), code)
         for k, v in (("QSE_DISK_CACHE", "off"), ("QSE_DISK_CACHE", "${HOME}/.qwen38-spark-engine/cache/d2"),
-                     ("QSE_DISK_CACHE", "${REPO}/cache"), ("QWEN38_SHADOW_DISK", "auto"), ("RESIDENT_GB", "2.5"),
-                     ("PATTERN_STOP", "256:32:8"), ("QWEN38_TREE_MS", "8:77.9,16:78.9")):
+                     ("QSE_DISK_CACHE", "${REPO}/cache"), ("TANDEM_ENGINE_SHADOW_DISK", "auto"), ("RESIDENT_GB", "2.5"),
+                     ("PATTERN_STOP", "256:32:8"), ("TANDEM_ENGINE_TREE_MS", "8:77.9,16:78.9")):
             O.check_value(t, k, v, sch[k])
         # a link out of the install is followed
         os.symlink("/etc", os.path.join(b["root"], "out"))

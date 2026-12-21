@@ -261,15 +261,15 @@ def test_secrets_are_redacted():
     app.STATE["gpu_sampler"] = D.GpuSampler(cmd="/nonexistent/nvidia-smi")
     app.STATE["args"] = {"max_len": 1, "default_max_tokens": 32768, "api_key": "k-123"}
     os.environ.update(QSE_ADMIN_TOKEN="adm-7e1c-secret-value", QSE_METRICS_TOKEN="met-99ab-value",
-                      QWEN38_DEEP="32")
+                      TANDEM_ENGINE_DEEP="32", QWEN38_TREE_NODES="24")
     try:
         head, body = _get("/v1/dashboard/system")
     finally:
-        for k in ("QSE_ADMIN_TOKEN", "QSE_METRICS_TOKEN", "QWEN38_DEEP"):
+        for k in ("QSE_ADMIN_TOKEN", "QSE_METRICS_TOKEN", "TANDEM_ENGINE_DEEP", "QWEN38_TREE_NODES"):
             os.environ.pop(k, None)
     env = body["flags"]["env"]
     assert env["QSE_ADMIN_TOKEN"] == "<redacted>" and env["QSE_METRICS_TOKEN"] == "<redacted>"
-    assert env["QWEN38_DEEP"] == "32"
+    assert env["TANDEM_ENGINE_DEEP"] == "32" and env["QWEN38_TREE_NODES"] == "24"
     args = body["flags"]["args"]
     assert args["default_max_tokens"] == 32768 and args["api_key"] == "<redacted>", args
     raw = json.dumps(body)

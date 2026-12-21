@@ -294,14 +294,16 @@ def test_the_wide_tile_table_is_the_candidates_not_the_serving_dirs():
     repo = os.path.join(d, "p1")
     with open(os.path.join(repo, "ops/serve.env"), "a") as fh:
         fh.write("QWEN38_SKINNY_TILES_WIDE=/nowhere/ops/skinny-tiles-wide.json\n")
-    rc, out, calls = gate(d, "cand", "--flags", "QWEN38_X=1")
+    rc, out, calls = gate(d, "cand", "--flags", "TANDEM_ENGINE_X=1")
     assert rc == 0, out
     row = next(c for c in calls if "--label cand-nostore " in c)
-    assert f"--env QWEN38_SKINNY_TILES_WIDE={repo}/ops/skinny-tiles-wide.json" in row, row
-    assert f"--env QWEN38_SKINNY_TILES={repo}/ops/skinny-tiles.json" in row, row
+    assert f"--env TANDEM_ENGINE_SKINNY_TILES_WIDE={repo}/ops/skinny-tiles-wide.json" in row, row
+    assert f"--env TANDEM_ENGINE_SKINNY_TILES={repo}/ops/skinny-tiles.json" in row, row
+    assert "QWEN38_SKINNY_TILES_WIDE=/nowhere" not in row, row
     # and a serve.env without one gets none
     d2 = make_tree()
-    rc, out, calls = gate(d2, "cand", "--flags", "QWEN38_X=1")
+    rc, out, calls = gate(d2, "cand", "--flags", "TANDEM_ENGINE_X=1")
+    assert "TANDEM_ENGINE_SKINNY_TILES_WIDE" not in next(c for c in calls if "--label cand-nostore " in c)
     assert "QWEN38_SKINNY_TILES_WIDE" not in next(c for c in calls if "--label cand-nostore " in c)
 
 

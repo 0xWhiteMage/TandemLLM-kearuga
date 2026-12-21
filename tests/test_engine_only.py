@@ -65,8 +65,8 @@ sys.path.insert(0, os.path.join(ROOT, "tests"))
 import pairapp  # noqa: E402,F401  (a pair test: TandemApp from TANDEMAPP_SRC, ENG-413 WP14)
 TEMPLATE = os.path.join(ROOT, "ops", "serve.env")
 MARK = "# OPS-260: the mode (QSE_MODE above), applied last"
-KEYS = ("QSE_MODE", "CONDUCTOR", "QSE_CONDUCTOR_CONFIG", "QWEN38_DECIDER_MODELS", "QWEN38_NARRATOR_MODEL",
-        "QWEN38_SHADOW_MODEL", "ROLES_AUTOLOAD", "QSE_CHATD")
+KEYS = ("QSE_MODE", "CONDUCTOR", "QSE_CONDUCTOR_CONFIG", "TANDEM_ENGINE_DECIDER_MODELS",
+        "TANDEM_ENGINE_NARRATOR_MODEL", "TANDEM_ENGINE_SHADOW_MODEL", "ROLES_AUTOLOAD", "QSE_CHATD")
 LAYA = "laya-english,laya-multilingual,laya-typed-decisions"
 # the live box's run/setup.env, its conductor keys as the Setup Guide wrote them (values quoted)
 LIVE_OVERLAY = ("CONDUCTOR='on'\nQSE_CONDUCTOR_CONFIG=\"${HOME}/.qwen38-spark-engine/conductor\"\n"
@@ -103,8 +103,9 @@ def _resolve(env_file: str, env: dict, overlay: str | None = None) -> tuple[dict
     return dict(line.split("=", 1) for line in r.stdout.splitlines()), r.stderr
 
 
-ENGINE = {"QSE_MODE": "engine", "CONDUCTOR": "raw", "QSE_CONDUCTOR_CONFIG": "off", "QWEN38_DECIDER_MODELS": "",
-          "QWEN38_NARRATOR_MODEL": "", "QWEN38_SHADOW_MODEL": "", "ROLES_AUTOLOAD": "", "QSE_CHATD": "off"}
+ENGINE = {"QSE_MODE": "engine", "CONDUCTOR": "raw", "QSE_CONDUCTOR_CONFIG": "off",
+          "TANDEM_ENGINE_DECIDER_MODELS": "", "TANDEM_ENGINE_NARRATOR_MODEL": "",
+          "TANDEM_ENGINE_SHADOW_MODEL": "", "ROLES_AUTOLOAD": "", "QSE_CHATD": "off"}
 
 
 def test_a_new_box_resolves_engine():
@@ -138,14 +139,15 @@ def test_the_upgrade_keeps_the_mode():
     got, _ = _resolve(env_file, env, LIVE_OVERLAY)
     assert got["QSE_MODE"] == "engine", got
     os.makedirs(cdir)
-    # the live box: the overlay and the directory -> chat, every value as it was
+    # the live box: the overlay (even with legacy QWEN38_DECIDER_MODELS) and the directory -> chat, every value as it was
     got, _ = _resolve(env_file, env, LIVE_OVERLAY)
     assert got == {"QSE_MODE": "chat", "CONDUCTOR": "on", "QSE_CONDUCTOR_CONFIG": cdir,
-                   "QWEN38_DECIDER_MODELS": LAYA, "QWEN38_NARRATOR_MODEL": "", "QWEN38_SHADOW_MODEL": "",
+                   "TANDEM_ENGINE_DECIDER_MODELS": LAYA, "TANDEM_ENGINE_NARRATOR_MODEL": "",
+                   "TANDEM_ENGINE_SHADOW_MODEL": "",
                    "ROLES_AUTOLOAD": "", "QSE_CHATD": "off"}, got     # ENG-413 WP7: unset is off
     # a box on the template's own values (no overlay) with the directory: chat, the profile's Laya
     got, _ = _resolve(env_file, env)
-    assert (got["QSE_MODE"], got["CONDUCTOR"], got["QSE_CONDUCTOR_CONFIG"], got["QWEN38_DECIDER_MODELS"]) == \
+    assert (got["QSE_MODE"], got["CONDUCTOR"], got["QSE_CONDUCTOR_CONFIG"], got["TANDEM_ENGINE_DECIDER_MODELS"]) == \
         ("chat", "on", cdir, LAYA), got
     # a quoted ~ path (local.env) is the directory the server opens (expanduser): chat
     got, _ = _resolve(env_file, env, "QSE_CONDUCTOR_CONFIG='~/.qwen38-spark-engine/conductor'\n")
@@ -179,7 +181,7 @@ def _start(mode: str, chatd_running: bool = False, **extra) -> tuple[subprocess.
     engine = os.path.join(repo, "fake-engine.sh")
     with open(engine, "w") as fh:
         fh.write(f"#!/bin/bash\necho \"engine $*\" >> {repo}/markers\n"
-                 f"echo \"env deciders=${{QWEN38_DECIDER_MODELS-unset}} narrator=${{QWEN38_NARRATOR_MODEL-unset}}"
+                 f"echo \"env deciders=${{TANDEM_ENGINE_DECIDER_MODELS-unset}} narrator=${{TANDEM_ENGINE_NARRATOR_MODEL-unset}}"
                  f" mode=${{QSE_MODE-unset}}\" >> {repo}/markers\ntouch {repo}/up\nsleep 30\n")
     os.chmod(engine, 0o755)
     for name, body in (("roles.sh", f"#!/bin/bash\necho \"roles ${{ROLES_AUTOLOAD:-none}}\" >> {repo}/markers\n"),
@@ -205,9 +207,9 @@ def _start(mode: str, chatd_running: bool = False, **extra) -> tuple[subprocess.
         fh.write("SERVED_MODEL=t\nMAX_LEN=64\nDEFAULT_MAX_TOKENS=8\nREASONING_FORMAT=tags\n"
                  "REASONING_EFFORT=medium\nLEN_FIXED=0\nLEN_LATCH=1\nBUDGET=16\nCORPUS=x\n"
                  "CKPT8=x\nCKPT16=x\nNV=x\nHEAD=x\nCACHE_GB=0\nREQUEST_TIMEOUT=1\n"
-                 "MAX_QUEUE=1\nQUEUE_TIMEOUT=1\nFUSE_PROJ=0\nQWEN38_DF2_TREE_MODE=paths\n"
-                 f"QWEN38_TREE_ALIAS_STATE=0\nDROP_PAGE_CACHE=0\nCONDUCTOR=on\nQSE_CONDUCTOR_CONFIG={cdir}\n"
-                 f"QWEN38_DECIDER_MODELS={LAYA}\nQWEN38_NARRATOR_MODEL=qwen3.5-2b\nROLES_AUTOLOAD=decider\n"
+                 "MAX_QUEUE=1\nQUEUE_TIMEOUT=1\nFUSE_PROJ=0\nTANDEM_ENGINE_DF2_TREE_MODE=paths\n"
+                 f"TANDEM_ENGINE_TREE_ALIAS_STATE=0\nDROP_PAGE_CACHE=0\nCONDUCTOR=on\nQSE_CONDUCTOR_CONFIG={cdir}\n"
+                 f"TANDEM_ENGINE_DECIDER_MODELS={LAYA}\nTANDEM_ENGINE_NARRATOR_MODEL=qwen3.5-2b\nROLES_AUTOLOAD=decider\n"
                  f"QSE_MODE={mode}\n{block}")
     try:
         r = subprocess.run(["bash", os.path.join(repo, "ops", "start.sh")], capture_output=True, text=True,
@@ -492,7 +494,7 @@ def test_the_setup_guide_switch():
         guide, _ = _resolve(env_file, env, apply.render_overlay(m, sel))
         flag, _ = _resolve(env_file, env, "QSE_MODE='chat'\n")
         assert guide["QSE_MODE"] == flag["QSE_MODE"] == "chat", (mid, guide, flag)
-        assert guide["QWEN38_DECIDER_MODELS"] == flag["QWEN38_DECIDER_MODELS"] == LAYA, (mid, guide, flag)
+        assert guide["TANDEM_ENGINE_DECIDER_MODELS"] == flag["TANDEM_ENGINE_DECIDER_MODELS"] == LAYA, (mid, guide, flag)
     return f"{len(models)} models: Chat (beta) off by default, QSE_MODE written, on with Laya"
 
 
@@ -513,10 +515,10 @@ def test_the_live_seed_keeps_the_chat():
         assert not [u for u in b["unmatched"] if u["field"] in chat], b["unmatched"]
         sel = estimate.check(fn, b["selection"])
         vals = apply.overlay_values(fn, sel)
-        assert (vals["QSE_MODE"], vals["CONDUCTOR"], vals["QWEN38_DECIDER_MODELS"]) == ("chat", "on", LAYA), vals
+        assert (vals["QSE_MODE"], vals["CONDUCTOR"], vals["TANDEM_ENGINE_DECIDER_MODELS"]) == ("chat", "on", LAYA), vals
         apply.write_overlay(fn, sel)
-        got = apply.resolve_env(["QSE_MODE", "QSE_CONDUCTOR_CONFIG", "QWEN38_DECIDER_MODELS"])
-        assert got == {"QSE_MODE": "chat", "QWEN38_DECIDER_MODELS": LAYA,
+        got = apply.resolve_env(["QSE_MODE", "QSE_CONDUCTOR_CONFIG", "TANDEM_ENGINE_DECIDER_MODELS"])
+        assert got == {"QSE_MODE": "chat", "TANDEM_ENGINE_DECIDER_MODELS": LAYA,
                        "QSE_CONDUCTOR_CONFIG": os.path.join(box.home, ".qwen38-spark-engine", "conductor")}, got
     return "live's seed: Chat (beta) and Laya on; a re-apply keeps chat and Laya"
 

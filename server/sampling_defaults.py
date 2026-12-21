@@ -71,7 +71,7 @@ def fresh_seed() -> int:
 def seed_mode(mode: str | None) -> str:
     m = (mode or "auto").strip().lower()
     if m not in FRESH_MODES:
-        raise ValueError(f"QWEN38_FRESH_SEED must be one of {FRESH_MODES}, got {mode!r}")
+        raise ValueError(f"TANDEM_ENGINE_FRESH_SEED must be one of {FRESH_MODES}, got {mode!r}")
     return m
 
 

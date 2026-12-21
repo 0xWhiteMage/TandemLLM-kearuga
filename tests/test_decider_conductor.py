@@ -175,7 +175,7 @@ def test_10_fail_open_without_the_runtime():
     assert st[0]["error"] == "decider_no_endpoint", st
     assert (plan.row["class_id"], plan.row["source"]) == ("debug", "qwen") and qwen.calls == 1
     h = cond.roles_health(force=True)["decider"]
-    assert not h["up"] and "QWEN38_DECIDER_MODELS is empty" in h["error"], h
+    assert not h["up"] and "TANDEM_ENGINE_DECIDER_MODELS is empty" in h["error"], h
 
 
 def test_10_a_deadline_missed_under_the_engine_lock_fails_open():

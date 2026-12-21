@@ -270,10 +270,10 @@ components:
   - conductor
   conflicts: []
   knobs:
-    QWEN38_NARRATOR_MODEL:
+    TANDEM_ENGINE_NARRATOR_MODEL:
       'on': qwen3.5-2b
       'off': ''
-    QWEN38_NARRATOR_DIR:
+    TANDEM_ENGINE_NARRATOR_DIR:
       'on': ${HOME}/.qwen38-spark-engine/models/qwen3.5-2b
       'off': ''
   assets:
@@ -295,7 +295,7 @@ components:
   - conductor
   conflicts: []
   knobs:
-    QWEN38_DECIDER_MODELS:
+    TANDEM_ENGINE_DECIDER_MODELS:
       'on': laya-english,laya-multilingual,laya-typed-decisions
       'off': ''
   assets:

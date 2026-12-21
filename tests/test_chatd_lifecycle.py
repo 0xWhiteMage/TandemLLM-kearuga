@@ -68,8 +68,8 @@ case "$1" in status) exit 1 ;; esac
 ENGINE_ENV = ("SERVED_MODEL=t\nMAX_LEN=64\nDEFAULT_MAX_TOKENS=8\nREASONING_FORMAT=tags\n"
               "REASONING_EFFORT=medium\nLEN_FIXED=0\nLEN_LATCH=1\nBUDGET=16\nCORPUS=x\n"
               "CKPT8=x\nCKPT16=x\nNV=x\nHEAD=x\nCACHE_GB=0\nREQUEST_TIMEOUT=1\n"
-              "MAX_QUEUE=1\nQUEUE_TIMEOUT=1\nFUSE_PROJ=0\nQWEN38_DF2_TREE_MODE=paths\n"
-              "QWEN38_TREE_ALIAS_STATE=0\n")
+              "MAX_QUEUE=1\nQUEUE_TIMEOUT=1\nFUSE_PROJ=0\nTANDEM_ENGINE_DF2_TREE_MODE=paths\n"
+              "TANDEM_ENGINE_TREE_ALIAS_STATE=0\n")
 #: where a checkout from before engine API 1.7 kept chatd's launcher
 LAUNCHERS = (("app", "ops", "chatd.sh"), ("ops", "chatd.sh"))
 
@@ -256,7 +256,7 @@ def _tandem() -> tuple[str, str, dict]:
     _write(os.path.join(d, "py"), '#!/bin/bash\necho "py $*" >> "$MARKERS"\n')
     _write(os.path.join(d, "fakebin", "curl"), f"#!/bin/bash\n[ -f {d}/up ] || exit 7\necho '{{}}'\n")
     _write(os.path.join(run, "ops", "serve.env"),
-           f"REPO={src}\nPY={d}/py\nPORT=18995\nNV=a,b\nHEAD=h\nCKPT8=c\nCKPT16=c\nQWEN38_MODEL=m\n"
+           f"REPO={src}\nPY={d}/py\nPORT=18995\nNV=a,b\nHEAD=h\nCKPT8=c\nCKPT16=c\nTANDEM_ENGINE_MODEL=m\n"
            f"SERVED_MODEL=t\nif [ -f {run}/local.env ]; then . {run}/local.env; fi\n", 0o644)
     _write(os.path.join(d, "bin", "tandem"), control_script(d))
     env = dict(os.environ, MARKERS=marks, TANDEM_SKIP_MEMCHECK="1",

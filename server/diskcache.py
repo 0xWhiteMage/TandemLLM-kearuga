@@ -26,11 +26,13 @@ DEFAULT_ROOT = "~/.qwen38-spark-engine/cache/disk"
 # what an operator acts on goes to the log as well as the journal; a hit is the request's own line
 _LOGGED = ("write", "evict", "drop", "restore_failed", "error", "clear")
 # the settings environment that cannot change a prefill's rows: left out of the fingerprint
-_NOT_ARITHMETIC = ("QWEN38_DECIDER", "QWEN38_NARRATOR", "QWEN38_PROBE", "QWEN38_DRAFT_TEMP",
+_NOT_ARITHMETIC = ("TANDEM_ENGINE_DECIDER", "TANDEM_ENGINE_NARRATOR", "TANDEM_ENGINE_PROBE",
+                   "TANDEM_ENGINE_DRAFT_TEMP", "TANDEM_ENGINE_CONDUCTOR_FIT",
+                   "QWEN38_DECIDER", "QWEN38_NARRATOR", "QWEN38_PROBE", "QWEN38_DRAFT_TEMP",
                    "QWEN38_CONDUCTOR_FIT")
 # rc-0.8.0: nor can the shadow reader's (server/conductor/shadow.py: a second model's own states).
 # The extra by path, which 0.7.2 hashed, keeps them, so its files can be adopted
-_NOT_ROWS = _NOT_ARITHMETIC + ("QWEN38_SHADOW",)
+_NOT_ROWS = _NOT_ARITHMETIC + ("TANDEM_ENGINE_SHADOW", "QWEN38_SHADOW")
 #: the serve.env lines main added after 0.7.2, at their defaults: a 0.7.2 environment had none of
 #: them, so 0.7.2 hashed this tree's extra by path without them (`legacy_fingerprints`). Live on the
 #: box, these four and the tree's folder were the whole difference (tools/tier_fp_inputs.py)
@@ -38,7 +40,7 @@ ADDED_AFTER_072 = {"QWEN38_SHADOW_DIR": "", "QWEN38_SHADOW_DISK_GB": "20", "QWEN
                    "QWEN38_SHADOW_GRID": "512"}
 # the arguments that name weight and drafter files
 _ARG_FILES = ("model", "nvfp4", "fp8_head", "head", "dflash2_ckpt", "dflash2_ckpt16")
-# the variables outside QWEN38_* that name weight files (NemotronH's GGUF beside its config folder)
+# the variables outside TANDEM_ENGINE_* / QWEN38_* that name weight files (NemotronH's GGUF beside its config folder)
 _ROW_FILES = ("QSE_NH_GGUF",)
 # a file past this size is identified by a sample of its bytes (`content_id`)
 SAMPLE_OVER = 64 << 20
@@ -137,6 +139,18 @@ def _libraries(out: dict) -> dict:
     return out
 
 
+def _canonical_env_knobs(raw_env, skip_prefixes: tuple[str, ...]) -> dict[str, str]:
+    """Normalize TANDEM_ENGINE_* (primary) and legacy QWEN38_* under the wire-stable QWEN38_*
+    key so migrating ops/serve.env and profiles keeps every existing NVMe cache fingerprint identical."""
+    from engine.settings import LEGACY_PREFIX, canonical_knob_env
+    out: dict[str, str] = {}
+    for bare, v in sorted(canonical_knob_env(raw_env).items()):
+        key = LEGACY_PREFIX + bare
+        if not key.startswith(skip_prefixes):
+            out[key] = v
+    return out
+
+
 def fingerprint_extra(a) -> dict:
     """What a prefill's rows depend on besides the engine's code and the tokens, by content: the
     weight and drafter files, the arithmetic flags in the environment (a value that names files, by
@@ -147,8 +161,10 @@ def fingerprint_extra(a) -> dict:
     for name in _ARG_FILES:
         v = getattr(a, name, None)
         files += [content_id(p) for p in (str(v).split(",") if v else [])]
-    env = {k: _located(v) for k, v in sorted(os.environ.items())
-           if (k.startswith("QWEN38_") and not k.startswith(_NOT_ROWS)) or k in _ROW_FILES}
+    env = {k: _located(v) for k, v in _canonical_env_knobs(os.environ, _NOT_ROWS).items()}
+    for k, v in sorted(os.environ.items()):
+        if k in _ROW_FILES:
+            env[k] = _located(v)
     return _libraries({"files": files, "env": env, "chunk": getattr(a, "prefix_chunk", None),
                        "drafter": getattr(a, "drafter", None),
                        "narrow_arm": getattr(a, "narrow_arm", None)})
@@ -167,8 +183,7 @@ def fingerprint_extra_paths(a) -> dict:
                           if f.endswith((".safetensors", ".json"))]
             else:
                 files.append(_file_id(p))
-    env = {k: v for k, v in sorted(os.environ.items())
-           if k.startswith("QWEN38_") and not k.startswith(_NOT_ARITHMETIC)}
+    env = _canonical_env_knobs(os.environ, _NOT_ARITHMETIC)
     return _libraries({"files": files, "env": env, "chunk": getattr(a, "prefix_chunk", None),
                        "drafter": getattr(a, "drafter", None),
                        "narrow_arm": getattr(a, "narrow_arm", None)})

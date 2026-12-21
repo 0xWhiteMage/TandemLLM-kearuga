@@ -19,7 +19,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from engine.settings import KNOBS, SETTINGS, EngineSettings  # noqa: E402
+from engine.settings import KNOBS, SETTINGS, EngineSettings, canonical_knob_env, strip_knob_prefix  # noqa: E402
 
 KERNEL = re.compile(r"_kernels|fp8_linear|nvfp4_linear|exl3_linear|nvfp4_skinny|nvfp4_verify_tiles|head_gemv|"
                     r"attn_|small_linear|loop_sync")
@@ -49,17 +49,20 @@ def scope() -> list[str]:
 
 
 def test_no_stray_reads():
-    raw = re.compile(r"os\.(environ|getenv)[^\n]*QWEN38_[A-Z0-9_]+|QWEN38_[A-Z0-9_]+[\"']\s*in\s+os\.environ")
+    raw = re.compile(
+        r"os\.(environ|getenv)[^\n]*(?:TANDEM_ENGINE|QWEN38)_[A-Z0-9_]+"
+        r"|(?:TANDEM_ENGINE|QWEN38)_[A-Z0-9_]+[\"']\s*in\s+os\.environ"
+    )
     bad = []
     for f in scope():
         rel = os.path.relpath(f, ROOT)
         for i, line in enumerate(open(f), 1):
             if raw.search(line):
-                name = re.search(r"QWEN38_[A-Z0-9_]+", line).group(0)
+                name = re.search(r"(?:TANDEM_ENGINE|QWEN38)_[A-Z0-9_]+", line).group(0)
                 if (rel, name) not in ALLOWED:
                     bad.append(f"{rel}:{i}: {line.strip()[:90]}")
-    assert not bad, "QWEN38_* read around engine/settings.py:\n" + "\n".join(bad)
-    return f"{len(scope())} modules, every QWEN38_* read through SETTINGS"
+    assert not bad, "TANDEM_ENGINE_* / QWEN38_* read around engine/settings.py:\n" + "\n".join(bad)
+    return f"{len(scope())} modules, every TANDEM_ENGINE_* / QWEN38_* read through SETTINGS"
 
 
 def _environ_reads(tree):
@@ -104,7 +107,7 @@ def _environ_reads(tree):
                 and is_environ(n.comparators[0]):
             arg = n.left
         name = name_of(arg) if arg is not None else None
-        if name and name.startswith("QWEN38_"):
+        if name and name.startswith(("TANDEM_ENGINE_", "QWEN38_")):
             yield n.lineno, name
 
 
@@ -116,8 +119,8 @@ def test_no_hidden_reads():
         for line, name in _environ_reads(ast.parse(open(f).read(), f)):
             if (rel, name) not in ALLOWED:
                 bad.append(f"{rel}:{line}: {name}")
-    assert not bad, "QWEN38_* read around engine/settings.py (split call or constant name):\n" + "\n".join(bad)
-    return "no QWEN38_* environment read hides from the line check"
+    assert not bad, "TANDEM_ENGINE_* / QWEN38_* read around engine/settings.py (split call or constant name):\n" + "\n".join(bad)
+    return "no TANDEM_ENGINE_* / QWEN38_* environment read hides from the line check"
 
 
 def test_registry_matches_reads():
@@ -139,29 +142,50 @@ def test_registry_matches_reads():
 
 
 def test_live_environment():
+    os.environ.pop("TANDEM_ENGINE_FUSE_PROJ", None)
     os.environ.pop("QWEN38_FUSE_PROJ", None)
-    assert SETTINGS.get("FUSE_PROJ") == KNOBS["FUSE_PROJ"][0]
-    os.environ["QWEN38_FUSE_PROJ"] = "1"
+    assert SETTINGS.get("FUSE_PROJ") == KNOBS["FUSE_PROJ"][0] and not SETTINGS.is_set("FUSE_PROJ")
     try:
+        # Primary TANDEM_ENGINE_* read
+        os.environ["TANDEM_ENGINE_FUSE_PROJ"] = "1"
         assert SETTINGS.get("FUSE_PROJ") == "1" and SETTINGS.is_set("FUSE_PROJ")
+        # Precedence: TANDEM_ENGINE_* wins over legacy QWEN38_*
+        os.environ["QWEN38_FUSE_PROJ"] = "0"
+        assert SETTINGS.get("FUSE_PROJ") == "1"
+        # Legacy QWEN38_* fallback when TANDEM_ENGINE_* is unset
+        os.environ.pop("TANDEM_ENGINE_FUSE_PROJ")
+        assert SETTINGS.get("FUSE_PROJ") == "0" and SETTINGS.is_set("FUSE_PROJ")
     finally:
-        os.environ.pop("QWEN38_FUSE_PROJ")
+        os.environ.pop("TANDEM_ENGINE_FUSE_PROJ", None)
+        os.environ.pop("QWEN38_FUSE_PROJ", None)
+    assert strip_knob_prefix("TANDEM_ENGINE_DEEP") == "DEEP"
+    assert strip_knob_prefix("QWEN38_DEEP") == "DEEP"
+    assert strip_knob_prefix("QSE_PARALLEL") is None
+    assert strip_knob_prefix("TANDEM_ENGINE_INSTALL_SH") is None
+    assert strip_knob_prefix("TANDEM_ENGINE_REF") is None
+    assert canonical_knob_env({"QWEN38_DEEP": "0", "TANDEM_ENGINE_DEEP": "32", "QWEN38_EXL3": "/a",
+                               "TANDEM_ENGINE_INSTALL_SH": "/tmp/install.sh",
+                               "TANDEM_ENGINE_REF": "v1.0.0"}) == {
+        "DEEP": "32", "EXL3": "/a",
+    }
     try:
         SETTINGS.get("NOT_A_KNOB")
-    except KeyError:
-        pass
+    except KeyError as exc:
+        assert "TANDEM_ENGINE_NOT_A_KNOB" in str(exc)
     else:
         raise AssertionError("an unregistered knob was read")
-    return "reads the live environment; an unknown name is an error"
+    return "reads TANDEM_ENGINE_* with legacy QWEN38_* fallback; unknown name is an error"
 
 
 def test_second_configuration_and_prefix():
-    other = EngineSettings(env={"QSE_FUSE_PROJ": "1", "QSE_VERIFY_ROWS": "32"}, prefix="QSE_")
+    other = EngineSettings(env={"QSE_FUSE_PROJ": "1", "QSE_VERIFY_ROWS": "32", "QWEN38_DEEP": "99",
+                                "TANDEM_ENGINE_DEEP": "88"}, prefix="QSE_")
     assert other.get("FUSE_PROJ") == "1" and other.get("VERIFY_ROWS") == "32"
+    assert other.get("DEEP") == KNOBS["DEEP"][0] and not other.is_set("DEEP")
     assert other.get("TREE_MS") == KNOBS["TREE_MS"][0]
     d = other.describe()
     assert d["FUSE_PROJ"]["set"] and not d["TREE_MS"]["set"] and len(d) == len(KNOBS)
-    return "a mapping with prefix QSE_ is its own configuration; describe() lists every knob"
+    return "a mapping with prefix QSE_ is isolated from TANDEM_ENGINE_/QWEN38_; describe() lists every knob"
 
 
 def test_scripts_start_without_the_repo_on_the_path():

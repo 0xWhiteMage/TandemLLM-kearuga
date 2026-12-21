@@ -10,7 +10,7 @@ N > 0, the last such line: a module that checks at import, tests/test_relax.py; 
 until 0.13 (SRV-661) sixteen files had no `__main__` entry, ran nothing on the box and were counted as passed
 (tests/scriptmode.py is their runner now); a file that runs none on purpose prints `skipped: <why>`
 and is listed as skipped. `--all` runs each file in a clean environment (no
-serve.env, no QWEN38_*, CUDA_VISIBLE_DEVICES empty; TANDEMAPP_SRC passes, for the pair tests),
+serve.env, no TANDEM_ENGINE_* or QWEN38_*, CUDA_VISIBLE_DEVICES empty; TANDEMAPP_SRC passes, for the pair tests),
 prints a line a file and a total, and exits 1 when any file failed or ran nothing, or when this machine's own TandemNode claim or trust store
 (tests/realnode.py, SRV-745) hashes differently after the run. Standard library only.
 """

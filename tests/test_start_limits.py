@@ -92,10 +92,11 @@ def test_a_familys_own_knobs_are_its_packages():
     from engine.settings import SETTINGS
     described = SETTINGS.describe()
     hy4 = memlimits.family_knobs(described, REGISTRY["hy_v4_flash"].package)
-    assert {"QWEN38_HY4_TABLE", "QWEN38_HY4_TABLE_CACHE_GB"} <= set(hy4), sorted(hy4)
-    assert all(k.startswith("QWEN38_HY4_") for k in hy4), sorted(hy4)
-    want = os.environ.get("QWEN38_HY4_TABLE_CACHE_GB", described["HY4_TABLE_CACHE_GB"]["default"])
-    assert hy4["QWEN38_HY4_TABLE_CACHE_GB"] == want, hy4
+    assert {"TANDEM_ENGINE_HY4_TABLE", "TANDEM_ENGINE_HY4_TABLE_CACHE_GB"} <= set(hy4), sorted(hy4)
+    assert all(k.startswith("TANDEM_ENGINE_HY4_") for k in hy4), sorted(hy4)
+    want = os.environ.get("TANDEM_ENGINE_HY4_TABLE_CACHE_GB",
+                          os.environ.get("QWEN38_HY4_TABLE_CACHE_GB", described["HY4_TABLE_CACHE_GB"]["default"]))
+    assert hy4["TANDEM_ENGINE_HY4_TABLE_CACHE_GB"] == want, hy4
     fn = memlimits.family_knobs(described, REGISTRY["qwen4_exp"].package)
     assert fn and not set(fn) & set(hy4), sorted(fn)[:5]
     assert memlimits.family_knobs(described, None) == {}

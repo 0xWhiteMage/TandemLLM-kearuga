@@ -70,7 +70,8 @@ HEARTBEAT_S = 1.0
 HANDSHAKE_S = 5.0
 #: the cap of a frame before the peer has proved it holds the key
 HANDSHAKE_FRAME = 1 << 16
-KEY_ENV = "QWEN38_LINK_KEY"
+KEY_ENV = "TANDEM_ENGINE_LINK_KEY"
+LEGACY_KEY_ENV = "QWEN38_LINK_KEY"
 KEY_MIN = 32
 NONCE = 32
 _TAG = b"tandem-link/1|"
@@ -204,6 +205,8 @@ def read_key(env, name: str = KEY_ENV) -> bytes:
     """The link's shared key from the caller's configuration (a mapping, e.g. the parsed env file):
     at least 32 characters. The value appears in no message."""
     value = env.get(name) if env is not None else None
+    if not value and env is not None and name == KEY_ENV:
+        value = env.get(LEGACY_KEY_ENV)
     if not value:
         raise ValueError(f"{name} is not set: a link needs the key both stages share")
     raw = value if isinstance(value, bytes) else str(value).strip().encode()

@@ -104,7 +104,8 @@ def dump(out: str, repo: str, env_path: str, chunk: int = 0) -> dict:
     dc, sp, sdc = _modules(repo)
     env = read_env(env_path)
     if "FUSE_PROJ" in env:                 # ops/start.sh exports it under the engine's name
-        env["QWEN38_FUSE_PROJ"] = env["FUSE_PROJ"]
+        env["TANDEM_ENGINE_FUSE_PROJ"] = env["FUSE_PROJ"]
+        env.setdefault("QWEN38_FUSE_PROJ", env["FUSE_PROJ"])
     a = args_of(env)
     a.prefix_chunk = chunk or GRIDS.get(a.drafter, a.prefix_chunk)
     by_path = getattr(sdc, "fingerprint_extra_paths", sdc.fingerprint_extra)

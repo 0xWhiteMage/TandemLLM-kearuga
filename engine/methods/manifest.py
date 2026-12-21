@@ -316,6 +316,13 @@ def knobs_of(settings_path: str, owners: set) -> bytes:
                              if len(v) > 1 and str(v[1]) in owners), default=str).encode()
 
 
+def _env_knob(env, name: str, default):
+    key = "TANDEM_ENGINE_" + name
+    if key in env:
+        return env[key]
+    return env.get("QWEN38_" + name, default)
+
+
 def tables(root: str, owners: set, env=None) -> list[str]:
     """The tables the owners read: a knob of theirs whose value (the environment's, else its default)
     names a .json file, and a module's own default table when its knob is unset (`DEFAULT_TABLES`)."""
@@ -327,11 +334,11 @@ def tables(root: str, owners: set, env=None) -> list[str]:
     out = set()
     for k, v in knobs.items():
         if len(v) > 1 and str(v[1]) in owners:
-            val = env.get("QWEN38_" + k, v[0])
+            val = _env_knob(env, k, v[0])
             if isinstance(val, str) and val.endswith(".json"):
                 out.add(val)
     for mod, (k, path) in DEFAULT_TABLES.items():
-        if mod in owners and not env.get("QWEN38_" + k, knobs.get(k, (None,))[0]):
+        if mod in owners and not _env_knob(env, k, knobs.get(k, (None,))[0]):
             out.add(path)
     return sorted(out)
 
