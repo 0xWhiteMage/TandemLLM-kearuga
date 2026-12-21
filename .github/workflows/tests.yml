@@ -36,6 +36,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install system tools (poppler for OCR PDF tests)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
+
       - name: Install the engine's packages (CPU builds)
         run: |
           python -m pip install --upgrade pip

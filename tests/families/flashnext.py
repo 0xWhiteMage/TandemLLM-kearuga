@@ -10,8 +10,8 @@ from families.base import Driver, layout, one_ulp
 
 NEEDS = "host"
 CAP = 256
-#: a weight the row pass reads at every call (the final mixer's norm, `_site_norm`)
-PERTURB = "hyper_connection_mixer.hc_norm.weight"
+#: a bfloat16 weight the row pass reads at layer 0 (propagates to every layer, state, and logit)
+PERTURB = "layers.0.linear_attn.norm.weight"
 
 
 class _Patch:

@@ -645,8 +645,8 @@ def test_the_defaults():
     with open(os.path.join(root, "contracts", "engine-ext-v1", "knobs.json"), encoding="utf-8") as f:
         ext_knobs = json.load(f)["knobs"]
     for k, v in want.items():
-        assert f"| `QWEN38_{k}` | `{v}` |" in (ext_ref if k in ext_knobs else ref), k
-    env = {k: os.environ.get("QWEN38_" + k) for k in want}
+        assert f"| `TANDEM_ENGINE_{k}` | `{v}` |" in (ext_ref if k in ext_knobs else ref), k
+    env = {k: os.environ.get("TANDEM_ENGINE_" + k) or os.environ.get("QWEN38_" + k) for k in want}
     if not any(env.values()):
         assert router_mod.PACKAGE_HOLD == "pick" and libsearch.LIBRARY_HOLD == "message"
         assert deferred.SHADOW_ASK == "idle" and deferred.SHADOW_ASK_IDLE_S == 5.0

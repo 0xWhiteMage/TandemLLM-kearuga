@@ -423,8 +423,8 @@ def test_nemochonk_tokenizer_tool_message_without_name_and_steering():
         {"type": "function", "function": {"name": "todo_write", "description": "Write todos", "parameters": {"type": "object", "properties": {}}}},
         {"type": "function", "function": {"name": "mcp.fs/read", "description": "Read", "parameters": {"type": "object", "properties": {}}}},
     ]
-    req, has_images = tok._to_mistral_request(msgs, tools=tools, reasoning_effort="high")
-    assert not has_images
+    req, has_images, trailing_assistant = tok._to_mistral_request(msgs, tools=tools, reasoning_effort="high")
+    assert not has_images and not trailing_assistant
     assert req.messages[3].name == "todo_write"
     assert req.messages[4].name == "mcp_fs_read"
     assert req.messages[5].role == "user"

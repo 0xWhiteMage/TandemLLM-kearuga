@@ -224,7 +224,7 @@ def test_the_auto_path():
         if old is not None:
             os.environ["QSE_WEIGHTS"] = old
     prof = open(os.path.join(ROOT, "ops", "profiles", "_flashnext.env")).read()
-    assert "QWEN38_FN_MTP_CORRECTOR=1" in prof
+    assert "TANDEM_ENGINE_FN_MTP_CORRECTOR=1" in prof
     assert os.path.relpath(want, ROOT) in prof, "the profile's comment names another file"
     # ops/use-profile.sh fetches flashnext-3.05's file to the auto path (tests/test_corrector_fetch.py)
     p305 = open(os.path.join(ROOT, "ops", "profiles", "flashnext-3.05.env")).read()

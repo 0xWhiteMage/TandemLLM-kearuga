@@ -295,7 +295,7 @@ def test_the_served_environment_turns_the_scale_runs_on_and_the_code_default_sta
     """Adopted in phase5: ops/serve.env sets QWEN38_SKINNY_SRUN=1, which the module reads; without it
     (a test, a tool, the gate's clean environment) the kernel reads the stored scales as before."""
     lines = [ln.strip() for ln in open(os.path.join(ROOT, "ops/serve.env")) if not ln.lstrip().startswith("#")]
-    assert "QWEN38_SKINNY_SRUN=1" in lines
+    assert "TANDEM_ENGINE_SKINNY_SRUN=1" in lines
     assert _reload(QWEN38_SKINNY_SRUN="1").SRUN == 1
     os.environ.pop("QWEN38_SKINNY_SRUN", None)
     assert _reload().SRUN == 0

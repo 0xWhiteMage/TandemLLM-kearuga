@@ -1588,7 +1588,7 @@ def test_arch_registry_knobs_bundled_build_profile_and_dflash2_taps(monkeypatch)
     prof_path = os.path.join(ROOT, "ops", "profiles", "hc-cascade-v40-qwen4-35b-a3b-nvfp4.env")
     assert os.path.isfile(prof_path)
     out = subprocess.run(
-        ["bash", "-c", f'set -a; REPO="{ROOT}"; . "{prof_path}"; echo "$QWEN38_HCCASCADE_PHASE_GATED|$QWEN38_HCCASCADE_SIDECAR_PREC|${{QWEN38_KV_FP8:-0}}|$QWEN38_QWEN4_DFLASH2_CKPT"'],
+        ["bash", "-c", f'set -a; REPO="{ROOT}"; . "{prof_path}"; echo "$TANDEM_ENGINE_HCCASCADE_PHASE_GATED|$TANDEM_ENGINE_HCCASCADE_SIDECAR_PREC|${{TANDEM_ENGINE_KV_FP8:-0}}|$TANDEM_ENGINE_QWEN4_DFLASH2_CKPT"'],
         capture_output=True, text=True, check=True,
     ).stdout.strip()
     parts_env = out.split("|")
@@ -1749,7 +1749,7 @@ def test_standalone_adapter_on_unmodified_base_detection_profile_and_fetch(monke
             f'set -a; REPO="{ROOT}"; . "{hc_prof}"; '
             'printf "%s|%s|%s|%s|%s|%s" '
             '"$QSE_WEIGHTS_HF" "$QSE_WEIGHTS_REVISION" "$QSE_WEIGHTS_GB" '
-            '"$QSE_WEIGHTS_DIR" "$QWEN38_HCCASCADE_ADAPTER_PATH" "$QSE_ASSETS"',
+            '"$QSE_WEIGHTS_DIR" "$TANDEM_ENGINE_HCCASCADE_ADAPTER_PATH" "$QSE_ASSETS"',
         ],
         capture_output=True, text=True, check=True,
     ).stdout.split("|")
@@ -1767,8 +1767,8 @@ def test_standalone_adapter_on_unmodified_base_detection_profile_and_fetch(monke
         [
             "bash", "-c",
             f'set -a; REPO="{ROOT}"; . "{hc_prof}"; . "{q4_prof}"; '
-            'printf "%s|%s|%s" "${QWEN38_HCCASCADE_ADAPTER_PATH:-<unset>}" '
-            '"${QWEN38_HCCASCADE_PHASE_GATED:-<unset>}" "${QWEN38_HCCASCADE_SIDECAR_PREC:-<unset>}"',
+            'printf "%s|%s|%s" "${TANDEM_ENGINE_HCCASCADE_ADAPTER_PATH:-<unset>}" '
+            '"${TANDEM_ENGINE_HCCASCADE_PHASE_GATED:-<unset>}" "${TANDEM_ENGINE_HCCASCADE_SIDECAR_PREC:-<unset>}"',
         ],
         capture_output=True, text=True, check=True,
     ).stdout
