@@ -315,8 +315,12 @@ fi
 # freed host memory in them that `malloc_trim` did not return. Four arenas bound that retention; an operator's own
 # MALLOC_ARENA_MAX wins
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-4}"
+RESOLVED_MODEL="${SERVED_MODEL:-}"
+if [ -z "$RESOLVED_MODEL" ] || [ "$RESOLVED_MODEL" = "auto" ]; then
+    RESOLVED_MODEL="${QSE_PROFILE_NAME:-${QSE_WEIGHTS:-auto}}"
+fi
 setsid nohup "$PY" -u server/app.py \
-    --host "$HOST" --port "$PORT" --served-model "$SERVED_MODEL" \
+    --host "$HOST" --port "$PORT" --served-model "$RESOLVED_MODEL" \
     --max-len "$MAX_LEN" --default-max-tokens "$DEFAULT_MAX_TOKENS" \
     --reasoning-format "$REASONING_FORMAT" --reasoning-effort "$REASONING_EFFORT" \
     "${MODEL_HEAD[@]}" \

@@ -674,8 +674,8 @@ def reset_plan(m: dict, *, setup_mode: bool) -> dict:
                for k in keys if now.get(k) != base.get(k) and not SECRET_KEY.search(k)]
     port = lambda d: int(d["PORT"]) if (d.get("PORT") or "").isdigit() else 8000  # noqa: E731
     cond = base.get("QSE_CONDUCTOR_CONFIG") or "off"
-    smoke = "TandemLLM" if cond not in ("", "off") else (base.get("SERVED_MODEL") or
-                                                         "qwen38-spark-engine")
+    served = base.get("SERVED_MODEL") or ""
+    smoke = "TandemLLM" if cond not in ("", "off") else (prof["id"] if served in ("", "auto") else served)
     active = device_mod.active_profile()
     commands = ([f"bash ops/use-profile.sh {prof['id']} --fetch-only"] if not on_disk else []) + \
         ([f"bash ops/stop.sh 120   (the engine on port {port(now)})"]
@@ -1213,8 +1213,9 @@ class Runner:
         # switch
         self.step("switch", "running", "about 4 minutes; the dashboard is away meanwhile")
         self._take_marker()
-        smoke_model = "TandemLLM" if sel["components"].get("conductor") else \
-            sel["advanced"].get("served_model", "qwen38-spark-engine")
+        adv_model = sel["advanced"].get("served_model", "qwen38-spark-engine")
+        smoke_model = "TandemLLM" if sel["components"].get("conductor") else (
+            sel["profile"] if adv_model in ("", "auto") else adv_model)
         # use-profile.sh does not roll back itself (QSE_NO_ROLLBACK): it would restart the old
         # profile under the new overlay, and this runner's rollback would do it all again
         rc = self.run(self.argv("use-profile.sh", sel["profile"]), TIMEOUTS["switch"],
@@ -1506,8 +1507,8 @@ class Runner:
         elif prev is not None:
             got = resolve_env(["SERVED_MODEL", "QSE_CONDUCTOR_CONFIG"])
             cond = got.get("QSE_CONDUCTOR_CONFIG") or "off"
-            smoke = "TandemLLM" if cond not in ("", "off") else (got.get("SERVED_MODEL") or
-                                                                 "qwen38-spark-engine")
+            served = got.get("SERVED_MODEL") or ""
+            smoke = "TandemLLM" if cond not in ("", "off") else (prev if served in ("", "auto") else served)
             rc = self.run(self.argv("use-profile.sh", prev), TIMEOUTS["switch"],
                           SMOKE_URL=f"http://127.0.0.1:{old_port}/v1", SMOKE_MODEL=smoke,
                           QSE_NO_ROLLBACK="1")

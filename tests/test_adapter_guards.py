@@ -354,8 +354,8 @@ GOLDEN_FP4 = {
     # SM121a MXFP4 fallback) + 4 clamped-ReLU2 DenseMLP, EXL3 slab_rot & verify-tuned dense splits, WindowJointServing,
     # SequentialMTPHead (KV-only prime, isolated packed graph set, coupled pick, NVFP4 draft head), Split-V
     # dense_keyed_draws, 30L Pixtral vision (native interleaved complex 2D RoPE + PatchMerger), and bracket_args tools.
-    # PR #190 hardening + PIL fallback when OpenCV is absent in NemoChonk vision/tokenizer
-    "nemochonk": "53f833ef5b9d9dcba0da19067416b99098838f33a0c89755dac210fe986c9cb1",
+    # SRV-999: NemoChonkTokenizer honors add_generation_prompt & continue_final_message cleanly
+    "nemochonk": "260ed3e75f9d96372d76041f03bf36bfdbc273a05df60d7ff8abf3e20b6bd071",
     # Muse Glimmer 1.5 (meta-models/Muse-Glimmer-1.5-30B-NVFP4 + BF16 + EXL3-SC mul1): declarative description over
     # shared ops/passes/serving with sandwich-norm MuseResidual (weightless pow embed/qk norms, centered rsqrt 1e-5/1e-8
     # per-layer norms, uncentered pow final norm), 52L 3:1 SWA-2048/Global-NoPE gated GQA (32Q/2KV D=128, qk_scale 3.87),
@@ -567,8 +567,6 @@ BASELINE = {
     # live in this table by their library, which Flash-Next and Ornith both read; their owner is that library, never a
     # model package (test_family_knobs_live_in_their_package holds both). SRV-795's SAME_ROWS entry names one more
     "engine/methods/manifest.py": 14, "engine/settings.py": 16,
-    # the default --served-model name, the API's own since 0.1 (clients address it)
-    "server/app.py": 1,
     # the fake engine emulates each format's output for the tests
     "server/fake_engine.py": 4,
 }

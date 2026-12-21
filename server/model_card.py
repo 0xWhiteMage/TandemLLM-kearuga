@@ -124,7 +124,11 @@ def card(facts: dict, models_dir: str | None = None) -> dict:
 
 def annotate(entries: list[dict], facts: dict, models_dir: str | None = None) -> list[dict]:
     """`/v1/models`' entries with the card on the engine's own (the ones that carry no `tandem`
-    object yet: proxy models keep theirs)."""
+    object yet: proxy models keep theirs). Also exposes top-level `max_model_len` when known so
+    standard OpenAI/vLLM clients read the active context window without parsing `tandem`."""
     t = card(facts, models_dir)
-    return [dict(e, tandem=t) if isinstance(e, dict) and "tandem" not in e else e
+    extra: dict = {"tandem": t}
+    if isinstance(t.get("context_length"), int) and t["context_length"] > 0:
+        extra["max_model_len"] = t["context_length"]
+    return [{**extra, **e} if isinstance(e, dict) and "tandem" not in e else e
             for e in entries]

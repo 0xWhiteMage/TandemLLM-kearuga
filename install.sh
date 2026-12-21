@@ -263,7 +263,7 @@ LOCAL_GIB=12         # the venv (~8 GiB with the CUDA wheels), the corpus, the l
 DIR="${TANDEM_DIR:-$HOME/TandemLLM}"
 PORT="${TANDEM_PORT:-8000}"
 HOST="${TANDEM_HOST:-127.0.0.1}"
-SERVED_MODEL="${TANDEM_MODEL_NAME:-qwen3.8-27b-tandem}"
+SERVED_MODEL="${TANDEM_MODEL_NAME:-auto}"
 START=1
 SETUP=0
 FORCE_SETUP=0
@@ -1141,7 +1141,7 @@ if [ "$UPDATE" = 1 ]; then
     PORT="$(sed -n 's/^PORT=//p' "$OLD_ENV" | head -1 | tr -dc 0-9)"; PORT="${PORT:-8000}"
     HOST="$(sed -n 's/^HOST=//p' "$OLD_ENV" | head -1 | tr -d "'\"")"; HOST="${HOST:-127.0.0.1}"
     SERVED_MODEL="$(sed -n 's/^SERVED_MODEL=//p' "$OLD_ENV" | head -1 | tr -d "'\"")"
-    SERVED_MODEL="${SERVED_MODEL:-qwen3.8-27b-tandem}"
+    SERVED_MODEL="${SERVED_MODEL:-auto}"
     ok "the keys of this install kept: ${KEYS_OLD[*]}"
 else
 setv REPO "$(q "$SRC")"
@@ -1415,6 +1415,8 @@ url, model = sys.argv[1], sys.argv[2]
 with urllib.request.urlopen(url + "/v1/models", timeout=30) as r:
     models = [m["id"] for m in json.load(r)["data"]]
 print(f"[smoke] /v1/models: {', '.join(models)}")
+if not model or model == "auto":
+    model = models[0] if models else "tandem-engine"
 body = {"model": model, "stream": True, "stream_options": {"include_usage": True},
         "temperature": 0, "max_tokens": 256, "chat_template_kwargs": {"enable_thinking": False},
         "messages": [{"role": "user", "content":

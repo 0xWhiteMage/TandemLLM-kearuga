@@ -91,7 +91,7 @@ REQUEST_FIELDS = ("body", "headers", "client_kind", "request_id", "chat", "user"
 #: as contracts/engine-ext-v1/fake_host.py, held equal by tests/test_engine_ext_host.py)
 ENGINE_PREFIXES = ("/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/responses",
                    "/v1/models", "/health", "/healthz", "/v1/health", "/metrics", "/readyz",
-                   "/v1/replica/", "/v1/tokenize", "/v1/cache/", "/v1/setup/", "/v1/engine/",
+                   "/v1/replica/", "/v1/tokenize", "/tokenize", "/v1/cache/", "/v1/setup/", "/v1/engine/",
                    "/v1/systemone", "/v1/predict", "/_tandem/")
 ENGINE_DASHBOARD = ("live", "system", "logs", "parallel", "metrics", "summary", "usage", "requests")
 

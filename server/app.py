@@ -8712,7 +8712,7 @@ def continues_final(body: dict, messages: list | None = None) -> bool:
     explicit = body.get("continue_final_message")
     if isinstance(explicit, bool) and not explicit:
         return False
-    if body.get("add_generation_prompt") is True and explicit is not True:
+    if isinstance(body.get("add_generation_prompt"), bool) and explicit is not True:
         return False
     msgs = messages if messages is not None else body.get("messages")
     if not isinstance(msgs, list) or not msgs or not isinstance(msgs[-1], dict):
@@ -8816,11 +8816,18 @@ def build_prompt(body: dict, client: "thinking_mod.Client | None" = None, *, cou
             kwargs.setdefault("reasoning_effort", effort)
         if _spec().prompt.forward_response_format and isinstance(body.get("response_format"), dict):
             kwargs["response_format"] = body["response_format"]
-        # W17: a trailing partial answer is continued, not closed and answered again
+        # W17: a trailing partial answer is continued, not closed and answered again; explicit
+        # add_generation_prompt / continue_final_message booleans are honored independently (SRV-999)
+        explicit_agp = body.get("add_generation_prompt")
+        explicit_cfm = body.get("continue_final_message")
+        if explicit_agp is True and explicit_cfm is True:
+            raise ValueError("add_generation_prompt and continue_final_message cannot both be true")
         if continues_final(body, messages):
             kwargs.update(add_generation_prompt=False, continue_final_message=True)
         else:
-            kwargs["add_generation_prompt"] = True
+            kwargs["add_generation_prompt"] = explicit_agp if isinstance(explicit_agp, bool) else True
+            if isinstance(explicit_cfm, bool):
+                kwargs["continue_final_message"] = explicit_cfm
         # a client that asked for no thinking, to a model whose template opens the reasoning block
         # anyway (LFM2.5 always does): the block is closed right after the generation prompt, as the
         # Qwen template's own thinking off renders it, so the answer starts at once
@@ -11298,13 +11305,15 @@ class Handler(BaseHTTPRequestHandler):
                                               "type": "invalid_request_error"}})
         if path == "/v1/dashboard/session":
             return self._session("POST", body)
-        if path == "/v1/tokenize":
+        if path in ("/v1/tokenize", "/tokenize"):
             # SRV-347: exact counts with the model's own template (server/tokenize_api.py)
             # SPD-249: a text through build_prompt's own text path, as /v1/completions reads its prompt
+            # SRV-999: root /tokenize alias omits integer `tokens` for vLLM/RealMark clients
             return tokenize_api.handle(self, body, lambda b: build_prompt(b, count=True),
                                        lambda t: build_prompt({"prompt": t}, count=True),
                                        lambda b: build_prompt(b, count="ids"),
-                                       lambda t: build_prompt({"prompt": t}, count="ids"))
+                                       lambda t: build_prompt({"prompt": t}, count="ids"),
+                                       include_tokens=(path == "/v1/tokenize"))
         if path in ("/v1/cache/peek", "/v1/cache/prewarm"):
             # SRV-349: where a conversation's rows are, and the NVMe read back while idle
             if not self._allowed("cache_read"):
@@ -14665,10 +14674,23 @@ def _apply_stops(text: str, stops: list[str]) -> tuple[str, bool]:
     return (text[:i], True) if i is not None else (text, False)
 
 
+def _default_served_model(path: str | None = None, weights_info: dict | None = None) -> str:
+    """Derive a non-stale served model id when `--served-model` is unset or `auto` (SRV-999)."""
+    for cand in (
+        (weights_info or {}).get("name") if isinstance(weights_info, dict) else None,
+        os.environ.get("QSE_PROFILE_NAME"),
+        os.environ.get("QSE_WEIGHTS"),
+        os.path.basename(os.path.normpath(path)) if path else None,
+    ):
+        if isinstance(cand, str) and cand.strip() and cand.strip() != "auto":
+            return cand.strip()
+    return "tandem-engine"
+
+
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--model", default=None)
-    ap.add_argument("--served-model", default="qwen3.8-27b-spark-engine")
+    ap.add_argument("--served-model", default=None)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--max-len", type=int, default=8192,
@@ -15586,6 +15608,8 @@ def _serving_state(a, eng, tok, drafter, cfg_eos, rcache, **model) -> None:
     """The STATE the request path reads, for every model's loader (SRV-341): the server's own knobs
     from `a`, and in `model` what the loader built -- the tree and sampled-tree mode, the accept rule,
     the device, the caches (or None/False where the model has none yet) and any model-specific record."""
+    if not a.served_model or a.served_model == "auto":
+        a.served_model = _default_served_model(getattr(a, "model", None), model.get("weights_info"))
     STATE.update(engine=eng, tok=tok, drafter=drafter, k=a.k or a.depth,
                  model=a.served_model, started=int(time.time()), verbose=a.verbose,
                  max_len=int(a.max_len), default_max_tokens=int(a.default_max_tokens),
@@ -15678,6 +15702,8 @@ def _load(a) -> None:
                   "resident": None, "prefix_chunk": 0, "suffix_store": None}
     STATE["segments"] = (SegmentCache(tok, int(a.prompt_token_cache * 1e6))
                          if a.prompt_token_cache > 0 else None)
+    if not a.served_model or a.served_model == "auto":
+        a.served_model = _default_served_model(m.get("path") or a.model, (m.get("serving") or {}).get("weights_info"))
     _serving_state(a, eng, tok, drafter, cfg_eos, rcache, device=m["device"], spec=_arch_of(a.model).spec,
                    **m["serving"], **caches)
     _effort_default_note(a)

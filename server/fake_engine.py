@@ -630,6 +630,8 @@ def load(app, a) -> None:
         logits = [8.0 if chr(t) == pick else 0.0 for t in letters]
         return logits, {"reused": reused, "forwarded": len(ctx) - reused, "model": "fake"}
 
+    if not a.served_model or a.served_model == "auto":
+        a.served_model = app._default_served_model(getattr(a, "model", None))
     app.STATE.update(
         engine=FakeEngine(), tok=tok, drafter=None, k=15, device="cpu", tree=False,
         sampled_tree=False, relax=app.Relax(1.0, 1), model=a.served_model,

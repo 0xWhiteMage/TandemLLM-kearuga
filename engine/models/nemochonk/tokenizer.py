@@ -383,16 +383,16 @@ class NemoChonkTokenizer:
                     content=t_content,
                 ))
 
-        # Mistral serving validator requires final message to be user/tool (or assistant with prefix=True)
+        # Mistral serving validator requires final message to be user/tool (or assistant with prefix=True).
+        trailing_assistant = bool(m_msgs and isinstance(m_msgs[-1], AssistantMessage))
         if len(m_msgs) > 1 and isinstance(m_msgs[-1], SystemMessage):
             m_msgs[-1] = UserMessage(content=m_msgs[-1].content)
-        elif m_msgs and isinstance(m_msgs[-1], AssistantMessage) and not m_msgs[-1].prefix:
-            if m_msgs[-1].content or m_msgs[-1].tool_calls:
-                m_msgs[-1] = AssistantMessage(
-                    content=m_msgs[-1].content,
-                    tool_calls=m_msgs[-1].tool_calls,
-                    prefix=True,
-                )
+        elif trailing_assistant and not m_msgs[-1].prefix:
+            m_msgs[-1] = AssistantMessage(
+                content=m_msgs[-1].content if (m_msgs[-1].content or m_msgs[-1].tool_calls) else "",
+                tool_calls=m_msgs[-1].tool_calls,
+                prefix=True,
+            )
 
         m_tools = None
         if tools:
@@ -414,7 +414,7 @@ class NemoChonkTokenizer:
                     )))
 
         eff = reasoning_effort if reasoning_effort in _VALID_EFFORTS else None
-        return ChatCompletionRequest(messages=m_msgs, tools=m_tools, reasoning_effort=eff), has_images
+        return ChatCompletionRequest(messages=m_msgs, tools=m_tools, reasoning_effort=eff), has_images, trailing_assistant
 
     def apply_chat_template(
         self,
@@ -422,15 +422,20 @@ class NemoChonkTokenizer:
         tools=None,
         tokenize: bool = False,
         add_generation_prompt: bool = True,
+        continue_final_message: bool = False,
         enable_thinking: bool | None = None,
         reasoning_effort: str | None = None,
         **kw,
     ):
+        if add_generation_prompt and continue_final_message:
+            raise ValueError("add_generation_prompt and continue_final_message cannot both be true")
         if enable_thinking is False or reasoning_effort in ("off", "none"):
             eff = None
         else:
             eff = reasoning_effort if reasoning_effort in _VALID_EFFORTS else "high"
-        req, has_images = self._to_mistral_request(messages, tools=tools, reasoning_effort=eff)
+        req, has_images, trailing_assistant = self._to_mistral_request(
+            messages, tools=tools, reasoning_effort=eff
+        )
         enc = self._mtok.encode_chat_completion(req)
         raw_toks = [int(x) for x in enc.tokens]
         if has_images:
@@ -447,10 +452,14 @@ class NemoChonkTokenizer:
                     i += 1
         else:
             toks = raw_toks
-        # When thinking is explicitly disabled, close an empty think block after generation prompt
-        # (skip for trailing assistant prefix continuations where the assistant turn already started).
-        is_prefix = bool(req.messages and getattr(req.messages[-1], "prefix", False))
-        if (enable_thinking is False or reasoning_effort in ("off", "none")) and not is_prefix:
+        # Closed trailing assistant turn (continue_final_message=False): mistral_common required prefix=True
+        # for validation, so append EOS to close the turn cleanly.
+        if trailing_assistant and not continue_final_message:
+            toks = toks + [self.eos_token_id]
+        # When thinking is explicitly disabled and a generation prompt is active, close an empty think block
+        # (never for prefix continuations or add_generation_prompt=False).
+        is_prefix = bool(trailing_assistant and continue_final_message)
+        if add_generation_prompt and not is_prefix and (enable_thinking is False or reasoning_effort in ("off", "none")):
             toks = toks + [self.think_open_id, self.think_close_id]
         ret_t = kw.get("return_tensors")
         if ret_t == "pt":

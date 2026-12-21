@@ -44,24 +44,40 @@ def allowed(who: str, now: float | None = None) -> bool:
         return True
 
 
-def count(body: dict, count_fn, encode_text, ids_fn=None, text_ids=None) -> dict:
+def count(body: dict, count_fn, encode_text, ids_fn=None, text_ids=None, *,
+          include_tokens: bool = True) -> dict:
     """`count_fn(body) -> int`: the prompt length of a chat body; `encode_text(str) -> int`. With `"ids": true`
-    in the body, `ids_fn(body) -> list` (a chat body's prompt ids) and `text_ids(str) -> list` give the ids too."""
+    in the body, `ids_fn(body) -> list` (a chat body's prompt ids) and `text_ids(str) -> list` give the ids too.
+    `include_tokens=True` (`/v1/tokenize`) returns both `tokens` and `count`; `include_tokens=False` (root
+    `/tokenize`, vLLM/RealMark compatibility) omits integer `tokens` so clients evaluating
+    `body.get("count", len(body.get("tokens") or []))` never call `len()` on an int."""
     want = body.get("ids") is True
     if want and (ids_fn is None or text_ids is None):
         raise ValueError("ids are not served here")
+    for flag in ("add_generation_prompt", "continue_final_message"):
+        if flag in body and not isinstance(body[flag], bool):
+            raise ValueError(f"{flag} must be a boolean")
+    if body.get("add_generation_prompt") is True and body.get("continue_final_message") is True:
+        raise ValueError("add_generation_prompt and continue_final_message cannot both be true")
     if isinstance(body.get("text"), str) and "messages" not in body:
         if want:
             ids = [int(t) for t in text_ids(body["text"])]
             n = len(ids)
-            return {"tokens": n, "parts": {"system": 0, "tools": 0, "messages": n}, "ids": ids}
+            out = {"count": n, "parts": {"system": 0, "tools": 0, "messages": n}, "ids": ids}
+            if include_tokens:
+                out = {"tokens": n, **out}
+            return out
         n = int(encode_text(body["text"]))
-        return {"tokens": n, "parts": {"system": 0, "tools": 0, "messages": n}}
+        out = {"count": n, "parts": {"system": 0, "tools": 0, "messages": n}}
+        if include_tokens:
+            out = {"tokens": n, **out}
+        return out
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages or len(messages) > MAX_MESSAGES:
         raise ValueError("messages must be a non-empty list (or send `text`)")
     tools = body.get("tools") or None
-    base = {k: body[k] for k in ("chat_template_kwargs",) if k in body}
+    base = {k: body[k] for k in ("chat_template_kwargs", "add_generation_prompt", "continue_final_message")
+            if k in body}
     total = int(count_fn({**base, "messages": messages, **({"tools": tools} if tools else {})}))
     bare = int(count_fn({**base, "messages": messages})) if tools else total
     system = [m for m in messages if isinstance(m, dict) and m.get("role") in ("system",
@@ -69,18 +85,22 @@ def count(body: dict, count_fn, encode_text, ids_fn=None, text_ids=None) -> dict
     sys_n = 0
     if system:
         empty = [{"role": "user", "content": ""}]
-        sys_n = max(0, int(count_fn({**base, "messages": system + empty}))
-                    - int(count_fn({**base, "messages": empty})))
+        sys_base = {k: base[k] for k in ("chat_template_kwargs",) if k in base}
+        sys_n = max(0, int(count_fn({**sys_base, "messages": system + empty}))
+                    - int(count_fn({**sys_base, "messages": empty})))
     tools_n = max(0, total - bare)
-    out = {"tokens": total,
+    out = {"count": total,
            "parts": {"system": sys_n, "tools": tools_n,
                      "messages": max(0, total - tools_n - sys_n)}}
+    if include_tokens:
+        out = {"tokens": total, **out}
     if want:
         out["ids"] = [int(t) for t in ids_fn({**base, "messages": messages, **({"tools": tools} if tools else {})})]
     return out
 
 
-def handle(handler, body, count_fn, encode_text, ids_fn=None, text_ids=None) -> None:
+def handle(handler, body, count_fn, encode_text, ids_fn=None, text_ids=None, *,
+           include_tokens: bool = True) -> None:
     who = handler.headers.get("X-Real-IP") or (handler.client_address or ("",))[0]
     if not allowed(who):
         return handler._json(429, {"error": {"type": "rate_limited",
@@ -90,7 +110,7 @@ def handle(handler, body, count_fn, encode_text, ids_fn=None, text_ids=None) -> 
         return handler._json(400, {"error": {"type": "invalid_request_error",
                                              "message": "the body must be a JSON object"}})
     try:
-        out = count(body, count_fn, encode_text, ids_fn, text_ids)
+        out = count(body, count_fn, encode_text, ids_fn, text_ids, include_tokens=include_tokens)
     except Exception as exc:                                       # noqa: BLE001
         # a body the template cannot render (a jinja error, a bad role) is the client's
         return handler._json(400, {"error": {"type": "invalid_request_error",

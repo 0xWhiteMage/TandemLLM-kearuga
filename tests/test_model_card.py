@@ -202,14 +202,16 @@ def test_annotate_leaves_proxy_models_their_own_card():
                {"id": "openai/gpt", "tandem": {"backend": "openai", "context_length": 128000}}]
     out = model_card.annotate(entries, _facts())
     assert out[0]["tandem"]["backend"] == "engine"
+    assert out[0]["max_model_len"] == 262144
     assert out[1]["tandem"] == {"backend": "openai", "context_length": 128000}
+    assert "max_model_len" not in out[1]
     assert "tandem" not in entries[0]              # the input is not changed
 
 
 def _render(body):
     """A stand-in template: 3 tokens a message plus its words, 5 per tool plus its name's
-    length, 2 for the generation prompt."""
-    n = 2
+    length, 2 for the generation prompt (omitted when add_generation_prompt is False)."""
+    n = 0 if body.get("add_generation_prompt") is False else 2
     for m in body["messages"]:
         n += 3 + len(str(m.get("content") or "").split())
     for t in body.get("tools") or []:
@@ -222,17 +224,57 @@ def test_tokenize_parts_add_up_and_count_tools_as_rendered():
     body = {"messages": [{"role": "system", "content": "be brief"},
                          {"role": "user", "content": "one two three"}], "tools": tools}
     out = tokenize_api.count(body, _render, lambda t: len(t.split()))
-    assert out["tokens"] == _render(body)
+    assert out["tokens"] == out["count"] == _render(body)
     assert out["parts"]["tools"] == sum(5 + len(t["function"]["name"]) for t in tools)
     assert out["parts"]["system"] == 3 + 2
     assert sum(out["parts"].values()) == out["tokens"]
     t = tokenize_api.count({"text": "a b c d"}, _render, lambda t: len(t.split()))
-    assert t == {"tokens": 4, "parts": {"system": 0, "tools": 0, "messages": 4}}
+    assert t == {"tokens": 4, "count": 4, "parts": {"system": 0, "tools": 0, "messages": 4}}
     try:
         tokenize_api.count({"messages": []}, _render, len)
         raise AssertionError("an empty list must be refused")
     except ValueError:
         pass
+
+
+def test_tokenize_root_compat_and_render_flags():
+    """SRV-999: root /tokenize (`include_tokens=False`) omits integer `tokens` so clients evaluating
+    `body.get('count', len(body.get('tokens') or []))` never call `len(int)`; boolean render flags
+    are validated and forwarded cleanly."""
+    seen = []
+
+    def rec_render(b):
+        seen.append(dict(b))
+        return _render(b)
+
+    msg = [{"role": "user", "content": "one two"}]
+    root_out = tokenize_api.count({"messages": msg, "add_generation_prompt": True},
+                                  rec_render, len, include_tokens=False)
+    assert "tokens" not in root_out and root_out["count"] == 7, root_out
+    # Exact RealMark v19 expression (eager default evaluation) must never raise TypeError
+    assert root_out.get("count", len(root_out.get("tokens") or [])) == 7
+    assert seen[-1]["add_generation_prompt"] is True
+
+    no_gen = tokenize_api.count({"messages": msg, "add_generation_prompt": False},
+                                rec_render, len, include_tokens=False)
+    assert no_gen["count"] == 5 and seen[-1]["add_generation_prompt"] is False
+
+    cont = tokenize_api.count({"messages": [{"role": "user", "content": "hi"},
+                                            {"role": "assistant", "content": "par"}],
+                               "continue_final_message": True, "add_generation_prompt": False},
+                              rec_render, len, include_tokens=False)
+    assert cont["count"] == 8 and seen[-1]["continue_final_message"] is True
+
+    for bad in (
+        {"messages": msg, "add_generation_prompt": "yes"},
+        {"messages": msg, "continue_final_message": 1},
+        {"messages": msg, "add_generation_prompt": True, "continue_final_message": True},
+    ):
+        try:
+            tokenize_api.count(bad, rec_render, len)
+            raise AssertionError(f"must reject invalid flags: {bad}")
+        except ValueError:
+            pass
 
 
 def test_tokenize_gives_the_ids_when_asked():

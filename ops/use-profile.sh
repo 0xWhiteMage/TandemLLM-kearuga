@@ -78,7 +78,14 @@ HFC="$(pv HF_HUB_CACHE)"; [ -z "$HFC" ] || export HF_HUB_CACHE="$HFC"
 # itself; the conductor's name, or the served raw name when the conductor is off (as the setup guide's)
 SMOKE_URL="${SMOKE_URL:-$(pv SMOKE_URL)}"; SMOKE_URL="${SMOKE_URL:-http://127.0.0.1:$PORT/v1}"
 COND="$(pv QSE_CONDUCTOR_CONFIG)"
-[ -n "${SMOKE_MODEL:-}" ] || { [ -n "$COND" ] && [ "$COND" != off ] && SMOKE_MODEL=TandemLLM || SMOKE_MODEL="$(pv SERVED_MODEL)"; }
+[ -n "${SMOKE_MODEL:-}" ] || {
+    if [ -n "$COND" ] && [ "$COND" != off ]; then
+        SMOKE_MODEL=TandemLLM
+    else
+        SMOKE_MODEL="$(pv SERVED_MODEL)"
+        [ -n "$SMOKE_MODEL" ] && [ "$SMOKE_MODEL" != "auto" ] || SMOKE_MODEL="$NAME"
+    fi
+}
 DRAFT="$(pv QWEN38_DRAFT_EXL3)"; DHEAD="$(pv QWEN38_DRAFT_HEAD_EXL3)"; C8="$(pv CKPT8)"; C16="$(pv CKPT16)"
 
 # 1. files: the target's weights (fetched when missing), and the files the profile reads besides them:
