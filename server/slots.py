@@ -306,7 +306,7 @@ class Admission:
 
     def check(self, need: int, count: bool = True, kv: int = 0, over_peak: bool = False,
               rows: int = 0, kv_prompt: int | None = None, fwd: int | None = None,
-              have: int = 0) -> tuple[bool, dict]:
+              have: int = 0, extra_prefill: int = 0) -> tuple[bool, dict]:
         """`need` (`kv` of it KV pages) against the floor. `over_peak`: the memory gate refused this prefill and
         it runs alone over the engine's peak (server/app.py `_par_admit`): its workspace counts in full, less
         the allocator's free default-pool blocks it takes before any new memory (`spare`), against the room's
@@ -401,8 +401,9 @@ class Admission:
         d.update(avail=avail, after=after, ok=after >= floor, room=room, under=under)
         if pf is not None:
             kp = int(kv) if kv_prompt is None else max(0, min(int(kv), int(kv_prompt)))
-            after_p = avail - taken(False)[0] - held_kv - kp
-            d["prefill"] = {"after": after_p, "floor": pf, "kv": kp, "ok": after_p >= pf}
+            ep = max(0, int(extra_prefill))
+            after_p = avail - taken(False)[0] - held_kv - kp - ep
+            d["prefill"] = {"after": after_p, "floor": pf, "kv": kp + ep, "ok": after_p >= pf}
             d["ok"] = d["ok"] and after_p >= pf
         if not d["ok"]:
             self.last_refused = d
@@ -413,7 +414,8 @@ class Admission:
         return d["ok"], d
 
     def reserve(self, key, need: int, kv: int = 0, owner=None, over_peak: bool = False,
-                rows: int = 0, kv_prompt: int | None = None, fwd: int | None = None) -> tuple[bool, dict]:
+                rows: int = 0, kv_prompt: int | None = None, fwd: int | None = None,
+                extra_prefill: int = 0) -> tuple[bool, dict]:
         """Check and record in one step, so two requests cannot both take the last bytes. SRV-775: a
         request with nothing else in flight is checked as well (`alone` and `lone_checked` count it):
         the engine's memory policy keeps it under the declared peak, not the box above its floor
@@ -435,7 +437,8 @@ class Admission:
                     base = int(self.committed(owner))
                 except Exception:                                  # noqa: BLE001
                     base = 0
-            ok, d = self.check(need, kv=kv, over_peak=over_peak, rows=rows, kv_prompt=kv_prompt, fwd=fwd)
+            ok, d = self.check(need, kv=kv, over_peak=over_peak, rows=rows, kv_prompt=kv_prompt, fwd=fwd,
+                               extra_prefill=extra_prefill)
             if not ok and self.relieve is not None and d.get("after") is not None:
                 # the whole request's check short too: the answer's pages need the room after its prefill as well
                 life = d["after"] < d["floor"]
@@ -447,7 +450,7 @@ class Admission:
                     cut = 0
                 if cut:
                     ok, d = self.check(need, kv=kv, over_peak=over_peak, rows=rows, kv_prompt=kv_prompt,
-                                       count=False, fwd=fwd)
+                                       count=False, fwd=fwd, extra_prefill=extra_prefill)
                     if ok:
                         d["relieved"], d["relieved_life"] = cut, life
                         self.relieved[key] = life

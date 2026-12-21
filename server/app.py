@@ -2103,6 +2103,19 @@ def _par_prefilled(cid) -> None:
     mem = dict.get(STATE, "mem")
     if getattr(mem, "prefill_done", None) is not None:
         mem.prefill_done()
+    if torch.cuda.is_available() and mem is not None and getattr(mem, "on", False) and pool is not None:
+        adm = getattr(pool, "admission", None)
+        mi_fn = getattr(adm, "meminfo", None)
+        mi = None
+        if callable(mi_fn):
+            try:
+                mi = mi_fn()
+            except Exception:                                      # noqa: BLE001
+                mi = None
+        avail = mi.get("MemAvailable") if isinstance(mi, dict) else None
+        cap = int(getattr(adm, "cap", 0) or 0)
+        if avail is not None and cap > 0 and int(avail) < cap + 2 * (1 << 30):
+            _try_empty_allocator("prefill", blocking=False)
 
 
 def _burst_prefilled() -> None:
@@ -2215,8 +2228,11 @@ def _forward_backstop(start: int):
         return None
     why = slots_mod.Admission.describe(d)
     print(f"{said}, not there ({why}); it gives way before its first forward", flush=True)
-    return ForwardShort(f"the prefill forwards {fwd:,} rows, more than it was admitted for, and their memory "
-                        f"is not there: {why}")
+    err = ForwardShort(f"the prefill forwards {fwd:,} rows, more than it was admitted for, and their memory "
+                       f"is not there: {why}")
+    err.fwd = int(fwd)
+    err.ws = int(ws)
+    return err
 
 
 def _first_forward(eng, tokens, start: int, whole: bool):
@@ -7074,12 +7090,51 @@ def _memory_event(ev: dict) -> None:
 
 
 # ------------------------------------------------------------------ SRV-307: the shared KV pool
+_KV_LAST_REFUSAL: dict = {}
+_POOL_FULL_RE = re.compile(
+    r"committing\s+([0-9]+(?:\.[0-9]+)?)\s+MiB\s+for\s+\S+\s+would leave\s+"
+    r"(-?[0-9]+(?:\.[0-9]+)?)\s+GiB available,\s+under the hard floor\s+([0-9]+(?:\.[0-9]+)?)\s+GiB\s*$"
+)
+
+
+def _pool_refusal_info(exc: BaseException, owner: str | None) -> tuple[int, int | None]:
+    """Return `(short_bytes, avail_at_gate)` for a real `KVPool.gate` refusal, or `(0, None)` for synthetic `PoolFull`."""
+    if owner is not None:
+        rec = _KV_LAST_REFUSAL.pop(str(owner), None)
+        if rec is not None:
+            ts, need, avail, floor = rec
+            if time.monotonic() - ts <= 5.0:
+                gap = int(floor) - (int(avail) - int(need))
+                if gap > 0:
+                    return max(gap, 256 * (1 << 20)), int(avail)
+    m = _POOL_FULL_RE.search(str(exc))
+    if m is not None:
+        need_m, after_g, floor_g = float(m.group(1)), float(m.group(2)), float(m.group(3))
+        if floor_g >= after_g:
+            short = max(int((floor_g - after_g) * (1 << 30)), 256 * (1 << 20))
+            avail_g = int(after_g * (1 << 30) + need_m * (1 << 20))
+            return short, avail_g
+    return 0, None
+
+
+def _pool_refusal_short(exc: BaseException, owner: str | None) -> int:
+    """Exact byte shortfall of a real `KVPool.gate` refusal (`floor - after`), or 0 for synthetic/other `PoolFull`."""
+    return _pool_refusal_info(exc, owner)[0]
+
+
 def _kv_pool_event(kind: str, kw: dict) -> None:
     """A pool event (engine/kvpool.py): the log, and the residency journal for a refusal. A
     reclaim of conversations names each victim (SRV-779, `_victim_words`), one line each."""
     if kind == "reclaim":
         _reclaim_lines("[kv-pool] reclaim", kw)
     elif kind in ("refused", "reclaim_error"):
+        if kind == "refused" and kw.get("owner") is not None:
+            _KV_LAST_REFUSAL[str(kw["owner"])] = (
+                time.monotonic(),
+                int(kw.get("need") or 0),
+                int(kw.get("avail") or 0),
+                int(kw.get("floor") or 0),
+            )
         print(f"[kv-pool] {kind} " + " ".join(f"{k}={v}" for k, v in kw.items()), flush=True)
 
 
@@ -7191,7 +7246,7 @@ def _release_resident_buffers(res, *, clear_pin: bool = False, clear_park: bool 
     with (lk if lk is not None else contextlib.nullcontext()):
         if callable(getattr(res, "clear", None)):
             res.clear()
-        if callable(getattr(res, "shed_anchors", None)):
+        if callable(getattr(res, "shed_anchors", None)) and hasattr(res, "_free"):
             freed += int(res.shed_anchors(True) or 0)
         if getattr(res, "_pend_bufs", None) is not None:
             freed += int(getattr(res, "pend_bytes", 0) or 0)
@@ -7202,7 +7257,7 @@ def _release_resident_buffers(res, *, clear_pin: bool = False, clear_park: bool 
             freed += int(res.shed_pin() or 0)
         if clear_park and callable(getattr(res, "shed_park", None)):
             freed += int(res.shed_park() or 0)
-    if callable(getattr(res, "shed_stash", None)):
+    if callable(getattr(res, "shed_stash", None)) and hasattr(res, "_stash_lock"):
         freed += int(res.shed_stash(True) or 0)
     return freed
 
@@ -7211,7 +7266,7 @@ def _try_empty_allocator(why: str, blocking: bool = False) -> tuple[bool, int]:
     """Release PyTorch caching allocator free blocks under `capture_lock.GUARD`.
     Returns `(acquired_or_no_mem, freed_bytes)`."""
     mem = dict.get(STATE, "mem")
-    if mem is None:
+    if mem is None or not callable(getattr(mem, "empty", None)):
         return True, 0
     if not capture_lock.GUARD.acquire(blocking=blocking):
         return False, 0
@@ -7393,13 +7448,18 @@ def _kv_reclaim_caches(want: int, owner) -> int:
     if mem is None:
         return 0
     got = 0
+    cuda = torch.cuda.is_available()
     for lv in mem.LEVELS:
-        got += int(mem.shed(lv, "kv_pool", safe=True) or 0)
+        shed = int(mem.shed(lv, "kv_pool", safe=True) or 0)
+        emptied = 0
         if capture_lock.GUARD.acquire(blocking=False):
             try:
-                got += int(mem.empty("kv_pool") or 0)
+                emptied = int(mem.empty("kv_pool") or 0)
             finally:
                 capture_lock.GUARD.release()
+        # Avoid double-counting `shed + empty`: on CUDA `shed` only returns tensors to the caching
+        # allocator while `empty` releases blocks to OS MemAvailable.
+        got += emptied if cuda else max(shed, emptied)
         if got >= want:
             break
     return got
@@ -7646,10 +7706,9 @@ def _kv_give_back_own() -> int:
         shed_n = _release_resident_buffers(res)
     eng.kv.length = 0
     trimmed = int(pages.trim(0) or 0)
-    if shed_n > 0:
-        ran, _ = _try_empty_allocator("kv_pool", blocking=False)
-        if ran:
-            trimmed += shed_n
+    ran, freed_alloc = _try_empty_allocator("kv_pool", blocking=False)
+    if ran:
+        trimmed += max(shed_n, int(freed_alloc or 0))
     return trimmed
 
 
@@ -8158,14 +8217,21 @@ def _kv_reclaim_idle(d: dict, owner) -> int:
     if rm is not None:
         rm.note_pressure("admission")
     got = 0
+    check_os = torch.cuda.is_available() and getattr(pool, "meminfo", None) is not None
+    avail0 = pool.meminfo() if check_os else None
     _RECLAIM.wait = True                   # a request's own thread, before it waits: no restore
     try:
         for name, fn in list(pool.reclaimers):
             if got >= want:
-                break
+                if avail0 is None:
+                    break
+                avail_now = pool.meminfo()
+                if avail_now is None or avail_now - avail0 >= want:
+                    break
             t0 = time.perf_counter()
+            need_now = max(1, want - (avail_now - avail0)) if (avail0 is not None and got >= want) else (want - got)
             try:
-                n = int(fn(want - got, owner) or 0)
+                n = int(fn(need_now, owner) or 0)
             except Exception:                                      # noqa: BLE001
                 logbuf.print_exc()
                 n = 0
@@ -10167,7 +10233,8 @@ class Handler(BaseHTTPRequestHandler):
                    cold: bool = False, home: int = 0, priority: int = 1, hold_s: float = 0.0,
                    limit_s: float | None = None, deadline=None, wait_long: bool = False,
                    home_rows: bool = False, home_ask: bool = False, served: list | None = None,
-                   undecided: int = 0) -> bool:
+                   undecided: int = 0, min_fwd: int = 0, skip_spill: bool = False,
+                   extra_prefill: int = 0) -> bool:
         """Parallel requests: one memory policy for every prefill, slot 0's and a side slot's alike
         (SRV-773, SRV-775), then admission by bytes (server/slots.py `Admission`). Where the prompt
         resumes in place on its slot (`ResidentPrefix.resume_estimate`; nowhere for a `cold` one, #98)
@@ -10298,7 +10365,7 @@ class Handler(BaseHTTPRequestHandler):
                 if held > int(start):
                     start, kind = held, at
             res_start = int(start)
-            if not full and not cold and res_ is not None and int(start) < n - 1:
+            if not full and not cold and not skip_spill and res_ is not None and int(start) < n - 1:
                 # a conversation the pool's reclaim wrote to the NVMe is read back in place before its prefill
                 # (`_spill_restore`): the rows its entry serves are not forwarded. Asked as the restore asks
                 # (`SessionSpill.candidate`, host work only). 2026-11-06: turns whose rows had been swapped out were
@@ -10313,7 +10380,7 @@ class Handler(BaseHTTPRequestHandler):
                         got = None
                     if got is not None and int(got[1]) > int(start):
                         start, kind = min(int(got[1]), n - 1), "spill"
-            fwd = max(1, n - int(start)) + undecided
+            fwd = max(max(1, n - int(start)), int(min_fwd)) + undecided
             n_p += undecided
             ws = mem.workspace_rows(n_p, fwd) if mem is not None else max(
                 cache.WORKSPACE_FLOOR, n_p * cache.WORKSPACE_PER_TOKEN)
@@ -10394,6 +10461,8 @@ class Handler(BaseHTTPRequestHandler):
                 # while it runs; the rest come after it, under the decode floor (`Admission.check`)
                 kv_prompt_rows = min(int(eng.kv.max_len), kv_n + PLAN_MARGIN + SIDE_MARGIN)
 
+        extra_pf = max(0, int(extra_prefill))
+
         def _kv_need() -> tuple[int, int | None]:
             """(the KV pages the request may still commit on its slot, those of its prefill), read at every reserve
             and check: pages its slot gave back while it waits (its own reclaim, a yield to the first in line) are
@@ -10407,13 +10476,15 @@ class Handler(BaseHTTPRequestHandler):
             workspace past the engine's room, in full less the allocator's free default-pool blocks
             (`Admission.check`)."""
             kv, kv_prompt = _kv_need()
+            kw = {"extra_prefill": extra_pf} if extra_pf else {}
             return adm.reserve(cid, est["ws_r1"] + kv, kv=kv, owner=owner, over_peak=bool(est.get("over_peak")),
-                               rows=n, kv_prompt=kv_prompt, fwd=est["fwd"])
+                               rows=n, kv_prompt=kv_prompt, fwd=est["fwd"], **kw)
 
         def check_now() -> tuple[bool, dict]:
             kv, kv_prompt = _kv_need()
+            kw = {"extra_prefill": extra_pf} if extra_pf else {}
             return adm.check(est["ws_r1"] + kv, count=False, kv=kv, over_peak=bool(est.get("over_peak")), rows=n,
-                             kv_prompt=kv_prompt, fwd=est["fwd"])
+                             kv_prompt=kv_prompt, fwd=est["fwd"], **kw)
 
         def reclaim_idle(d_: dict) -> int:
             """The KV pool's ladder for this request (`_kv_reclaim_idle`), the GPU turn it holds counted as held for
@@ -10745,32 +10816,67 @@ class Handler(BaseHTTPRequestHandler):
         cur, left, gave = prompt, int(max_new), 0
         waited = float(getattr(rec, "wait_mem_ms", None) or 0.0) / 1e3
         streak, at, t_first = 0, 0, None      # SRV-797: give-ways with little written between them
+        min_fwd, skip_spill, extra_prefill = 0, False, 0
         admit = admit or {}
         long = stream or bool(admit.get("wait_long"))     # SRV-797: waits as a stream does
+
+        def _avail_now(adm_):
+            if adm_ is None or getattr(adm_, "meminfo", None) is None:
+                return None
+            try:
+                mi = adm_.meminfo()
+                return int(mi["MemAvailable"]) if isinstance(mi, dict) and "MemAvailable" in mi else None
+            except Exception:                                      # noqa: BLE001
+                return None
+
         while True:
+            slot_owner = f"slot{_par_index()}"
+            _KV_LAST_REFUSAL.pop(slot_owner, None)
+            avail_pre = _avail_now(getattr(pool, "admission", None))
             gen = make(cur, left)
             try:
                 for t in gen:
                     produced.append(int(t))
                     yield t
                 return
-            except kvpool.PoolFull:
+            except kvpool.PoolFull as exc:
                 adm = pool.admission
                 if adm is None or (not long and (pool.running() <= 1 or gave >= KV_RECOMPUTE_MAX)):
                     raise
                 if long and waited >= MEM_WAIT_S:
                     raise MemoryWaitTimeout(self._mem_refusal or "Memory stayed full for the whole wait for it, so "
                                             "this turn did not go on. Continue tries again.") from None
+                wrote_now = len(produced) - at
+                avail_fail = _avail_now(adm)
+                gate_short, avail_gate = _pool_refusal_info(exc, slot_owner)
+                alone_now = pool.running() <= 1
                 gen.close()
                 gave += 1
                 freed = _kv_give_back_own()
+                if wrote_now > 0:
+                    min_fwd, skip_spill = 0, False
+                    if wrote_now >= KV_GIVE_WAY_PROGRESS:
+                        extra_prefill = 0
+                if isinstance(exc, ForwardShort):
+                    skip_spill = True
+                    min_fwd = max(min_fwd, int(getattr(exc, "fwd", 0) or 0))
+                elif wrote_now == 0 and gate_short > 0 and alone_now:
+                    low_avail = avail_gate if avail_gate is not None else avail_fail
+                    if low_avail is not None and avail_fail is not None:
+                        low_avail = min(low_avail, avail_fail)
+                    unpriced = max(0, (avail_pre - low_avail) - freed) if (avail_pre is not None and low_avail is not None) else 0
+                    ws_cap = max(4 * (1 << 30), int(float(getattr(rec, "ws_gib", 0.0) or 0.0) * (1 << 30)))
+                    if extra_prefill == 0:
+                        extra_prefill = min(max(gate_short, unpriced), ws_cap) + 256 * (1 << 20)
+                    else:
+                        extra_prefill = min(ws_cap * 2, extra_prefill + max(gate_short, 256 * (1 << 20)))
                 st = STATE.setdefault("kv_recompute", {"gave_way": 0, "resumed": 0, "gave_up": 0,
                                                        "freed_gib": 0.0})
                 st["gave_way"] += 1
                 st["freed_gib"] = round(st["freed_gib"] + freed / (1 << 30), 3)
                 if rec is not None:
                     rec.gave_way = gave
-                streak = 1 if streak == 0 or len(produced) - at >= KV_GIVE_WAY_PROGRESS else streak + 1
+                streak = 1 if streak == 0 or wrote_now >= KV_GIVE_WAY_PROGRESS else streak + 1
                 at = len(produced)
                 hold = _give_way_hold(streak, long)
                 print(f"[kv-pool] {cid} gives way after {len(produced):,} tokens: {_gib(freed)} GiB "
@@ -10791,6 +10897,13 @@ class Handler(BaseHTTPRequestHandler):
                                          .encode())
                         self.wfile.flush()
                 rows_of = admit.get("rows_of")
+                retry_kw = {}
+                if min_fwd:
+                    retry_kw["min_fwd"] = min_fwd
+                if skip_spill:
+                    retry_kw["skip_spill"] = True
+                if extra_prefill:
+                    retry_kw["extra_prefill"] = extra_prefill
                 t_w = time.monotonic()
                 ok = self._par_admit(pool, cid, cur, rec=rec, say=paused, max_new=left, stream=stream,
                                      respond=False, hold_s=hold, limit_s=(MEM_WAIT_S - waited) if long else None,
@@ -10798,7 +10911,7 @@ class Handler(BaseHTTPRequestHandler):
                                      cold=bool(admit.get("cold")), home=int(admit.get("home") or 0),
                                      priority=int(admit.get("priority", 1)), wait_long=long,
                                      home_rows=bool(admit.get("home_rows")),
-                                     home_ask=bool(admit.get("home_ask")))
+                                     home_ask=bool(admit.get("home_ask")), **retry_kw)
                 waited += time.monotonic() - t_w
                 if not ok:
                     st["gave_up"] += 1
@@ -13958,10 +14071,26 @@ class Handler(BaseHTTPRequestHandler):
                 STATE["lane_end_mono"] = time.monotonic()   # VIS-119: `_own_idle_s` counts it
             else:
                 # the allocator's reserve over its slack goes back to the driver, with the answer
-                # already sent and before the next request may take the engine (OPS-47)
-                if STATE.get("mem") is not None:
+                # already sent and before the next request may take the engine (OPS-47). Side slots
+                # overlay STATE["mem"]=None, so read the shared Budget via dict.get, check slack
+                # without nesting Budget.lock inside capture_lock.GUARD, and release via
+                # _try_empty_allocator (non-blocking against concurrent CUDA graph captures).
+                mem_done = dict.get(STATE, "mem")
+                if mem_done is not None:
                     try:
-                        STATE["mem"].done()
+                        if STATE.get("mem") is not None:
+                            mem_done.done()
+                        else:
+                            if callable(getattr(mem_done, "prefill_done", None)):
+                                mem_done.prefill_done()
+                            if getattr(mem_done, "on", False) and callable(getattr(mem_done, "memory", None)):
+                                alloc_, res_ = mem_done.memory()
+                                slack_ = int(getattr(mem_done, "slack", 0) or 0)
+                                if res_ - alloc_ > slack_:
+                                    scr_fn = getattr(mem_done, "_scratch", None)
+                                    scratch_ = int(scr_fn() or 0) if callable(scr_fn) else 0
+                                    if res_ - alloc_ - scratch_ > slack_:
+                                        _try_empty_allocator("idle", blocking=False)
                     except Exception:                              # noqa: BLE001
                         logbuf.print_exc()
                 # ENG-371: the memory gate's hold of an end anchor ends with its request, whether
