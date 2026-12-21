@@ -10,6 +10,7 @@ import argparse
 import difflib
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -426,7 +427,14 @@ def test_a_pack_with_profile_limits_runs_them_on_both_sides():
         for variant in ("main", "plain"):
             ceiling, peak, lanes, flags = _arm_limits(pack, g, variant)
             assert (ceiling, peak) == want and lanes == g.lanes(), (pid, variant, ceiling, peak, lanes)
-            assert flags.endswith("--drafter " + ("mtp" if variant == "main" else "none")), (pid, variant, flags)
+            argv = shlex.split(flags)
+            assert len(argv) >= 4 and argv[0] == "--model" and argv[2] == "--drafter", (pid, variant, argv)
+            assert argv[3] == ("mtp" if variant == "main" else "none"), (pid, variant, argv)
+            rest = argv[4:]
+            if pid == "hy4-3.56" and variant == "main":
+                assert rest == ["--k", "12"], (pid, variant, argv)
+            else:
+                assert rest == [], (pid, variant, argv)
         before = {k: v for k, v in pack.items() if k != "limits"}
         assert _arm_limits(before, g)[:2] == (g.ceiling_gib(), g.peak_gib()) != want, "the bypass, without the key"
     flash = dict(packs["flashnext-3.05"], id="flashnext-3.05")

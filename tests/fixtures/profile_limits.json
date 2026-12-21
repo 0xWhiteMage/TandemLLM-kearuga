@@ -12,6 +12,16 @@
    "MEM_PEAK_GIB": "77",
    "QSE_ENGINE_ALLOC_CONF": "<unset>"
   },
+  "cascade3-exl3": {
+   "QSE_ENGINE_ALLOC_CONF": "expandable_segments:True",
+   "MEM_CEILING_GIB": "52",
+   "MEM_PEAK_GIB": "60"
+  },
+  "cascade3-exl3-k6mix-h8": {
+   "QSE_ENGINE_ALLOC_CONF": "expandable_segments:True",
+   "MEM_CEILING_GIB": "62",
+   "MEM_PEAK_GIB": "72"
+  },
   "exl3-2.5": {
    "MEM_CEILING_GIB": "70",
    "MEM_PEAK_GIB": "77",
@@ -176,6 +186,21 @@
    "MEM_CEILING_GIB": "64",
    "MEM_PEAK_GIB": "72",
    "QSE_ENGINE_ALLOC_CONF": "expandable_segments:True"
+  },
+  "muse-glimmer-1.5-30b-exl3-3.25-h5": {
+   "QSE_ENGINE_ALLOC_CONF": "expandable_segments:True",
+   "MEM_CEILING_GIB": "64",
+   "MEM_PEAK_GIB": "72"
+  },
+  "muse-glimmer-1.5-30b-exl3-4.00-h6": {
+   "QSE_ENGINE_ALLOC_CONF": "expandable_segments:True",
+   "MEM_CEILING_GIB": "66",
+   "MEM_PEAK_GIB": "74"
+  },
+  "muse-glimmer-1.5-30b-nvfp4": {
+   "QSE_ENGINE_ALLOC_CONF": "expandable_segments:True",
+   "MEM_CEILING_GIB": "64",
+   "MEM_PEAK_GIB": "72"
   },
   "nemochonk-exl3-3.0": {
    "MEM_CEILING_GIB": "70",

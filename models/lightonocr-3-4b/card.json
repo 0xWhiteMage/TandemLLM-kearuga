@@ -3,7 +3,7 @@
   "label": "LightOnOCR-3-4B",
   "packs": ["lightonocr-3-4b-*"],
   "context_limit": 262144,
-  "max_output": 16384,
+  "max_output": 4096,
   "capabilities": {
     "thinking": false,
     "tools": false,

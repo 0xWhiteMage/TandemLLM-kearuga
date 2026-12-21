@@ -590,7 +590,16 @@ def test_each_profile_answers_up_to_its_model_cards_limit():
             assert got == card["max_output"] == f["default"], (p["id"], got, card["max_output"], f["default"])
             seen[p["id"]] = got
     assert seen["ornith-1.5-122b-exl3-4.0"] == 131072, seen
-    assert {v for k, v in seen.items() if not k.startswith("ornith-")} == {base}, seen
+    ocr_profiles = {
+        "paddleocr-vl-1.8-bf16",
+        "lightonocr-3-1b-bf16",
+        "lightonocr-3-4b-bf16",
+        "ocria-1-bf16",
+    }
+    for k in sorted(ocr_profiles):
+        assert seen[k] == 4096, (k, seen)
+    assert {v for k, v in seen.items()
+            if not k.startswith("ornith-") and k not in ocr_profiles} == {base}, seen
 
 
 if __name__ == "__main__":

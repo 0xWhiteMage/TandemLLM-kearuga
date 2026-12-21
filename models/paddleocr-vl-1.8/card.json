@@ -3,7 +3,7 @@
   "label": "PaddleOCR-VL-1.8",
   "packs": ["paddleocr-vl-1.8-*"],
   "context_limit": 131072,
-  "max_output": 32768,
+  "max_output": 4096,
   "capabilities": {
     "thinking": false,
     "tools": false,

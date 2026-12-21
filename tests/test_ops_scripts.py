@@ -430,7 +430,8 @@ def test_the_profiles_allocator_setting_reaches_the_engine_only():
     named = sorted(f for f in os.listdir(os.path.join(OPS, "profiles"))
                    if "QSE_ENGINE_ALLOC_CONF" in open(os.path.join(OPS, "profiles", f)).read())
     assert named == ["_flashnext.env", "_hy4.env", "_inkling2.env", "_lightonocr.env", "_minicpm5.env",
-                     "_nemochonk.env", "_paddleocr_vl.env", "_qwen4.env",
+                     "_muse_glimmer.env", "_nemochonk.env", "_paddleocr_vl.env", "_qwen4.env",
+                     "cascade3-exl3-k6mix-h8.env", "cascade3-exl3.env",
                      "lightonocr-3-4b-bf16.env", "ocria-1-bf16.env"], named
     assert "PYTORCH_CUDA_ALLOC_CONF" not in open(os.path.join(OPS, "serve.env")).read()
     return "the engine has it, the roles do not; an operator's value wins"
