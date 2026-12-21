@@ -602,30 +602,56 @@ class Vocab:
         (SRV-619: `<tool_call>` is one id; spelled out byte by byte it is off the
         model's distribution). ENG-472: or a tag the tokenizer leaves out of the text (a
         family's call wrapper), which it names with its id in `silent_tags`: the constraint
-        walks the tag, the answer never holds it."""
+        walks the tag, the answer never holds it. SRV-1000: tokenizers that implement
+        `grammar_byte_pieces()` supply exact raw bytes directly (for non-GPT-2 BPE vocabularies),
+        and `grammar_markers()` may authorize explicit tool-marker special ids at the intersection
+        with `markers` (bounded, non-BOS/EOS/UNK, round-trip verified)."""
         from server.logprobs import _DECODER
         silent = getattr(tok, "silent_tags", None) or {}
         special = set(getattr(tok, "all_special_ids", []) or [])
         hard = set(special)
         added = getattr(tok, "added_tokens_decoder", None) or {}
         special |= {int(i) for i in added}
-        n = len(tok)
-        pieces = tok.convert_ids_to_tokens(list(range(n)))
-        out: list[bytes | None] = []
-        for i, piece in enumerate(pieces):
-            if i in special or not isinstance(piece, str) or not piece:
-                out.append(None)
-            elif all(c in _DECODER for c in piece):
-                out.append(bytes(_DECODER[c] for c in piece))
-            else:
-                out.append(tok.decode([i]).encode("utf-8") or None)
+        byte_fn = getattr(tok, "grammar_byte_pieces", None)
+        if callable(byte_fn):
+            raw_pieces = list(byte_fn())[:size]
+            out: list[bytes | None] = [
+                (bytes(b) if isinstance(b, (bytes, bytearray)) and b else None)
+                if i not in special else None
+                for i, b in enumerate(raw_pieces)
+            ]
+        else:
+            n = len(tok)
+            pieces = tok.convert_ids_to_tokens(list(range(n)))
+            out = []
+            for i, piece in enumerate(pieces):
+                if i in special or not isinstance(piece, str) or not piece:
+                    out.append(None)
+                elif all(c in _DECODER for c in piece):
+                    out.append(bytes(_DECODER[c] for c in piece))
+                else:
+                    out.append(tok.decode([i]).encode("utf-8") or None)
+        marker_fn = getattr(tok, "grammar_markers", None)
+        explicit = dict(marker_fn()) if callable(marker_fn) else {}
+        forbid = {x for x in (
+            getattr(tok, "eos_token_id", None),
+            getattr(tok, "bos_token_id", None),
+            getattr(tok, "unk_token_id", None),
+        ) if isinstance(x, int)}
         for m in markers:
+            em = explicit.get(m)
+            if isinstance(em, int):
+                if (0 <= em < size and em not in forbid
+                        and tok.decode([em], skip_special_tokens=True) == m):
+                    out.extend([None] * max(0, em + 1 - len(out)))
+                    out[em] = m.encode("utf-8")
+                continue
             i = tok.convert_tokens_to_ids(m)
             if (not isinstance(i, int) or not 0 <= i < size or i in hard
                     or i == getattr(tok, "unk_token_id", None)
                     or (tok.decode([i], skip_special_tokens=True) != m and silent.get(m) != i)):
                 continue
-            out.extend([None] * (i + 1 - len(out)))
+            out.extend([None] * max(0, i + 1 - len(out)))
             out[i] = m.encode("utf-8")
         return cls(out, size)
 

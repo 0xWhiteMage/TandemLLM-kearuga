@@ -776,6 +776,62 @@ def test_bracket_args_malformed_json_does_not_close_corrupt_call():
     return f"{len(bad_cases)} malformed bracket_args cases rejected cleanly across live and non-live modes"
 
 
+def test_bracket_args_realmark_tools_stream_before_close():
+    """SRV-1000: RealMark tool calls (`search_records`, `read_file`, `submit_result`, `get_record`,
+    `report_word`, `report_record`) emit incremental `tool_calls` deltas before the closing `}`,
+    avoiding single-burst buffering, and enforce `parallel_tool_calls=False` (`max_calls=1`)."""
+    fmt = toolformats.get("bracket_args")
+    cases = [
+        ("search_records", {"query": "record-a1b2c3d4e5f60708", "limit": 5}),
+        ("read_file", {"path": "docs/notes/chapter_04.txt", "offset": 120, "limit": 40}),
+        ("get_record", {"id": "record-9f8e7d6c5b4a3210"}),
+        ("submit_result", {"answer": "elppa ananab yrrehc etad", "verified": True}),
+        ("report_word", {"word": "amber"}),
+        ("report_record", {"id": "record-0123456789abcdef", "revision": 417}),
+    ]
+    for name, args in cases:
+        raw = fmt.render(name, args)
+        for step in (1, 2, 5):
+            rw = fmt.stream_rewriter()
+            buf = ToolCallBuffer(names=[name], max_calls=1, fmt=fmt, live=True)
+            pre_close_deltas = []
+            all_deltas = []
+            # Feed everything except the final `}` first and confirm live deltas already emitted
+            prefix, tail = raw[:-1], raw[-1:]
+            for i in range(0, len(prefix), step):
+                buf.feed(rw.feed(prefix[i:i + step]))
+                ds = buf.drain_deltas()
+                pre_close_deltas.extend(ds)
+                all_deltas.extend(ds)
+            assert len(pre_close_deltas) >= 3, (name, step, pre_close_deltas)
+            buf.feed(rw.feed(tail))
+            all_deltas.extend(buf.drain_deltas())
+            buf.feed(rw.finish(eos=True))
+            all_deltas.extend(buf.drain_deltas())
+            left, _ = buf.finish(eos=True)
+            assert left == "" and len(buf.calls) == 1, (name, step, left, buf.calls)
+            assert buf.calls[0]["function"]["name"] == name
+            assert json.loads(buf.calls[0]["function"]["arguments"]) == args
+            assembled = _assemble_deltas(all_deltas)
+            assert len(assembled) == 1 and assembled[0][0] == name and json.loads(assembled[0][1]) == args
+
+    # parallel_tool_calls=False (`max_calls=1`): second call is dropped, first streams cleanly
+    two = fmt.render("get_record", {"id": "r1"}) + fmt.render("read_file", {"path": "a.txt"})
+    rw = fmt.stream_rewriter()
+    buf = ToolCallBuffer(names=["get_record", "read_file"], max_calls=1, fmt=fmt, live=True)
+    content_parts = []
+    for i in range(0, len(two), 3):
+        content_parts.extend(buf.feed(rw.feed(two[i:i + 3])))
+        buf.drain_deltas()
+    content_parts.extend(buf.feed(rw.finish(eos=True)))
+    buf.drain_deltas()
+    left, _ = buf.finish(eos=True)
+    content = "".join(content_parts)
+    assert content == "" and left == "" and len(buf.calls) == 1 and buf.dropped == 1
+    assert buf.calls[0]["function"]["name"] == "get_record"
+    return f"{len(cases)} RealMark tools stream live before close; max_calls=1 enforced"
+
+
 if __name__ == "__main__":
     from scriptmode import run
     run(globals())

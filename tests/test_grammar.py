@@ -1550,6 +1550,130 @@ def test_in_think_ban_logit_chain_and_unconditional_handler_attach():
     return "LogitChain + handler unconditional attachment (plain, chained with bias, off when not thinking)"
 
 
+def test_grammar_byte_pieces_and_explicit_markers():
+    """SRV-1000: tokenizers exposing `grammar_byte_pieces()` and `grammar_markers()` supply exact
+    raw bytes (never mis-mapped through GPT-2 `_DECODER`) and authorize explicit tool markers only
+    at the intersection with `markers`, while keeping BOS/EOS/UNK/[THINK]/[IMG] masked."""
+    from server import app as srv_app, compat
+    from server.api import toolformats
+
+    class _RawByteTok:
+        bos_token_id = 1
+        eos_token_id = 2
+        unk_token_id = 0
+        all_special_ids = [0, 1, 2, 9, 10, 32, 33, 34, 35]
+
+        def __init__(self, extra_bad_markers=None):
+            # 100..227 hold raw single bytes 0x20..0x7E plus multi-byte UTF-8 "é" at 228 and "word" at 229
+            self._specials = {
+                0: "<unk>", 1: "<s>", 2: "</s>", 9: "[TOOL_CALLS]", 10: "[IMG]",
+                32: "[ARGS]", 33: "[CALL_ID]", 34: "[THINK]", 35: "[/THINK]",
+            }
+            self._pieces: list[bytes | None] = [None] * 240
+            for c in range(0x20, 0x7F):
+                self._pieces[100 + (c - 0x20)] = bytes([c])
+            self._pieces[228] = "é".encode("utf-8")
+            self._pieces[229] = b"report_word"
+            self._pieces[230] = b"amber"
+            self._pieces[231] = b" word"
+            self._extra_bad = dict(extra_bad_markers or {})
+
+        def __len__(self):
+            return 240
+
+        def grammar_byte_pieces(self):
+            return list(self._pieces)
+
+        def grammar_markers(self):
+            out = {"[TOOL_CALLS]": 9, "[ARGS]": 32}
+            out.update(self._extra_bad)
+            return out
+
+        def convert_tokens_to_ids(self, m):
+            for k, v in self._specials.items():
+                if v == m:
+                    return k
+            return self.unk_token_id
+
+        def decode(self, ids, skip_special_tokens=True):
+            out = []
+            for i in ids:
+                if i in (9, 32, 33):
+                    out.append(self._specials[i])
+                elif i in self._specials:
+                    if not skip_special_tokens:
+                        out.append(self._specials[i])
+                elif 0 <= i < len(self._pieces) and self._pieces[i]:
+                    out.append(self._pieces[i].decode("utf-8", errors="replace"))
+            return "".join(out)
+
+    tok = _RawByteTok()
+    fmt = toolformats.get("bracket_args")
+    tools = [{"type": "function", "function": {
+        "name": "report_word",
+        "parameters": {"type": "object", "properties": {"word": {"type": "string"}}, "required": ["word"]},
+    }}]
+    ac = compat.answer_constraint(
+        {"messages": [], "tools": tools,
+         "tool_choice": {"type": "function", "function": {"name": "report_word"}}},
+        True, fmt=fmt,
+    )
+    assert ac is not None and ac.markers == fmt.markers, ac
+
+    # Without markers: native tool markers stay masked
+    v_plain = G.Vocab.from_tokenizer(tok, 240, markers=())
+    assert v_plain.bytes[9] is None and v_plain.bytes[32] is None
+    assert v_plain.bytes[100] == b" " and v_plain.bytes[228] == "é".encode("utf-8")
+    assert v_plain.bytes[231] == b" word"
+    for sid in (0, 1, 2, 10, 33, 34, 35):
+        assert v_plain.bytes[sid] is None, sid
+
+    # With bracket_args markers: native IDs 9 and 32 are enabled, all other specials remain masked
+    v_tools = G.Vocab.from_tokenizer(tok, 240, markers=ac.markers)
+    assert v_tools.bytes[9] == b"[TOOL_CALLS]" and v_tools.bytes[32] == b"[ARGS]"
+    for sid in (0, 1, 2, 10, 33, 34, 35):
+        assert v_tools.bytes[sid] is None, sid
+
+    # Forced tool_choice DFA accepts native IDs [9, 229, 32, '{"word":"amber"}'] cleanly
+    g = G.Grammar(ac.pattern, v_tools, ac.parts)
+    m0 = g.mask(g.dfa.start, {2}, "cpu")
+    assert bool(m0[9]) and not bool(m0[32]) and not bool(m0[34]) and not bool(m0[10]) and not bool(m0[2])
+    def _ascii_id(ch: str) -> int:
+        return 100 + (ord(ch) - 0x20)
+    seq = [9, 229, 32] + [_ascii_id(c) for c in '{"word":"'] + [230] + [_ascii_id(c) for c in '"}']
+    cons = G.Constraint(g, {2}, "cpu")
+    cons.commit(seq)
+    assert g.dfa.accept[cons.state], "native bracket_args sequence must reach accepting DFA state"
+    assert tok.decode(seq, skip_special_tokens=True) == '[TOOL_CALLS]report_word[ARGS]{"word":"amber"}'
+
+    # Hostile/buggy adapter markers (EOS, BOS, UNK, out-of-range, non-roundtripping) are rejected
+    bad_tok = _RawByteTok(extra_bad_markers={
+        "</s>": 2, "<s>": 1, "<unk>": 0, "[IMG]": 10, "[THINK]": 34, "[OOB]": 999,
+    })
+    v_bad = G.Vocab.from_tokenizer(bad_tok, 240, markers=("</s>", "<s>", "<unk>", "[IMG]", "[THINK]", "[OOB]"))
+    for sid in (0, 1, 2, 10, 34):
+        assert v_bad.bytes[sid] is None, sid
+
+    # _grammar_vocab caches by (id(tok), size, markers) and purges stale tokenizer entries
+    old_state = dict(srv_app.STATE)
+    try:
+        class _Eng:
+            cfg = type("C", (), {"vocab_size": 240})()
+        srv_app.STATE.clear()
+        srv_app.STATE.update(tok=tok, engine=_Eng())
+        a1 = srv_app._grammar_vocab(ac.markers)
+        a2 = srv_app._grammar_vocab(ac.markers)
+        assert a1 is a2 and len(srv_app.STATE["grammar_vocabs"]) == 1
+        tok2 = _RawByteTok()
+        srv_app.STATE["tok"] = tok2
+        b1 = srv_app._grammar_vocab(ac.markers)
+        assert b1 is not a1 and len(srv_app.STATE["grammar_vocabs"]) == 1
+    finally:
+        srv_app.STATE.clear()
+        srv_app.STATE.update(old_state)
+    return "exact raw bytes, native [TOOL_CALLS]/[ARGS] forced DFA, special-id guards, and vocab cache swap"
+
+
 if __name__ == "__main__":
     passed = 0
     for name, fn in sorted(globals().items()):

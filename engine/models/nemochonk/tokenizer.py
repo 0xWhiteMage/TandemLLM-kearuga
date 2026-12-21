@@ -165,6 +165,42 @@ class NemoChonkTokenizer:
     def __len__(self) -> int:
         return self.vocab_size
 
+    def grammar_byte_pieces(self) -> list[bytes | None]:
+        """Exact raw byte sequence per token id for grammar masks, bypassing GPT-2 byte-unicode decoding.
+
+        Special tokens (`self._special_id_to_str`) return `None` so `[THINK]`, `[/THINK]`, `[IMG]`,
+        BOS/EOS, and reserved control ids stay masked unless explicitly authorized via `grammar_markers()`.
+        """
+        special = self._special_id_to_str
+        id_to_bytes = getattr(self._tek, "id_to_byte_piece", None)
+        out: list[bytes | None] = [None] * self.vocab_size
+        if callable(id_to_bytes):
+            for i in range(self.vocab_size):
+                if i in special:
+                    continue
+                b = id_to_bytes(i)
+                if b:
+                    out[i] = bytes(b)
+            return out
+        for i in range(self.vocab_size):
+            if i in special:
+                continue
+            s = self._tek.decode([i], special_token_policy="ignore")
+            if s:
+                out[i] = s.encode("utf-8")
+        return out
+
+    def grammar_markers(self) -> dict[str, int]:
+        """Authorized native tool-call marker token ids for constrained decoding (`bracket_args`).
+
+        Only `[TOOL_CALLS]` and `[ARGS]` are exposed; reasoning, image, BOS/EOS, and reserved
+        special tokens are never authorized here.
+        """
+        return {
+            "[TOOL_CALLS]": self.tool_calls_id,
+            "[ARGS]": self.args_id,
+        }
+
     def convert_tokens_to_ids(self, tokens):
         if isinstance(tokens, str):
             if tokens in self._tag_lookup:

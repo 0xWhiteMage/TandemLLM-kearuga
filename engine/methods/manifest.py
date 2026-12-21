@@ -126,6 +126,10 @@ SAME_ROWS = {("engine/loader.py", "823f9dd4c230ec45d133b52e0a5edc0343098184526d9
              # without a grammar constraint; a mask on the sampled token, never a stored row
              ("engine/grammar.py", "b7115a7e94e04a529efc3fbd11eefe5b695b049b2981d1d074d9994efc54d238"):
              "c7fbee9ad0f1526b7c30df798e8c178c3a2185244ab7a2b29e44eed5ffe50749",
+             # SRV-1000: optional tokenizer grammar_byte_pieces() and grammar_markers() hooks for
+             # non-GPT-2 BPE vocabularies; a mask on the sampled token, never a stored row
+             ("engine/grammar.py", "0cf1a9b706a29cd3067bb4232b5321d8b64049a925806f7f7c6680e4630b0e3f"):
+             "c7fbee9ad0f1526b7c30df798e8c178c3a2185244ab7a2b29e44eed5ffe50749",
              # ENG-476: a drafted block's commit stops at the reasoning cap (ThinkBudget's `cut`, `room` and `watch`,
              # `draft_room`, StallArms' snapshot/restore): which drafted tokens are kept, counted as the plain step
              # counts; a count of tokens, never a stored row

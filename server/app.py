@@ -9372,16 +9372,27 @@ def _account(rec: "usage_mod.RequestRecord") -> None:
 
 def _grammar_vocab(markers: tuple = ()) -> "grammar_mod.Vocab":
     """Every token as bytes, for the constraint masks: built on the first constrained
-    request (half a second over 248k tokens) and kept, one a set of `markers`: the tags a
-    constraint lets the model write as its own ids (SRV-619 a calls-or-document constraint's
-    call markers, SRV-689 a form's own tags; built once more, on the first such request)."""
+    request and cached per `(id(tok), vocab_size, tuple(markers))` (SRV-1000), purging stale
+    entries whenever the loaded tokenizer changes."""
+    tok = STATE["tok"]
+    size = int(STATE["engine"].cfg.vocab_size)
     markers = tuple(markers)
-    key = ("grammar_vocab" if not markers else "grammar_vocab_calls" if markers == grammar_mod.CALL_MARKERS
-           else "grammar_vocab_" + "".join(markers))
-    v = STATE.get(key)
+    legacy_key = ("grammar_vocab" if not markers
+                  else "grammar_vocab_calls" if markers == grammar_mod.CALL_MARKERS
+                  else None)
+    if legacy_key is not None and legacy_key in STATE:
+        v = STATE[legacy_key]
+        if getattr(v, "size", None) == size:
+            return v
+    cache = STATE.setdefault("grammar_vocabs", {})
+    tok_id = id(tok)
+    stale = [k for k in cache if k[0] != tok_id]
+    for k in stale:
+        del cache[k]
+    key = (tok_id, size, markers)
+    v = cache.get(key)
     if v is None:
-        v = STATE[key] = grammar_mod.Vocab.from_tokenizer(
-            STATE["tok"], STATE["engine"].cfg.vocab_size, markers=markers)
+        v = cache[key] = grammar_mod.Vocab.from_tokenizer(tok, size, markers=markers)
     return v
 
 

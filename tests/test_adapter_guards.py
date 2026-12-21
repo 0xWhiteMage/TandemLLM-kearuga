@@ -354,8 +354,8 @@ GOLDEN_FP4 = {
     # SM121a MXFP4 fallback) + 4 clamped-ReLU2 DenseMLP, EXL3 slab_rot & verify-tuned dense splits, WindowJointServing,
     # SequentialMTPHead (KV-only prime, isolated packed graph set, coupled pick, NVFP4 draft head), Split-V
     # dense_keyed_draws, 30L Pixtral vision (native interleaved complex 2D RoPE + PatchMerger), and bracket_args tools.
-    # SRV-999: NemoChonkTokenizer honors add_generation_prompt & continue_final_message cleanly
-    "nemochonk": "260ed3e75f9d96372d76041f03bf36bfdbc273a05df60d7ff8abf3e20b6bd071",
+    # SRV-1000: NemoChonkTokenizer grammar_byte_pieces() + grammar_markers() for exact Tekken grammar masks
+    "nemochonk": "19109298ba43b491e8e0f42c5eca1f85c553a64191b7b74f9ca5716c15708a82",
     # Muse Glimmer 1.5 (meta-models/Muse-Glimmer-1.5-30B-NVFP4 + BF16 + EXL3-SC mul1): declarative description over
     # shared ops/passes/serving with sandwich-norm MuseResidual (weightless pow embed/qk norms, centered rsqrt 1e-5/1e-8
     # per-layer norms, uncentered pow final norm), 52L 3:1 SWA-2048/Global-NoPE gated GQA (32Q/2KV D=128, qk_scale 3.87),
@@ -389,8 +389,9 @@ MAY_MOVE = {"flint"}
 #: SPD-363 adds multimodal end re-read/pend_offer + PersistentSuffixStore recent_max=32 (engine/cache.py) and
 #: optional grid filter in Entry.offer (engine/spill.py): cache policy bookkeeping only, no stored rows change;
 #: Constraint `ban_in_think` adds engine/grammar.py on purpose (a mask on the sampled token, never a stored row);
-#: `InThinkBan` adds engine/grammar.py on purpose (standalone in-think EOS mask, never a stored row)
-SAME_ROWS_SHA256 = "e825b41ff33aae8b66ecee580e913d38ceabc50454e6c26aaadbafcdd4967780"   # 45 entries
+#: `InThinkBan` adds engine/grammar.py on purpose (standalone in-think EOS mask, never a stored row);
+#: SRV-1000 adds engine/grammar.py on purpose (optional tokenizer grammar_byte_pieces/grammar_markers, never a stored row)
+SAME_ROWS_SHA256 = "20bfe48ba4595cfecce02617dc852996a08b186c8a1eb4ba23e77be843bc539b"   # 46 entries
 
 
 def _manifest(name: str):
