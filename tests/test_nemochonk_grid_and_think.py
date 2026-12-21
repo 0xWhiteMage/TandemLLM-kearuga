@@ -25,6 +25,8 @@ def test_anchor_grid_validation_and_window_scaling():
         assert D._prefill_window(4096) == 4
         assert D._prefill_window(1024) == 16
         assert D._prefill_window(512) == 32
+        assert D._window_min_chunk() >= 193
+        assert D._window_min_chunk() > int(os.environ.get("QWEN38_EXL3_CHUNK_UNTIL", "128"))
 
         for g, want_w in (("4096", 4), ("1024", 16), ("512", 32)):
             os.environ["QWEN38_NEMOCHONK_ANCHOR_GRID"] = g

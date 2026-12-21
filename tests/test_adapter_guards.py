@@ -354,8 +354,8 @@ GOLDEN_FP4 = {
     # SM121a MXFP4 fallback) + 4 clamped-ReLU2 DenseMLP, EXL3 slab_rot & verify-tuned dense splits, WindowJointServing,
     # SequentialMTPHead (KV-only prime, isolated packed graph set, coupled pick, NVFP4 draft head), Split-V
     # dense_keyed_draws, 30L Pixtral vision (native interleaved complex 2D RoPE + PatchMerger), and bracket_args tools.
-    # SPD-381 / RND-64: NemoChonk opt-in NEMOCHONK_ANCHOR_GRID (4096/1024/512) & NEMOCHONK_OFF_THINK_PAIR
-    "nemochonk": "1a5e8cc0cc7a4ba08312fe0cd3e755d8a935354429905add5bc6ab18ec38c2e7",
+    # SPD-381 / RND-64: NemoChonk opt-in NEMOCHONK_ANCHOR_GRID, NEMOCHONK_OFF_THINK_PAIR, and _WINDOW_MIN_CHUNK=193 parity fix
+    "nemochonk": "47b7bee1154d6622a0eaf4ad79fdda012212da3980e12d0bc3055db53cb40171",
     # Muse Glimmer 1.5 (meta-models/Muse-Glimmer-1.5-30B-NVFP4 + BF16 + EXL3-SC mul1): declarative description over
     # shared ops/passes/serving with sandwich-norm MuseResidual (weightless pow embed/qk norms, centered rsqrt 1e-5/1e-8
     # per-layer norms, uncentered pow final norm), 52L 3:1 SWA-2048/Global-NoPE gated GQA (32Q/2KV D=128, qk_scale 3.87),

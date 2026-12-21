@@ -70,6 +70,16 @@ def _prefill_window(grid: int) -> int:
     """Keep the layer-major prefill window at 16,384 tokens across finer anchor grids (SPD-381)."""
     return max(_DEFAULT_PREFILL_WINDOW, (_DEFAULT_PREFILL_WINDOW * CHUNK_ROWS) // int(grid))
 
+
+def _window_min_chunk() -> int:
+    """Minimum chunk size eligible for multi-chunk layer-major grouping in `prefill_window` (SPD-381).
+
+    Keep tails at or below both `EXL3_CHUNK_UNTIL` (skinny vs slab EXL3) and the large-E MXFP4 MoE
+    prefill cut (192) solo so cold and grid-restored prefills dispatch the exact same kernel across
+    every tail length `1..chunk_rows`.
+    """
+    return max(65, int(_S.get("EXL3_CHUNK_UNTIL")) + 1, 193)
+
 MODULES = (
     "engine/methods/execution.py",
     "engine/methods/formats/base.py",
@@ -483,13 +493,16 @@ def serve(a, ctx) -> dict:
     eng = out.get("engine")
     rt = getattr(eng, "fn", None) if eng is not None else None
     lane_plain_on = _S.get("NEMOCHONK_LANE_PLAIN") == "1"
+    min_chunk = _window_min_chunk()
     if eng is not None:
         eng.lane_plain = lane_plain_on
+        eng._WINDOW_MIN_CHUNK = min_chunk
         orig_side_slot = eng.side_slot
 
         def _side_slot_lane_plain(max_len: int, drafter0=None):
             e2, d2 = orig_side_slot(max_len, drafter0)
             e2.lane_plain = lane_plain_on
+            e2._WINDOW_MIN_CHUNK = min_chunk
             return e2, d2
 
         eng.side_slot = _side_slot_lane_plain
