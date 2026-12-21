@@ -16,6 +16,7 @@ import json
 import os
 import re
 
+from engine.settings import SETTINGS as _S
 from server.stream import CLOSE_THINK, OPEN_THINK
 
 _THINK_OPEN_RAW = "[THINK]"
@@ -493,9 +494,16 @@ class NemoChonkTokenizer:
         if trailing_assistant and not continue_final_message:
             toks = toks + [self.eos_token_id]
         # When thinking is explicitly disabled and a generation prompt is active, close an empty think block
-        # (never for prefix continuations or add_generation_prompt=False).
+        # (never for prefix continuations or add_generation_prompt=False; RND-64 opt-in NEMOCHONK_OFF_THINK_PAIR=0
+        # omits synthetic `[THINK][/THINK]` for paired thinking-off transformation diagnostics).
         is_prefix = bool(trailing_assistant and continue_final_message)
-        if add_generation_prompt and not is_prefix and (enable_thinking is False or reasoning_effort in ("off", "none")):
+        off_think_pair = (_S.get("NEMOCHONK_OFF_THINK_PAIR") or "1").strip() != "0"
+        if (
+            add_generation_prompt
+            and not is_prefix
+            and off_think_pair
+            and (enable_thinking is False or reasoning_effort in ("off", "none"))
+        ):
             toks = toks + [self.think_open_id, self.think_close_id]
         ret_t = kw.get("return_tensors")
         if ret_t == "pt":

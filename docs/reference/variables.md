@@ -467,6 +467,7 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `QWEN38_MUSE_VISION_MODE` | `reference_fp32` | `engine/models/muse_glimmer/vision.py` |
 | `QWEN38_NARRATOR_DEVICE` | `auto` | `server/conductor/inproc.py` |
 | `QWEN38_NARRATOR_DIR` | `none` | `server/conductor/inproc.py` |
+| `QWEN38_NEMOCHONK_ANCHOR_GRID` | `4096` | `engine/models/nemochonk/describe.py` |
 | `QWEN38_NEMOCHONK_DRAFT_HEAD` | `none` | `engine/models/nemochonk/describe.py` |
 | `QWEN38_NEMOCHONK_EXACT_CHUNK` | `0` | `engine/models/nemochonk/describe.py` |
 | `QWEN38_NEMOCHONK_EXL3` | `none` | `engine/models/nemochonk/names.py` |
@@ -477,6 +478,7 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `QWEN38_NEMOCHONK_MTP` | `1` | `engine/models/nemochonk/describe.py` |
 | `QWEN38_NEMOCHONK_MTP_DEPTH` | `3` | `engine/models/nemochonk/describe.py` |
 | `QWEN38_NEMOCHONK_MXFP8_CONVERT` | `1` | `engine/models/nemochonk/names.py` |
+| `QWEN38_NEMOCHONK_OFF_THINK_PAIR` | `1` | `engine/models/nemochonk/tokenizer.py` |
 | `QWEN38_NEMOCHONK_VISION_FP32` | `1` | `engine/models/nemochonk/vision.py` |
 | `QWEN38_NEMOCHONK_WIDTHS` | `none` | `engine/models/nemochonk/describe.py` |
 | `QWEN38_NH_KV_FP8` | `0` | `engine/models/nemotron_h/engine.py` |
@@ -753,7 +755,7 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `QSE_PREFILL_BURST_GRACE_MS` | `ops/profiles/inkling2-mini-derisked-nvfp4.env, ops/profiles/inkling2-mini-nvfp4.env, server/app.py` |
 | `QSE_PREFILL_BURST_WAIT_S` | `server/app.py` |
 | `QSE_PRICE_TABLE` | `server/app.py` |
-| `QSE_PROFILE_NAME` | `ops/serve.env, ops/start.sh, server/remote/cli.py` and 1 more |
+| `QSE_PROFILE_NAME` | `ops/serve.env, ops/start.sh, server/app.py` and 2 more |
 | `QSE_PROFILE_OVERRIDE` | `ops/serve.env, ops/use-profile.sh, server/setup/apply.py` and 1 more |
 | `QSE_RECLAIM_GRAPHS` | `server/app.py` |
 | `QSE_REQ_PEAK` | `server/app.py` |
@@ -811,7 +813,7 @@ TandemEngine reads four families of settings. Engine switches are `QWEN38_*` var
 | `QSE_USAGE_DEFAULT` | `server/app.py` |
 | `QSE_USAGE_LEDGER` | `install.sh, ops/engines.sh, ops/serve.env` and 4 more |
 | `QSE_VISION_ASKED` | `ops/serve.env, ops/start.sh, server/remote/overlay.py` |
-| `QSE_WEIGHTS` | `engine/models/cascade3/describe.py, engine/models/flashnext/corrector.py, engine/models/flashnext/coupled.py` and 54 more |
+| `QSE_WEIGHTS` | `engine/models/cascade3/describe.py, engine/models/flashnext/corrector.py, engine/models/flashnext/coupled.py` and 55 more |
 | `QSE_WEIGHTS_ALSO` | `ops/profiles/_flashnext.env, ops/profiles/_hy4.env, ops/profiles/_inkling2.env` and 15 more |
 | `QSE_WEIGHTS_DIR` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/profiles/_exl3.env` and 41 more |
 | `QSE_WEIGHTS_FILES` | `engine/models/nemotron_h/community.py, engine/models/qwen3_5/community.py, ops/profiles/_exl3.env` and 22 more |

@@ -11,6 +11,7 @@ Zero bespoke engine or family C++ extensions:
 
 from __future__ import annotations
 
+import dataclasses
 import os
 
 import torch
@@ -49,6 +50,25 @@ from tools.k_wide_residual import rmsnorm_rows
 BLOCK_ROWS = 32
 CHUNK_ROWS = 4096
 CHUNK_PARTS = 8
+_VALID_ANCHOR_GRIDS = (4096, 1024, 512)
+_DEFAULT_PREFILL_WINDOW = 4
+
+
+def _anchor_grid() -> int:
+    """Validated NemoChonk chunk/anchor grid (SPD-381): 4096 (bit-exact default), 1024, or 512."""
+    raw = (_S.get("NEMOCHONK_ANCHOR_GRID") or str(CHUNK_ROWS)).strip()
+    try:
+        grid = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"NEMOCHONK_ANCHOR_GRID must be one of {_VALID_ANCHOR_GRIDS}, got {raw!r}") from exc
+    if grid not in _VALID_ANCHOR_GRIDS:
+        raise ValueError(f"NEMOCHONK_ANCHOR_GRID must be one of {_VALID_ANCHOR_GRIDS}, got {grid}")
+    return grid
+
+
+def _prefill_window(grid: int) -> int:
+    """Keep the layer-major prefill window at 16,384 tokens across finer anchor grids (SPD-381)."""
+    return max(_DEFAULT_PREFILL_WINDOW, (_DEFAULT_PREFILL_WINDOW * CHUNK_ROWS) // int(grid))
 
 MODULES = (
     "engine/methods/execution.py",
@@ -311,6 +331,8 @@ def describe(
         else:
             s.close["next_read"] = (loaded.readout_logit, loaded.norm, None)
 
+    grid = _anchor_grid()
+    parts = max(CHUNK_PARTS, _prefill_window(grid))
     return Model(
         embed=Embed(loaded.embed),
         residual=ResidualWide(
@@ -326,8 +348,8 @@ def describe(
         hidden=cfg.hidden_size,
         dtype=dt,
         block_rows=BLOCK_ROWS,
-        chunk_rows=CHUNK_ROWS,
-        chunk_parts=CHUNK_PARTS,
+        chunk_rows=grid,
+        chunk_parts=parts,
     )
 
 
@@ -447,7 +469,17 @@ def _parse_widths() -> dict[int, int]:
 
 
 def serve(a, ctx) -> dict:
-    out = build.serve(a, ctx, FAMILY)
+    grid = _anchor_grid()
+    fam = (
+        FAMILY
+        if grid == CHUNK_ROWS
+        else dataclasses.replace(
+            FAMILY,
+            caps=dataclasses.replace(CAPS, anchor_grid=grid),
+            prefill_window=_prefill_window(grid),
+        )
+    )
+    out = build.serve(a, ctx, fam)
     eng = out.get("engine")
     rt = getattr(eng, "fn", None) if eng is not None else None
     lane_plain_on = _S.get("NEMOCHONK_LANE_PLAIN") == "1"

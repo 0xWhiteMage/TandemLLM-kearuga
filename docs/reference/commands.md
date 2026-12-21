@@ -13,7 +13,7 @@
 | Flag | Default | What it does |
 |-|-|-|
 | `--model` | `none` | the checkpoint directory of the target model. |
-| `--served-model` | `qwen3.8-27b-spark-engine; served: qwen38-spark-engine` | the raw engine's model name; with the conductor on it is a hidden alias of TandemLLM. |
+| `--served-model` | `none; served:` | the raw engine's model name; with the conductor on it is a hidden alias of TandemLLM. |
 | `--host` | `127.0.0.1; served: 0.0.0.0` | the address to bind. |
 | `--port` | `8000` | the port to listen on. |
 | `--max-len` | `8192; served: 262144` | context length. The KV buffer is allocated for all of it up front, so this is a memory decision as much as a capability one: 64 KiB a token of engine KV plus 20 KiB a token per drafter arm, 27.9 GB of KV and 53.4 GB of whole ... |
