@@ -895,8 +895,9 @@ _CONV_MARKS: tuple | None | bool = None
 def _marks_of(tok):
     """The template's marks from a tokenizer: (`<|im_start|>`, the ids of `user`, `<|im_end|>`),
     or None when it has none. SRV-905: a tokenizer whose template names its turn marks otherwise
-    gives them itself (`template_marks()`: the opener's id, the ids of `user`, the turn end's id); one
-    without the verb is asked for these names, as before."""
+    gives them itself (`template_marks()`: the opener's id, the ids of `user` -- empty when the
+    opener itself is user-only -- and the turn end's id); one without the verb is asked for
+    these names, as before."""
     fn = getattr(tok, "template_marks", None)
     if callable(fn):
         try:
@@ -904,8 +905,13 @@ def _marks_of(tok):
             if not got:
                 return None
             im_s, user, im_e = got
+            im_s, im_e = int(im_s), int(im_e)
             user = [int(t) for t in user]
-            return (int(im_s), user, int(im_e)) if user else None
+            if im_s < 0 or im_e < 0:
+                return None
+            if not user and im_s == im_e:
+                return None
+            return (im_s, user, im_e)
         except Exception:                                          # noqa: BLE001
             return None
     try:

@@ -111,13 +111,14 @@ def _out(y: torch.Tensor, out):
 
 # ------------------------------------------------------------------ fn_kernels
 def _row_mm(x: torch.Tensor, wd: torch.Tensor, *, bf16: bool) -> torch.Tensor:
-    """Row-local [N, K] @ [K] matvec so CPU BLAS reduction width never drifts between M=1 and M>1."""
+    """Row-local [1, K] @ [K, N] matmul so CPU BLAS reduction width never drifts between M=1 and M>1."""
     xf = x.float()
+    wdt = wd.T
     if xf.shape[0] <= 1:
-        y = torch.mv(wd, xf[0]).unsqueeze(0)
+        y = xf @ wdt
         return _bf(y) if bf16 else y
-    rows = [_bf(torch.mv(wd, xf[i])) if bf16 else torch.mv(wd, xf[i]) for i in range(xf.shape[0])]
-    return torch.stack(rows, dim=0)
+    rows = [_bf(xf[i:i + 1] @ wdt) if bf16 else (xf[i:i + 1] @ wdt) for i in range(xf.shape[0])]
+    return torch.cat(rows, dim=0)
 
 
 def gemv(x, w, out=None):
@@ -158,10 +159,11 @@ def mix_tail(u, n, hc, out=None):
 
 def mix_up(d, n, w_up, hc, out=None):
     wu = dense(w_up)
+    wut = wu.T
     k = wu.shape[1]
     def _one(di, ni):
         a = _bf(torch.nn.functional.silu(_bf(di[:, :k]).float() / hc))
-        return mix_tail(torch.mv(wu, a.float()[0]).unsqueeze(0), ni, hc)
+        return mix_tail(a.float() @ wut, ni, hc)
     y = _one(d, n) if d.shape[0] <= 1 else torch.cat([_one(d[i:i + 1], n[i:i + 1]) for i in range(d.shape[0])], dim=0)
     return _out(y, out)
 

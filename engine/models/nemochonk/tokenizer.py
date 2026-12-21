@@ -136,6 +136,8 @@ class NemoChonkTokenizer:
 
         self.think_open_id = self._special_str_to_id.get(_THINK_OPEN_RAW, 34)
         self.think_close_id = self._special_str_to_id.get(_THINK_CLOSE_RAW, 35)
+        self.inst_open_id = self._special_str_to_id.get("[INST]")
+        self.inst_close_id = self._special_str_to_id.get("[/INST]")
         self.tool_calls_id = self._special_str_to_id.get("[TOOL_CALLS]", 9)
         self.call_id_tok = self._special_str_to_id.get("[CALL_ID]", 33)
         self.args_id = self._special_str_to_id.get("[ARGS]", 32)
@@ -201,6 +203,18 @@ class NemoChonkTokenizer:
             "[TOOL_CALLS]": self.tool_calls_id,
             "[ARGS]": self.args_id,
         }
+
+    def template_marks(self) -> tuple[int, list[int], int] | None:
+        """User-turn marks `([INST], [], [/INST])` for server `_marks_of` and `EndAlign`."""
+        if self.inst_open_id is None or self.inst_close_id is None:
+            return None
+        if self.inst_open_id == self.inst_close_id:
+            return None
+        return (int(self.inst_open_id), [], int(self.inst_close_id))
+
+    def assistant_end_id(self) -> int:
+        """Assistant turn terminator token id (`</s>`), distinct from user-turn closer `[/INST]`."""
+        return int(self.eos_token_id)
 
     def convert_tokens_to_ids(self, tokens):
         if isinstance(tokens, str):

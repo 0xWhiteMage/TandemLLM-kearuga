@@ -126,6 +126,74 @@ def test_off_think_pair_knob_controls_synthetic_suffix():
     return "NEMOCHONK_OFF_THINK_PAIR=1 appends [34, 35]; =0 omits synthetic pair"
 
 
+def test_nemochonk_template_marks_and_side_home():
+    from engine.models.nemochonk.tokenizer import NemoChonkTokenizer
+    from server import app as A
+    from server.endalign import EndAlign
+
+    tok = NemoChonkTokenizer.__new__(NemoChonkTokenizer)
+    tok.eos_token_id = 2
+    tok.inst_open_id = 3
+    tok.inst_close_id = 4
+
+    assert tok.template_marks() == (3, [], 4)
+    assert tok.assistant_end_id() == 2
+    assert A._marks_of(tok) == (3, [], 4)
+
+    class _BadSame:
+        def template_marks(self):
+            return (3, [], 3)
+
+    assert A._marks_of(_BadSame()) is None
+
+    old_marks = A._CONV_MARKS
+    try:
+        A._CONV_MARKS = A._marks_of(tok)
+        # System prompt (100 tokens) + first user turn [INST] ... [/INST] + assistant + long shared history
+        head = [1, 17] + [50] * 98 + [18]
+        first_user = [3, 60, 61, 62, 4]
+        history = [70, 71, 2] + [80] * 10_000
+        branch_a = head + first_user + history + [90] * 8_192
+        branch_b = head + first_user + history + [91] * 8_192
+
+        assert A._first_user(branch_a) == len(head)
+        conv = A._conv_start(branch_a)
+        assert conv == len(head) + len(first_user)
+
+        # Simulate side slot 3 holding branch_a (18,300 rows) while branch_b shares 10,108 (> conv, < valid - 4096)
+        class _Res:
+            valid = len(branch_a)
+
+            def common(self, ids):
+                n = min(len(branch_a), len(ids))
+                for i in range(n):
+                    if branch_a[i] != ids[i]:
+                        return i
+                return n
+
+        class _Slot:
+            index = 3
+            max_len = 131072
+            busy = False
+            values = {"resident": _Res(), "slot_view": branch_a}
+
+        class _Pool:
+            def side(self):
+                return [_Slot()]
+
+        got = A._side_home(_Pool(), branch_b, len(branch_b) + 80, 4096, conv)
+        assert got is not None and got[0] == 3 and got[1] == len(head) + len(first_user) + len(history), got
+
+        # EndAlign binds marks=(3, [], 4) and assistant_end=2 without conflating [/INST] with assistant end
+        al = EndAlign(lambda i: {2: b"</s>", 3: b"[INST]", 4: b"[/INST]"}.get(i, b"x"))
+        A._configure_end_align(al, tok)
+        assert al.marks == (3, [], 4)
+        assert al.assistant_end == 2
+    finally:
+        A._CONV_MARKS = old_marks
+    return "NemoChonk template_marks=(3,[],4), assistant_end_id=2, and side-slot branch affinity verified"
+
+
 if __name__ == "__main__":
     from scriptmode import run
     run(globals())
