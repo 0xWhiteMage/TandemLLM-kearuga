@@ -110,47 +110,77 @@ def _out(y: torch.Tensor, out):
 
 
 # ------------------------------------------------------------------ fn_kernels
+def _row_mm(x: torch.Tensor, wd: torch.Tensor, *, bf16: bool) -> torch.Tensor:
+    """Row-local [N, K] @ [K] matvec so CPU BLAS reduction width never drifts between M=1 and M>1."""
+    xf = x.float()
+    if xf.shape[0] <= 1:
+        y = torch.mv(wd, xf[0]).unsqueeze(0)
+        return _bf(y) if bf16 else y
+    rows = [_bf(torch.mv(wd, xf[i])) if bf16 else torch.mv(wd, xf[i]) for i in range(xf.shape[0])]
+    return torch.stack(rows, dim=0)
+
+
 def gemv(x, w, out=None):
-    return _out(x.float() @ dense(w).T, out)
+    return _out(_row_mm(x, dense(w), bf16=False), out)
 
 
 def gemv_bf16(x, w, out=None):
-    return _out(_bf(x.float() @ dense(w).T), out)
+    return _out(_row_mm(x, dense(w), bf16=True), out)
 
 
 def hc_norm(x, w, group, eps, out=None):
-    v = x.float().view(x.shape[0], -1, group)
-    y = (v * torch.rsqrt((v * v).mean(-1, keepdim=True) + eps)).view(x.shape) * (1 + w.float())
-    return _out(y.to(x.dtype), out)
+    wf = 1 + w.float()
+    def _one(r: torch.Tensor) -> torch.Tensor:
+        v = r.float().view(1, -1, group)
+        y = (v * torch.rsqrt((v * v).mean(-1, keepdim=True) + eps)).view(r.shape) * wf
+        return y.to(x.dtype)
+    y = _one(x) if x.shape[0] <= 1 else torch.cat([_one(x[i:i + 1]) for i in range(x.shape[0])], dim=0)
+    return _out(y, out)
 
 
 def inject_norm(h0, out, d, R, w, hc, eps):
-    inj = 2 * torch.sigmoid(_bf(d[:, R:R + hc]).float() / hc)
-    h = _bf(h0.float() + (out.float()[:, None, :] * inj[:, :, None]).reshape(h0.shape))
+    def _one(h0i, oi, di):
+        inj = 2 * torch.sigmoid(_bf(di[:, R:R + hc]).float() / hc)
+        return _bf(h0i.float() + (oi.float()[:, None, :] * inj[:, :, None]).reshape(h0i.shape))
+    if h0.shape[0] <= 1:
+        h = _one(h0, out, d)
+    else:
+        h = torch.cat([_one(h0[i:i + 1], out[i:i + 1], d[i:i + 1]) for i in range(h0.shape[0])], dim=0)
     return h, (hc_norm(h, w, h.shape[1] // hc, eps) if w is not None else None)
 
 
 def mix_tail(u, n, hc, out=None):
-    x = _bf((torch.sigmoid(u) * n.float()).view(n.shape[0], hc, -1).mean(1))
+    def _one(ui, ni):
+        return _bf((torch.sigmoid(ui) * ni.float()).view(1, hc, -1).mean(1))
+    x = _one(u, n) if n.shape[0] <= 1 else torch.cat([_one(u[i:i + 1], n[i:i + 1]) for i in range(n.shape[0])], dim=0)
     return _out(x, out)
 
 
 def mix_up(d, n, w_up, hc, out=None):
     wu = dense(w_up)
-    a = _bf(torch.nn.functional.silu(_bf(d[:, :wu.shape[1]]).float() / hc))
-    return mix_tail(a.float() @ wu.T, n, hc, out)
+    k = wu.shape[1]
+    def _one(di, ni):
+        a = _bf(torch.nn.functional.silu(_bf(di[:, :k]).float() / hc))
+        return mix_tail(torch.mv(wu, a.float()[0]).unsqueeze(0), ni, hc)
+    y = _one(d, n) if d.shape[0] <= 1 else torch.cat([_one(d[i:i + 1], n[i:i + 1]) for i in range(d.shape[0])], dim=0)
+    return _out(y, out)
 
 
 def gated_norm(o, z, w, eps, sigmoid):
-    v = o.float()
-    v = v * torch.rsqrt((v * v).mean(-1, keepdim=True) + eps) * (1 + w.float())
-    g = torch.sigmoid(z.float()) if sigmoid else torch.nn.functional.silu(z.float())
-    return _bf(v * g)
+    wf = 1 + w.float()
+    def _one(oi, zi):
+        v = oi.float()
+        v = v * torch.rsqrt((v * v).mean(-1, keepdim=True) + eps) * wf
+        g = torch.sigmoid(zi.float()) if sigmoid else torch.nn.functional.silu(zi.float())
+        return _bf(v * g)
+    if o.shape[0] <= 1:
+        return _one(o, z)
+    return torch.cat([_one(o[i:i + 1], z[i:i + 1]) for i in range(o.shape[0])], dim=0)
 
 
 def matmul(x, w, *, out=None, **kw):
-    y = x.float() @ dense(w).T
-    return _out(y if getattr(w, "out_fp32", False) else _bf(y), out)
+    y = _row_mm(x, dense(w), bf16=not getattr(w, "out_fp32", False))
+    return _out(y, out)
 
 
 def dense_rows(x, w, out=None):

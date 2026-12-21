@@ -160,10 +160,19 @@ def test_the_mixers_forms_are_twins_and_follow_their_recurrence():
     lane = _lane(op, st, list(range(-1, 5)))
     y, g, beta = gdn_pre_reference(qkvz, st[op.conv], op.wc, lane.d["csrc"], ab, op.a_log, op.dt_bias,
                                    decay="channel", gate="bounded", lower=-5.0, beta_dtype=torch.bfloat16)
-    f, bl = ab[:, :HV * DK].view(-1, HV, DK), ab[:, HV * DK:]
-    want_g = torch.sigmoid((f + op.dt_bias.view(HV, DK)) * op.a_log.exp().view(HV, 1)) * -5.0
+    f, bl = ab[:, :HV * DK], ab[:, HV * DK:]
+    dt_b = op.dt_bias.float()
+    e_log = torch.exp(op.a_log.float()).view(HV, 1)
+    want_g = torch.stack([
+        torch.sigmoid((f[m].float() + dt_b).view(HV, DK) * e_log) * -5.0
+        for m in range(f.shape[0])
+    ])
+    want_beta = torch.stack([
+        torch.sigmoid(bl[m].float()).to(torch.bfloat16).float()
+        for m in range(bl.shape[0])
+    ])
     _same(g, want_g, "the bounded gate a key channel")
-    _same(beta, torch.sigmoid(bl).to(torch.bfloat16).float(), "beta rounded to bf16 after the sigmoid")
+    _same(beta, want_beta, "beta rounded to bf16 after the sigmoid")
     assert bool((g < 0).all() and (g > -5.0).all()), "the bounded gate lies in (lower, 0)"
     kd = HK * DK
     q, k, v = y[:, :kd].float().view(-1, HK, DK), y[:, kd:2 * kd].float().view(-1, HK, DK), \

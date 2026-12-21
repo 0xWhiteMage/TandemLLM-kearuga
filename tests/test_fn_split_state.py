@@ -805,9 +805,14 @@ def test_both_stages_start_with_the_caches_as_the_server_starts_them(monkeypatch
         assert srv.restores["hit"] == 1 and srv.co.rebuilds == 0 and fol.seats[0].key == srv.co.key
         assert os.path.isdir(os.path.join(str(tmp_path / "front"), seed.hex()[:32]))
         # a side slot with the pack's own drafter, and one without: the server's loop on slot 1
+        assert srv.fn.spec_ok, "startup self-check must succeed before side-slot drafting"
+        assert out["drafter"] is not None, "parent drafter must exist when self-check succeeds"
         e1, d1 = srv.side_slot(CAP, out["drafter"])
-        e2, _ = srv.side_slot(CAP, None)
-        assert d1 is not None and e1.heads["mtp"].graphs and e1.co.slot == 1 and e1.co.key == S.root_key(seed)
+        e2, d2 = srv.side_slot(CAP, None)
+        assert d1 is not None and d2 is None, (d1, d2)
+        assert e1.heads["mtp"].graphs, "side drafter MTP graphs should be active"
+        assert e1.co.slot == 1, e1.co.slot
+        assert e1.co.key == S.root_key(seed), (e1.co.key, S.root_key(seed))
         assert e1.fn is not srv.fn and e1.fn.W is srv.fn.W and e1.fn.draft_ids is srv.fn.draft_ids
         tokens = T._loop(e1, T.PROMPT, 12, d1)
         assert tokens == T._loop(SV.FlashNextServing(eng, CAP), T.PROMPT, 12), "slot 1 with its drafter"
