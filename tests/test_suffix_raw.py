@@ -49,12 +49,14 @@ def test_write_restores_the_old_rule():
 
 @contextlib.contextmanager
 def _store():
+    import types
     from engine.cache import PersistentSuffixStore
     saved = {k: app.STATE.get(k) for k in ("suffix_store", "suffix_scope", "engine", "drafter")}
     try:
         with tempfile.TemporaryDirectory() as root:
             st = PersistentSuffixStore(os.path.join(root, "suffix"), tokenizer_sha="t" * 64).open()
-            app.STATE.update(suffix_store=st, suffix_scope="all", engine=None, drafter=None)
+            stub = types.SimpleNamespace(cfg=types.SimpleNamespace(vocab_size=256))
+            app.STATE.update(suffix_store=st, suffix_scope="all", engine=stub, drafter=None)
             yield st
     finally:
         app.STATE.update(saved)
@@ -76,6 +78,18 @@ def test_any_other_turn_is_learned():
         before = _n(store)
         app._remember([5, 6, 7, 8], [9, 10, 11], None, cold=True)
         assert _n(store) > before
+
+
+def test_multimedia_and_oov_prompt_ids_are_filtered():
+    import types
+    with _store() as store:
+        before = _n(store)
+        mm = types.SimpleNamespace(placeholder=99, tower=None)
+        app._remember([5, 99, 300, -1, 6], [9, 10, 11], mm, cold=True)
+        after_mm = _n(store)
+        assert after_mm > before
+        app._remember([7, 9999, 8], [12, 13], None, cold=True)
+        assert _n(store) > after_mm
 
 
 if __name__ == "__main__":

@@ -176,11 +176,56 @@ class Whole:
         self.ad.commit(list(path))
 
 
+class _ReadyFollower(S.Follower):
+    """Follower subclass that signals per-epoch readiness immediately after `_empty()` initializes seat 0."""
+
+    def __init__(self, adapter, *, idle_deadline: float = 3.0, pre_empty_delay: float = 0.0):
+        super().__init__(adapter, idle_deadline=idle_deadline)
+        self._ready_cond = threading.Condition()
+        self._ready_epochs: set[int] = set()
+        self._serving_epoch: int | None = None
+        self._pre_empty_delay = pre_empty_delay
+        self._error: BaseException | None = None
+
+    def _empty(self) -> None:
+        if self._pre_empty_delay > 0:
+            time.sleep(self._pre_empty_delay)
+        super()._empty()
+        if self._serving_epoch is not None:
+            with self._ready_cond:
+                self._ready_epochs.add(self._serving_epoch)
+                self._ready_cond.notify_all()
+
+    def serve(self, link) -> str:
+        self._serving_epoch = int(link.epoch)
+        try:
+            return super().serve(link)
+        finally:
+            self._serving_epoch = None
+
+    def note_error(self, exc: BaseException) -> None:
+        with self._ready_cond:
+            self._error = exc
+            self._ready_cond.notify_all()
+
+    def wait_ready(self, epoch: int, timeout: float = 10.0) -> None:
+        end = time.monotonic() + timeout
+        with self._ready_cond:
+            while epoch not in self._ready_epochs:
+                if self._error is not None:
+                    raise RuntimeError(f"follower failed before epoch {epoch} became ready") from self._error
+                rem = end - time.monotonic()
+                if rem <= 0:
+                    raise TimeoutError(f"follower did not initialize seat 0 for epoch {epoch} within {timeout:.1f}s")
+                self._ready_cond.wait(timeout=rem)
+
+
 class Pair:
     """A front (a follower thread) and a tail's coordinator over loopback."""
 
-    def __init__(self, k: int = 2, slots: int = 1, seed: bytes = b""):
+    def __init__(self, k: int = 2, slots: int = 1, seed: bytes = b"", pre_empty_delay: float = 0.0):
         self.k, self.slots, self.seed = k, slots, seed
+        self.pre_empty_delay = pre_empty_delay
         self.key = secrets.token_bytes(32)
         self.block = {"identity": 1, "code": "c0de", "weights": "w8", "family": "toy", "layers": 4}
         self.tail = Toy(k, 4, slots)
@@ -194,7 +239,7 @@ class Pair:
         """A front process's start: empty, nothing kept."""
         self.front = Toy(0, self.k, self.slots)
         self.front.seed = self.seed
-        self.follower = S.Follower(self.front, idle_deadline=3.0)
+        self.follower = _ReadyFollower(self.front, idle_deadline=3.0, pre_empty_delay=self.pre_empty_delay)
         self.listener = L.Listener("127.0.0.1:0")
         fol, lis = self.follower, self.listener
 
@@ -205,8 +250,9 @@ class Pair:
         def serve():
             try:
                 fol.run(connect)
-            except Exception:                              # noqa: BLE001  (the listener closed)
-                pass
+            except Exception as exc:                       # noqa: BLE001  (the listener closed)
+                if getattr(lis, "_sock", None) is not None and lis._sock.fileno() >= 0:
+                    fol.note_error(exc)
         t = threading.Thread(target=serve, daemon=True)
         t.start()
         self.threads.append((t, lis))
@@ -223,6 +269,11 @@ class Pair:
                     raise
                 time.sleep(0.05)
         self.co.attach(link)
+        try:
+            self.follower.wait_ready(int(link.epoch), timeout=10.0)
+        except Exception:
+            self.close()
+            raise
         return link
 
     def cut(self) -> None:
@@ -235,8 +286,9 @@ class Pair:
     def close(self) -> None:
         if self.co.link is not None:
             self.co.link.close()
-        for _, lis in self.threads:
+        for t, lis in self.threads:
             lis.close()
+            t.join(timeout=2.0)
 
 
 def play(m) -> list:
@@ -626,6 +678,21 @@ def test_the_coordinator_keeps_a_bounded_log_of_keys():
         S.MARKS = cap
         x.close()
     return "7 keys under a cap of 4: the 3 oldest dropped on both stages"
+
+
+def test_follower_seat_is_ready_across_delayed_start_and_reconnects():
+    """ENG-687: Pair.connect() waits on the current epoch's seat-0 initialization, even when the follower lags."""
+    for i in range(100):
+        x = Pair(pre_empty_delay=0.002 if i < 10 else 0.0)
+        try:
+            assert 0 in x.follower.seats and x.follower.seats[0].key == x.co.key == S.root_key()
+            if i % 10 == 0:
+                x.cut()
+                x.connect()
+                assert 0 in x.follower.seats and x.follower.seats[0].key == x.co.key == S.root_key()
+        finally:
+            x.close()
+    return "100 delayed starts and 10 reconnects: seat 0 always ready for the new epoch"
 
 
 if __name__ == "__main__":
