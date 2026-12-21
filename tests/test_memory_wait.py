@@ -134,7 +134,7 @@ def _admit(app, b, cid: str, n, home: int = 0, max_new: int = 8192, slot=None, l
     """`_par_admit` of a prompt (`n` tokens, or its ids) on slot 0 or `slot`, its wait bounded at `limit_s` on the
     test's clock: (admitted, its record, the engine log's lines). `home_rows`: priced on the rows, where the server
     has that (`_slot_share`'s answer for a regenerate or an edit). `more`: `served` (the ids the prefill reads),
-    `home_ask`, `undecided`, each where the server has it; without them the client's tokens are priced."""
+    `undecided`, each where the server has it; without them the client's tokens are priced."""
     import torch
     from server.api import usage
     rec = usage.RequestRecord(f"chatcmpl-{cid}", "chat", True)
@@ -169,7 +169,7 @@ def _slot0(view_end: int = N - FWD):
     (all of them up to `view_end`, then its generation prompt's four tokens) and the rows in place."""
     ids = [1] * N
     view = ids[:view_end] + [2] * 4
-    res = _HomeRes(view_end + 31)
+    res = _HomeRes(view_end + 31, resume=view_end)
     return ids, dict(resident=res, slot0_view=view, engine=_engine(res.valid))
 
 
@@ -221,7 +221,7 @@ def _priced(app, b, cid: str, ids: list, conv: int = 5_000, served=None, notes=(
     home = app._slot_share(why, None) if hasattr(app, "_slot_share") else 0
     if served is not None and hasattr(app, "_served_share"):
         home = app._served_share(home, notes)
-    ok, rec, log = _admit(app, b, cid, ids, home=home, home_rows=bool(why.get("home_rows")), home_ask=bool(home),
+    ok, rec, log = _admit(app, b, cid, ids, home=home, home_rows=bool(why.get("home_rows")),
                           served=served, **kw)
     ws = b.adm.held[cid] - b.adm.kv[cid][0] if cid in b.adm.held else None
     return ok, rec, ws, log
@@ -938,7 +938,7 @@ def test_a_prefill_asks_before_its_first_forward_and_gives_way_when_its_rows_are
 
 def test_a_lane_short_at_its_first_forward_gives_way_and_is_admitted_on_what_it_reads():
     """The backstop through the lane (`_recomputing`): a streamed turn admitted at 1 row at 8 GiB free finds 4,197
-    rows to forward. It gives its pages back before the forward, waits in the admission's line priced on what it
+    rows to forward. It keeps the surviving checkpoint, waits in the admission's line priced on what it
     now reads, and answers once the memory is there. Not streamed and alone, the refusal stands (`memory_full`)."""
     app = _app()
     import torch
@@ -960,7 +960,11 @@ def test_a_lane_short_at_its_first_forward_gives_way_and_is_admitted_on_what_it_
                 yield from range(1, left + 1)
             with _box(app, 8.0, in_flight_gib=0, clock=time, **dict(st, queue_timeout=20.0)) as b:
                 app.STATE["pool"] = b.pool
-                ok, rec0, _ = _admit(app, b, "lane", list(view), home=n, stream=stream)
+                # Lose the best checkpoint between admission and prefill. A routing match
+                # alone cannot force an artificially cheap admission any more.
+                from unittest.mock import patch
+                with patch.object(res, "resume_estimate", return_value=(n - 1, "end")):
+                    ok, rec0, _ = _admit(app, b, "lane", list(view), home=n, stream=stream)
                 assert ok is True and rec0.ws_rows == 1, vars(rec0)
                 timer = threading.Timer(1.0, lambda: b.box.__setitem__("avail", 40 * GiB))
                 timer.start()
@@ -977,9 +981,9 @@ def test_a_lane_short_at_its_first_forward_gives_way_and_is_admitted_on_what_it_
                 assert app.memory_full_error(err)["code"] == "memory_full"
                 continue
             assert err is None and got == list(range(1, 9)), (err, got, log)
-            assert starts == [LINE, 0] and rec.gave_way == 1, (starts, log)
+            assert starts == [LINE, LINE] and rec.gave_way == 1, (starts, log)
             assert "it gives way before its first forward" in log and "gives way after 0 tokens" in log, log
-            assert rec.ws_rows == n and took >= 0.9, (rec.ws_rows, took)
+            assert rec.ws_rows == n - LINE and took >= 0.9, (rec.ws_rows, took)
             said = f"gave way before its forward, admitted again on {rec.ws_rows:,} rows after {took:.1f} s"
     finally:
         app.KV_GIVE_WAY_BACKOFF_S = was

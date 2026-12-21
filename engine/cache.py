@@ -4088,7 +4088,10 @@ def _prefill(eng, drafter, ids, device, *, store, chunk, conv_id, checkpoint, re
                 # bit for bit, every EXL3 slab decoded once a window instead of once a chunk. The
                 # chunk loop below then runs for each chunk in order with the engine put back at
                 # that chunk's line, so every anchor, snapshot and drafter sync is the one a
-                # chunk-major prefill takes.
+                # chunk-major prefill takes. A refused first forward must leave no
+                # window buffers or live layer callback behind while admission waits.
+                if FIRST_FORWARD is not None and i == start:
+                    FIRST_FORWARD(eng, None, i, False)     # SPD-245: a window is no joint forward's
                 bufs = None
                 if lines:
                     bufs = [state_empty(eng) for _ in plan]
@@ -4104,8 +4107,6 @@ def _prefill(eng, drafter, ids, device, *, store, chunk, conv_id, checkpoint, re
                         "t0": time.perf_counter(), "layers": [],
                         "n": int(getattr(getattr(eng, "cfg", None), "num_hidden_layers", 0) or 0)}
                     LAYER.mark = _layer_marks(live, device)
-                if FIRST_FORWARD is not None and i == start:
-                    FIRST_FORWARD(eng, None, i, False)     # SPD-245: a window is no joint forward's
                 try:
                     logits, hid, taps = eng.prefill_window(toks, [a for a, _ in plan], bufs)
                 finally:

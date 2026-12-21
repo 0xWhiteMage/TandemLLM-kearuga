@@ -1076,15 +1076,29 @@ def test_srv787_the_caches_growth_is_what_the_policy_still_admits():
 
 
 class _HomeRes:
-    """A side slot's resident prefix holding `valid` rows of the conversation, with no end anchor or anchor the
-    client's tokens reach (live: they part from the rows at the first router note the prefill puts back)."""
+    """The client copy parts at a hidden note. Only replay reaches the saved end.
+    A routing match by itself cannot prove these rows are resumable."""
 
-    def __init__(self, valid):
-        self.valid, self.end, self.end_hold, self.asked = valid, None, False, 0
+    def __init__(self, valid, resume=None):
+        self.valid, self.end_hold, self.asked = valid, False, 0
+        self.end = {"at": valid if resume is None else resume} if valid else None
+        self.served = None
+
+    def common(self, keys):
+        return self.valid if keys is self.served else 0
+
+    def end_offer(self, c, max_len, mm_ok=False):
+        at = self.end["at"] if self.end else 0
+        return at if at <= min(c, max_len) else 0
+
+    def replay(self, keys):
+        self.served = list(keys)
+        return self.served, []
 
     def resume_estimate(self, keys, n, mm_ok=False):
         self.asked += 1
-        return 0, None
+        at = self.end_offer(self.common(keys), n - 1)
+        return (at, "end") if at else (0, None)
 
 
 class _FNMem(_Mem):
@@ -1186,6 +1200,7 @@ def test_srv787_a_turn_whose_rows_come_back_from_the_nvme_is_charged_the_rows_pa
     # at home with more rows in place than the entry serves: the rows in place count
     r = res_with(("entry", 50_000, 0))
     r.valid = 120_000
+    r.end = {"at": r.valid}
     rec, _, _ = _home_admit(app, r, n, home=120_000)
     assert rec.ws_rows == n - 120_000 and rec.ws_kind == "home", vars(rec)
     return f"217 rows charged {held / GiB:.2f} GiB cold; with the entry {mem.model(n, 217, line=False) / GiB:.2f}"

@@ -1100,7 +1100,7 @@ def _served_rows(res, ids: list) -> list:
 
 
 def _rows_forward(res, keys: list, mm_ok: bool, seen: dict) -> int | None:
-    """SRV-801: the rows a prefill of the client's copy `keys` forwards on slot 0, by the rows' own answer: the copy
+    """SRV-801: the rows a prefill of the client's copy `keys` forwards on its slot, by the rows' own answer: the copy
     as the replay serves it (`_served_rows`), then where the prefill resumes in place (`ResidentPrefix.
     resume_estimate`, the calls `_prefill` makes). `seen` keeps the served copy while the end anchor and the rows
     are the same (a price is asked again at every pass of a wait). None when the rows cannot be asked.
@@ -2236,6 +2236,7 @@ def _forward_backstop(start: int):
     print(f"{said}, not there ({why}); it gives way before its first forward", flush=True)
     err = ForwardShort(f"the prefill forwards {fwd:,} rows, more than it was admitted for, and their memory "
                        f"is not there: {why}")
+    err.start = int(start)
     err.fwd = int(fwd)
     err.ws = int(ws)
     return err
@@ -10256,7 +10257,7 @@ class Handler(BaseHTTPRequestHandler):
                    stream: bool = False, rows: int | None = None, respond: bool = True,
                    cold: bool = False, home: int = 0, priority: int = 1, hold_s: float = 0.0,
                    limit_s: float | None = None, deadline=None, wait_long: bool = False,
-                   home_rows: bool = False, home_ask: bool = False, served: list | None = None,
+                   home_rows: bool = False, served: list | None = None,
                    undecided: int = 0, min_fwd: int = 0, skip_spill: bool = False,
                    extra_prefill: int = 0) -> bool:
         """Parallel requests: one memory policy for every prefill, slot 0's and a side slot's alike
@@ -10329,10 +10330,10 @@ class Handler(BaseHTTPRequestHandler):
         streamed one (`_wait_for_memory`): its bound is `MEM_WAIT_S`, not `--queue-timeout`.
 
         SRV-801: `served`, the ids the prefill reads (`_plan_served`: the prompt with the server's notes), priced
-        in place of the client's; `home` is then a share of those. `home_ask`: a share on slot 0 is held against
-        the rows' own answer (`_rows_forward`), the next turn's too; `home_rows`, a regenerate or an edit, has no
-        share when the rows cannot be asked. `undecided`: rows of notes the server decides after the admission,
-        forwarded on top. The pages are counted on the client's tokens as before: `PLAN_MARGIN` is the notes'."""
+        in place of the client's. A routing match (`home`) can prompt a replay check on any slot, but only
+        a resumable checkpoint counts for text. For images the keys come later. `home_rows` marks a
+        regenerate or edit which cannot use the image share. `undecided`: rows of notes the server decides
+        after the admission, forwarded on top. The pages are counted on the client's tokens as before: `PLAN_MARGIN` is the notes'."""
         self._mem_wait = False
         self._mem_refusal = self._mem_refused = None
         adm = pool.admission
@@ -10364,30 +10365,25 @@ class Handler(BaseHTTPRequestHandler):
                            else res_.resume_estimate(keys, n, mm_ok))
             n_p = n                           # SRV-801: the rows served, the end anchor's replay in them
             if home and not full and not cold and res_ is not None:
-                # SRV-787: its home slot's rows, read again at every pass (a reclaim empties them)
-                held, at = min(int(home), int(getattr(res_, "valid", 0) or 0)), "home"
-                if (home_rows or home_ask) and held > int(start):
-                    # SRV-801: a regenerate or an edit shares slot 0's view, the client's copy of the last prompt,
-                    # further than it shares the rows, which hold the served prompt (the spans the server put
-                    # there): its prefill resumes at the last anchor below the place the rows part. Priced on the
-                    # view, a regenerate was charged 1 row (0.79 GiB) and forwarded 4,197. The rows are asked as
-                    # the prefill asks them; with images the keys are not the rows' and the share is not taken
-                    # The next turn is asked too (`home_ask`): it resumes at the end anchor, or at the last line
-                    # below it when that anchor is gone, and keeps its share where the rows cannot be asked
-                    fwd_r = None if rows is not None else _rows_forward(res_, keys, mm_ok, served_)
-                    if fwd_r is None:
-                        held = 0 if home_rows else held
-                    else:
+                # A routing match can extend past the last usable checkpoint. In particular a
+                # grid-only slot shared 362,482 tokens but could resume only at 360,448. Keep
+                # resume_estimate's answer, including zero, unless replay proves a later start.
+                # Ask again on every pass: a gate or another lane can shed an anchor as we wait.
+                held = min(int(home), int(getattr(res_, "valid", 0) or 0))
+                if held > start and rows is None and res_.end is not None:
+                    fwd_r = _rows_forward(res_, keys, mm_ok, served_)
+                    if fwd_r is not None:
                         n_p = max(n, int(served_.get("n") or 0))
-                        # The rows' answer above the share too: the view is the last prompt, so a next turn's
-                        # share ends in its generation prompt, and its prefill resumes at the end anchor, past
-                        # the answer. A copy without the answer's reasoning parts from the rows there, so the
-                        # plain estimate stays below the share; priced at the share, every such turn was charged
-                        # the copy's empty think block and its answer again (1,002 rows for 998 forwarded)
-                        if n - fwd_r != held:
-                            held, at = max(0, n - fwd_r), "rows"
-                if held > int(start):
-                    start, kind = held, at
+                        # Replay includes hidden spans. Express the remaining work in the
+                        # client's coordinates, but price the workspace at the served length.
+                        if n - fwd_r > start:
+                            start = n - fwd_r
+                            kind = "home" if start == held else "rows"
+                elif (held > start and rows is not None and not home_rows
+                      and not getattr(res_, "grid_only", False)):
+                    # The image placeholders are not the expanded keys. Preserve the existing
+                    # estimate for a continuation on families that can resume off-grid.
+                    start, kind = held, "home"
             res_start = int(start)
             if not full and not cold and not skip_spill and res_ is not None and int(start) < n - 1:
                 # a conversation the pool's reclaim wrote to the NVMe is read back in place before its prefill
@@ -10504,6 +10500,17 @@ class Handler(BaseHTTPRequestHandler):
             return adm.reserve(cid, est["ws_r1"] + kv, kv=kv, owner=owner, over_peak=bool(est.get("over_peak")),
                                rows=n, kv_prompt=kv_prompt, fwd=est["fwd"], **kw)
 
+        def reserve_again() -> tuple[bool, dict]:
+            # Reclaim can discard the very checkpoint used by the preceding check.
+            # Re-price even on the last attempt at the wait deadline.
+            nonlocal gate_again
+            if price() > est.get("gated", n):
+                refusal = gate()
+                if refusal is not None:
+                    gate_again = True
+                    return False, refusal
+            return reserve()
+
         def check_now() -> tuple[bool, dict]:
             kv, kv_prompt = _kv_need()
             kw = {"extra_prefill": extra_pf} if extra_pf else {}
@@ -10587,7 +10594,7 @@ class Handler(BaseHTTPRequestHandler):
             if got:
                 # SRV-307: the pages idle conversations keep come back before anyone waits
                 freed += got
-                ok, d = reserve()
+                ok, d = reserve_again()
             if ok:
                 return True
         i = _par_index()
@@ -10759,7 +10766,9 @@ class Handler(BaseHTTPRequestHandler):
                 got = reclaim_idle(d) if not ok else 0
                 if got:
                     freed += got
-                    ok, d = reserve()
+                    ok, d = reserve_again()
+                    if gate_again:
+                        continue
                 if ok:
                     return admitted()
                 # still short with the idle memory back: what its own slot holds (its graphs, the idle joint
@@ -10767,10 +10776,9 @@ class Handler(BaseHTTPRequestHandler):
                 got = self_reclaim(d)
                 if got:
                     freed += got
-                    if gated and price() > est.get("gated", n):
-                        gate_again = True       # its rows went: the memory gate on what it forwards now
+                    ok, d = reserve_again()
+                    if gate_again:
                         continue
-                    ok, d = reserve()
                     if ok:
                         return admitted()
                 # still short: the waiters behind it hold their slots' graphs and pages while nothing runs (two
@@ -10781,7 +10789,7 @@ class Handler(BaseHTTPRequestHandler):
             if not gate_again and not STATE.get("draining"):
                 # SRV-797: at its bound, one check more: a request memory is there for is admitted, not refused
                 # (a lane's backoff, or a turn behind others in the line, can run to the bound with memory free)
-                ok, d = reserve()
+                ok, d = reserve_again()
                 if ok:
                     return admitted()
         finally:
@@ -10876,7 +10884,14 @@ class Handler(BaseHTTPRequestHandler):
                 alone_now = pool.running() <= 1
                 gen.close()
                 gave += 1
-                freed = _kv_give_back_own()
+                # A workspace correction happens before a single row is forwarded. Releasing
+                # the matched KV here would buy no headroom on retry: the same pages must be
+                # committed again, plus the workspace of a cold prefill if spill is unavailable.
+                # Release the reservation below and let the normal admission queue reclaim or
+                # yield pages if needed. Actual pool refusals still give back their pages.
+                keep_prefix = (isinstance(exc, ForwardShort) and not produced
+                               and getattr(exc, "start", 0) > 0)
+                freed = 0 if keep_prefix else _kv_give_back_own()
                 if wrote_now > 0:
                     min_fwd, skip_spill = 0, False
                     if wrote_now >= KV_GIVE_WAY_PROGRESS:
@@ -10934,8 +10949,7 @@ class Handler(BaseHTTPRequestHandler):
                                      deadline=deadline, rows=rows_of(int(cur.numel())) if rows_of else None,
                                      cold=bool(admit.get("cold")), home=int(admit.get("home") or 0),
                                      priority=int(admit.get("priority", 1)), wait_long=long,
-                                     home_rows=bool(admit.get("home_rows")),
-                                     home_ask=bool(admit.get("home_ask")), **retry_kw)
+                                     home_rows=bool(admit.get("home_rows")), **retry_kw)
                 waited += time.monotonic() - t_w
                 if not ok:
                     st["gave_up"] += 1
@@ -10949,8 +10963,9 @@ class Handler(BaseHTTPRequestHandler):
                     _keep_think(think)
                     _keep_pen(pen)
                 st["resumed"] += 1
-                print(f"[kv-pool] {cid} goes on: reads its {int(cur.numel()):,} tokens again",
-                      flush=True)
+                estimate = getattr(rec, "ws_rows", None)
+                detail = f", {estimate:,} rows reserved for prefill" if estimate is not None else ""
+                print(f"[kv-pool] {cid} goes on: {int(cur.numel()):,} tokens{detail}", flush=True)
 
     def _prefill_watch(self, stream: bool, rec=None):
         """`on_prefill` for this request. After every prefill chunk: raise `ClientGone` if
@@ -12490,10 +12505,7 @@ class Handler(BaseHTTPRequestHandler):
             admit_kw = {"rows_of": (lambda n: _mm_rows(n, images)) if images else None, "cold": cold,
                         "home": _slot_share(par_why, side) if par is not None else 0,
                         "priority": _priority_of(body), "wait_long": _wait_for_memory(body, self.headers)}
-            # SRV-801: a share on slot 0 is held against the rows, not the view alone; a regenerate or an edit
-            # has none when the rows cannot be asked
-            admit_kw["home_ask"] = bool(side is None and admit_kw["home"])
-            admit_kw["home_rows"] = bool(admit_kw["home_ask"] and par_why.get("home_rows"))
+            admit_kw["home_rows"] = bool(admit_kw["home"] and par_why.get("home_rows"))
             # SRV-801: the price is the served prompt's, the one the prefill reads (the plan's notes in it)
             adm_ids, adm_notes, adm_more = (_plan_served(plan, prompt, in_think)
                                             if par is not None and not micro else (None, (), 0))
@@ -12504,7 +12516,7 @@ class Handler(BaseHTTPRequestHandler):
                     rows=admit_kw["rows_of"](int(prompt.numel())) if images else None, cold=cold,
                     home=admit_kw["home"], priority=admit_kw["priority"], deadline=deadline,
                     wait_long=admit_kw["wait_long"], home_rows=admit_kw["home_rows"],
-                    home_ask=admit_kw["home_ask"], served=adm_ids, undecided=adm_more):
+                    served=adm_ids, undecided=adm_more):
                 return
             clean_ids = None
             plan_hidden = 0                        # SRV-165: the router's tokens in the prompt

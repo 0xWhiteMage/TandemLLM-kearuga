@@ -541,7 +541,9 @@ class Admission:
                 was = self.fwd.get(key)
                 if was is not None:
                     self.fwd[key] = max(int(was), int(rows))
-                have = int(self.held[key]) - int(self.kv.get(key, (0,))[0])
+                # The window grant is in addition to the base workspace. It may
+                # have run before the first forward and cannot cover a shortfall.
+                have = int(self.held[key]) - int(self.kv.get(key, (0,))[0]) - int(self.win.get(key, 0))
                 n, fwd, over = int(self.rows[key]), self.fwd.get(key), key in self.over
             more = 0 if ws is None else int(ws) - have
             if more <= 0:
