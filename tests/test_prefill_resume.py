@@ -183,6 +183,38 @@ def test_reclaim_rechecks_the_checkpoint_before_reserving():
         assert not s.adm.stats.get("raised")
 
 
+def test_unreadable_disk_entry_cannot_cost_the_resident_prefix(monkeypatch):
+    # A disk entry can disappear between candidate() and maybe_restore(). On
+    # this turn its optimistic 4,348 rows fit, but the resident 8,444 do not.
+    with _slot(1, 368892, 362482, [360448]) as s:
+        from unittest.mock import Mock
+        disk = types.SimpleNamespace(min_tokens=16384, candidate=Mock(return_value=("disk", 364544)),
+                                     maybe_restore=Mock(return_value=None), current=Mock(return_value=None),
+                                     save_resident=Mock(return_value=None))
+        s.res.spiller = disk
+        assert s.admit(stream=True) and s.rec.ws_rows == 4348
+        s.box["avail"] = 10 * GiB + s.mem.workspace_rows(s.n, 7000)
+        monkeypatch.setattr(app, "KV_GIVE_WAY_BACKOFF_S", (0.01, 0.02))
+        monkeypatch.setattr(app, "MEM_WAIT_S", 3)
+        disk.candidate.reset_mock()
+
+        def reclaim(want, owner):
+            s.box["avail"] += GiB
+            return GiB
+
+        def make(cur, left):
+            assert s.prefill()[1:] == (360448, 8444)
+            yield from range(left)
+
+        s.kp.add_reclaimer("idle_side", reclaim)
+        out = list(s.h._recomputing(s.pool, s.rec.request_id, s.rec, True, s.prompt, 3, None,
+                                    make, admit={"home": s.home}))
+        assert out == [0, 1, 2] and s.rec.gave_way == 1
+        assert disk.maybe_restore.called and not disk.candidate.called
+        assert not disk.save_resident.called and not s.pages.trims
+        assert s.calls[0] == 360448 and s.rec.ws_rows == 8444
+
+
 def test_a_side_slot_can_replay_hidden_spans_but_cannot_trust_a_stale_route():
     with _slot(5, 12000, 11500, [8192], grid_only=False) as s:
         # The saved end includes 100 hidden tokens. The client's prompt omits them.
