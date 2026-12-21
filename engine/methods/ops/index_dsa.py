@@ -57,7 +57,8 @@ class IndexDSA(Op):
         if rows <= 32768:
             b = ((rows + 4095) // 4096) * 4096
         else:
-            b = 1 << (rows - 1).bit_length()
+            from tools.k_dsa import long_key_bucket
+            b = long_key_bucket(rows)
         return min(int(cap), b) if cap > 0 else b
 
     def weights(self) -> dict:

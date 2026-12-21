@@ -416,6 +416,13 @@ def test_eng411_no_model_adopts_a_0_15_0_file():
     out = [_adopts_none(n, REGISTRY[n].manifest_of(), [FP4_0150[n]]) for n in sorted(FP4_0150)]
     return "; ".join(out)
 
+def test_fixed_mtp_and_dsa_keep_prior_nemochonk_rows():
+    from engine.models import REGISTRY
+    manifest = REGISTRY["nemochonk"].manifest_of()
+    previous = "8cc41a2f8e81d19ab07df2449e1d02b6c150d80e7a64e859feb12b5d47999188"
+    assert previous in _variants(manifest)
+
+
 if __name__ == "__main__":
     fails = 0
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]

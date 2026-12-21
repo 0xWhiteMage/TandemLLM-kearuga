@@ -1031,6 +1031,53 @@ def test_exl3_relu2_groups_fast_parity_and_cuda_graph(E=None, M=None, S=None, gr
     assert torch.equal(out_buf.view(torch.int32), ref2.view(torch.int32))
 
 
+def test_long_key_buckets_cover_visible_rows_without_power_of_two_padding():
+    from engine.methods.sequential_mtp import _bucket_of
+    op = object.__new__(IndexDSA)
+    op.topk = 2048
+    for rows, expected in ((2048, 0), (32769, 65536), (131073, 196608),
+                           (262144, 262144), (262145, 327680), (386000, 393216),
+                           (429000, 458752), (524289, 589824), (1048576, 1048576)):
+        assert op.ctx_class(rows, 1048576) == expected
+        assert _bucket_of(rows, 2048) == expected
+    assert op.ctx_class(262145, 270000) == 270000
+
+
+def test_fused_dsa_long_context_ties_negative_scores_and_replay():
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required for fused DSA ranks")
+    from tools.k_dsa import _deterministic_topk_positions
+    dev = "cuda"
+    n, bucket, k = 262145, 327680, 2048
+    keys = torch.zeros(n, 128, dtype=torch.uint8, device=dev)
+    keys[:, 0] = 56  # FP8 e4m3fn 1.0
+    q = torch.zeros(3, 4, 128, dtype=torch.uint8, device=dev)
+    q[:, 0, 0] = 56
+    w = torch.zeros(3, 4, device=dev)
+    w[:, 0] = torch.tensor([1., -1., 0.], device=dev)
+    scale = (torch.arange(n, device=dev) % 17 + 1).float()
+    ctl = torch.tensor([[n, n]] * 3, dtype=torch.int32, device=dev)
+
+    def select():
+        return dsa_select_rows(q, w, keys, scale, ctl, None, k, k_bucket=bucket)
+
+    def check(actual):
+        _, expected = _deterministic_topk_positions(w[:, :1] * scale, k)
+        assert torch.equal(actual, expected.int())
+
+    check(select())
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        out = select()
+    scale[-1] = 64
+    graph.replay()
+    check(out)
+    ctl[:, 0:2] = 3
+    graph.replay()
+    assert out[:, :3].tolist() == [[0, 1, 2]] * 3
+    assert (out[:, 3:] == -1).all()
+
+
 if __name__ == "__main__":
     from scriptmode import run
     run(globals())

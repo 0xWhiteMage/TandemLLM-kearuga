@@ -980,21 +980,31 @@ class Turn:
                 self._grant = self._behind()
                 self._cv.notify_all()
 
-    def pause(self, who) -> bool:
-        """Offer the turn back before a unit of work; True if it was handed over (and is back)."""
+    def pause(self, who, *, runner_only: bool = False) -> bool:
+        """Offer the turn back, returning True after a handoff and reacquisition.
+
+        Inside a prompt pass only the decode runner may interrupt. Its virtual
+        time can be far ahead of a newly admitted slot, so use elapsed time
+        since the last grant there. Normal chunk boundaries remain fair.
+        """
         with self._cv:
             if self._owner != who:
                 return False
-            self._charge(self.clock())
-            nxt = self._behind()
-            if nxt is None or self._v.get(nxt, 0.0) + self.quantum >= self._v[who]:
-                return False
+            now = self.clock()
+            if runner_only:
+                if "runner" not in self._waiting or now - self._mark < self.quantum:
+                    return False
+            else:
+                self._charge(now)
+                nxt = self._behind()
+                if nxt is None or self._v.get(nxt, 0.0) + self.quantum >= self._v[who]:
+                    return False
         if self.settle is not None:
             self.settle()
         with self._cv:
             self._charge(self.clock())
-            nxt = self._behind()
-            if nxt is None:
+            nxt = "runner" if runner_only else self._behind()
+            if nxt is None or nxt not in self._waiting:
                 return False
             self.stats["handoffs"] += 1
             self._owner = None

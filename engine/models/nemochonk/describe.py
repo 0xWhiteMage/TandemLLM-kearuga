@@ -478,6 +478,14 @@ def _parse_widths() -> dict[int, int]:
     return widths
 
 
+def _fixed_mtp_only(drafter, lanes: int) -> bool:
+    """Lookup remains necessary if even one reachable lane count uses the adaptive cut."""
+    head = getattr(drafter, "head", None)
+    width = getattr(head, "fixed_width", None)
+    return bool(getattr(head, "depth", 0) and callable(width) and lanes > 0
+                and all(width(e) is not None for e in range(1, lanes + 1)))
+
+
 def serve(a, ctx) -> dict:
     grid = _anchor_grid()
     fam = (
@@ -496,6 +504,8 @@ def serve(a, ctx) -> dict:
     min_chunk = _window_min_chunk()
     if eng is not None:
         eng.lane_plain = lane_plain_on
+        eng.prefill_site_yield = True
+        eng.long_prefix_wait = True
         eng._WINDOW_MIN_CHUNK = min_chunk
         orig_side_slot = eng.side_slot
 
@@ -526,6 +536,14 @@ def serve(a, ctx) -> dict:
         mtp_head = getattr(eng, "heads", {}).get("mtp") if eng is not None else None
         if mtp_head is not None and hasattr(mtp_head, "capture_all"):
             mtp_head.capture_all()
+        drafter = out.get("drafter")
+        if _fixed_mtp_only(drafter, int(getattr(a, "parallel", 1))):
+            # Side slots clone slot zero's ngram only when it exists. Fixed-width trees
+            # never consult it, so do not retain seven position indexes per prompt.
+            drafter.ngram = None
+            drafter.lookup_disabled = True
+            out["serving"]["weights_info"]["drafters"] = "mtp"
+            out["describe"] = out["describe"].replace("lookup + StairCut", "fixed-width MTP")
     # Default recommended Mistral 5 sampling when generation_config.json is absent (`T=1.0, top_p=1.0, min_p=0.005`)
     out["serving"]["card_sampling"] = {
         "temperature": 1.0,

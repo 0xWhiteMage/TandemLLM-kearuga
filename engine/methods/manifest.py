@@ -230,7 +230,23 @@ SAME_ROWS = {("engine/loader.py", "823f9dd4c230ec45d133b52e0a5edc0343098184526d9
              # SPD-363: optional grid filter in Entry.offer (engine/spill.py); selects matching anchors only, stored
              # rows read and written are identical
              ("engine/spill.py", "5903c761eb3ae0beae54f9647dec401f5a205986a2afc3924d9960962889120d"):
-             "9e3cd7229aa7d241ce50530082656d84a89088cc2575591195dfdc0dd14f7236"}
+             "9e3cd7229aa7d241ce50530082656d84a89088cc2575591195dfdc0dd14f7236",
+             # SRV-801 moved the admission check before window buffer allocation, leaving the forward unchanged.
+             # The serving hook only hands off between sites. Fixed MTP already ignored lookup.
+             # DSA uses the same FP32 bits and positional tie break with less padding. Verified
+             # 84 exact GPU selections against the prior scorer, including trees and long contexts.
+             ("engine/cache.py", "018ab3dc8b9414547ebff7e18e01128084a934bc4ff2b77eb6c56686adefedb9"):
+             "b6d30d155f5b79d6e440e9aac934d6ba1d7b74cb01184bbda0f811ca70b40523",
+             ("engine/methods/serving/serving.py", "45f513b592ec2aae9a317a5a3a51fedee8479b1513353bde62ece82ffb563a4d"):
+             "d1b2e6beb1d88764477dd5e66a1d7a4e33b49b3009ffdfc97066f8e10250c51a",
+             ("engine/methods/ops/index_dsa.py", "9bf83cd1d2c06cde332ad4f2bcc5e448656ba38632bbfd90b725933b2eb6d5ff"):
+             "1ebdd03caee60740977b36a94c48f19b555c167ea28909d5530159c5d906117b",
+             ("engine/methods/sequential_mtp.py", "68ecdd7b9d355302ec139ab440173292ab273ed1b88f6a4635381c6fb6ed796c"):
+             "e54d5b0e14f85f6543e9fe4efb9ae78f987535ef3061dad3ff165ca04e38172d",
+             ("engine/models/nemochonk/describe.py", "30332531be6822dc1da16278e462e3bd3cccf850fdc465e7d419ceff1c330fe8"):
+             "cc468f1869ca706e81e81822bfb71d181014b8bd3c80a999c7ea01e0a8a5449a",
+             ("tools/k_dsa.py", "9a37348dc8b2fb5785b0683409ddcb5a867a961905132779646759cf29548947"):
+             "1bb3d8e5935ce469f8c26e109862af0c2b9e772260c17b31a44c9bbdbbf1ac96"}
 
 
 def adoption() -> str:

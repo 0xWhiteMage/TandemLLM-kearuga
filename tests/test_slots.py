@@ -691,6 +691,37 @@ def test_failed_settle_releases_the_turn():
     assert turn.owner is None and turn._grant == 1
 
 
+def test_in_pass_pause_is_quantized_and_allows_only_the_decode_runner():
+    now = [0.]
+    turn = slots.Turn(quantum_s=0.05, clock=lambda: now[0])
+    turn.acquire(2)
+    turn._v["runner"] = 100.0
+    order = []
+
+    def other(who):
+        turn.acquire(who)
+        order.append(who)
+        turn.release(who)
+
+    for who in ("runner", 3):
+        th = threading.Thread(target=other, args=(who,), daemon=True)
+        th.start()
+        deadline = time.monotonic() + 2
+        while not turn.waiting() and time.monotonic() < deadline:
+            time.sleep(0.001)
+        assert turn.waiting()
+        assert not turn.pause(2, runner_only=True)
+        now[0] += 0.1
+        assert turn.pause(2, runner_only=True) == (who == "runner")
+        assert turn.held_by(2)
+        if who == 3:
+            assert order == ["runner"]
+            turn.release(2)
+        th.join(2)
+        assert not th.is_alive()
+    assert order == ["runner", 3]
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in sorted(globals().items()):

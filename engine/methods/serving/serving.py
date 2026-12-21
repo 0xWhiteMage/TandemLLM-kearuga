@@ -107,6 +107,12 @@ class _Covered:
         return self.base.embeds(j)
 
 
+def _prompt_hooks(rt) -> dict:
+    # Only the server's prompt calls yield, never self checks or row graphs.
+    callback = getattr(rt, "prefill_yield", None)
+    return {"yield_": callback} if callback is not None else {}
+
+
 class Serving:
     """A description's runtime with one state, in the server's engine interface."""
 
@@ -227,7 +233,8 @@ class Serving:
                     self._last = self._hidden[0, T - 1:T].clone()
                 self.stats["prefill_rows"] += T
                 return rb["logits"][T - 1:T].view(1, 1, -1)
-        lg = self.fn.prompt(self.st, [int(t) for t in ids.tolist()], head="last", window=self._prompt_window(T))
+        lg = self.fn.prompt(self.st, [int(t) for t in ids.tolist()], head="last", window=self._prompt_window(T),
+                            **_prompt_hooks(self.fn))
         self._take_hidden()
         self.stats["prefill_rows"] += T
         return lg.view(1, 1, -1)
@@ -714,7 +721,7 @@ class JointServing(Serving):
         for s, toks, start in items:
             s._prefill_joint_prepare(int(toks.numel()), int(start))
             jobs.append((s.st, toks.view(-1)))
-        outs = rt.prompts(jobs, head="last")
+        outs = rt.prompts(jobs, head="last", **_prompt_hooks(rt))
         res = []
         for (s, toks, _), lg in zip(items, outs):
             s._take_hidden()
@@ -817,7 +824,8 @@ class _WindowMixin:
                         lg = lg_c
                 else:
                     res = self.fn.chunks(
-                        [(self.st, [int(x) for x in t_c.tolist()], "last" if is_last_group else "none")]
+                        [(self.st, [int(x) for x in t_c.tolist()], "last" if is_last_group else "none")],
+                        **_prompt_hooks(self.fn)
                     )
                     hs[c] = res[0]["hidden"]
                     if is_last_group:
@@ -848,7 +856,7 @@ class _WindowMixin:
                             bufs[ci][sec_idx[nm]].copy_(st[nm], non_blocking=True)
                             seen.add(nm)
 
-                res = self.fn.chunks(items, snap=snap_fn)
+                res = self.fn.chunks(items, snap=snap_fn, **_prompt_hooks(self.fn))
                 for c, r in zip(g, res):
                     hs[c] = r["hidden"]
                 if is_last_group:

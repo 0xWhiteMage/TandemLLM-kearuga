@@ -1931,7 +1931,7 @@ def _queue_why(pool, why: dict, side_need, waited: float, me: dict) -> str:
             return f"too long for a side slot ({longest:,} tokens); waits for slot 0"
         return _wait_reason(me)[0]
     if why.get("home") is not None and why.get("home_wait") is None:
-        return f"waits up to {SIDE_HOME_WAIT_S:g} s for slot {why['home']}, which holds its conversation"
+        return f"waits up to {why.get('home_wait_s', SIDE_HOME_WAIT_S):g} s for slot {why['home']}, which holds its conversation"
     if why.get("hop_from") is not None:
         return (f"moved from slot {why['hop_from']} (busy {why.get('home_wait')} s): re-reading its "
                 f"conversation on the next free slot")
@@ -1968,6 +1968,29 @@ def _side_room(slot, n_ids: int, margin: int, max_new: int) -> int:
     rows the slot's window leaves it past the prompt and the margins when that is less."""
     room = int(slot.max_len) - int(n_ids) - int(margin)
     return max(1, min(int(max_new), room))
+
+
+def _long_prefix_wait(why: dict) -> None:
+    """Give a long continuation a chance to reuse its slot before replaying it elsewhere.
+
+    Limit the extra wait to half the estimated replay time, at most 30 s
+    total. A shared client header alone never justifies a longer wait.
+    """
+    home = why.get("home") is not None
+    if home:
+        key, base, knob = "home_wait_s", SIDE_HOME_WAIT_S, "SIDE_HOME_WAIT_S"
+        shared = why.get("home_share") or 0
+    elif why.get("slot0_first") and why.get("wait") in ("resident", "view"):
+        key, base, knob = "slot0_wait_s", SIDE_SLOT0_WAIT_S, "SIDE_SLOT0_WAIT_S"
+        shared = max(why.get("view_common") or 0, why.get("res_common") or 0)
+    else:
+        return
+    conv = why.get("conv")
+    if not conv or shared - conv < 65536 or key in why or _S.is_set(knob):
+        return
+    rate = _peek_rate() or PARENT_REREAD_TOK_S
+    if rate > 0:
+        why[key] = round(max(base, min(30.0, (shared - conv) / (2 * rate))), 1)
 
 
 def _side_home(pool, ids: list[int], need: int, chunk: int, conv: int | None) -> tuple | None:
@@ -2272,7 +2295,6 @@ def _joint_forward(eng, tokens, start: int, whole: bool, short=None):
     when that forward can take it (the prompt's only forward, `prefill_joint_ok`); its logits, or None
     (it prefills alone, and is out of the burst). `short` (SRV-801): an error that keeps it out of the joint
     forward, raised once it has left the burst."""
-    from engine import model as model_mod
     pool = dict.get(STATE, "pool")
     i = _par_index()
     if pool is None or pool.burst is None or not pool.burst.member(i):
@@ -2295,6 +2317,7 @@ def _joint_forward(eng, tokens, start: int, whole: bool, short=None):
             except BaseException as e:             # noqa: BLE001 - raised below, after the join
                 ok, err = False, e
     else:
+        from engine import model as model_mod
         ok = bool(short is None and whole and tokens is not None
                   and model_mod.prefill_joint_ok(eng, int(tokens.numel()), int(start)))
         run = model_mod.prefill_joint
@@ -8368,6 +8391,13 @@ PREFILL_BURST_GRACE_MS = float(os.environ.get("QSE_PREFILL_BURST_GRACE_MS") or (
 PREFILL_BURST_ASKING = (os.environ.get("QSE_PREFILL_BURST_ASKING") or "out").strip().lower()
 
 
+def _prefill_site_yield(site: int) -> None:
+    """Offer a running decode a turn inside a long prompt, without admitting another prefill."""
+    pool = dict.get(STATE, "pool")
+    if pool is not None and pool.turn is not None and pool.turn.waiting():
+        pool.turn.pause(_par_index(), runner_only=True)
+
+
 def _par_window_yield() -> None:
     """SRV-321: a prefill's window between two layers: the GPU offered to a waiting slot (the
     decoders run their rounds; a no-op when nobody waits). Without it the turn was offered only
@@ -12217,6 +12247,8 @@ class Handler(BaseHTTPRequestHandler):
         side_need = (_par_side_need(body, client, left_out, max_new, plan, images, lane_kind,
                                     par_why, stay=stay, parent=parent, session=conv_id, own=own_q)
                      if par is not None else None)
+        if side_need is not None and not own_q and getattr(STATE.get("engine"), "long_prefix_wait", False):
+            _long_prefix_wait(par_why)
         side = None
         me = {"rank": rank, "t": time.monotonic(),
               "side": plan.side if plan is not None and plan.side is not None else None,
@@ -12339,18 +12371,11 @@ class Handler(BaseHTTPRequestHandler):
                         with par._lk:
                             par.stats["home_side"] = par.stats.get("home_side", 0) + 1
                         break
-                    if time.monotonic() - t_wait < SIDE_HOME_WAIT_S:
-                        time.sleep(0.05)
-                        if self._client_gone():
-                            left = True
-                            rec.client_gone_at = time.perf_counter()
-                            break
-                        continue
-                    # its slot stays busy: slot 0 then (the rows are carried in when they are
-                    # still there), or any side slot
-                    home = None
-                    par_why["home_wait"] = round(time.monotonic() - t_wait, 1)
-                    par_why["hop_from"] = int(par_why["home"])      # SRV-528
+                    if time.monotonic() - t_wait >= par_why.get("home_wait_s", SIDE_HOME_WAIT_S):
+                        # Fall back to slot zero or another side slot.
+                        home = None
+                        par_why["home_wait"] = round(time.monotonic() - t_wait, 1)
+                        par_why["hop_from"] = int(par_why["home"])      # SRV-528
                 if self._client_gone():
                     left = True
                     rec.client_gone_at = time.perf_counter()
@@ -12371,6 +12396,10 @@ class Handler(BaseHTTPRequestHandler):
                         left = True
                         rec.client_gone_at = time.perf_counter()
                         break
+                if home is not None:
+                    # Keep queue timeout, disconnect detection and stream pings active.
+                    time.sleep(min(0.05, slice_s))
+                    continue
                 t_slice, holder_own = time.monotonic(), _own_holder()
                 got = _take(me, slice_s if side_need is None else min(slice_s, 0.25))
                 if holder_own is not None:
@@ -15888,7 +15917,9 @@ def _load_caches(a, eng, tok, drafter, rcache) -> dict:
     else:
         mem.register("stash_idle", _shed_image_cache)
     suffix = None
-    if a.suffix_store:
+    if a.suffix_store and getattr(drafter, "lookup_disabled", False):
+        print("[cache] fixed-width draft uses no lookup, leaving suffix store untouched", flush=True)
+    elif a.suffix_store:
         try:
             suffix = cache.PersistentSuffixStore(
                 a.suffix_store, max_tokens=int(a.suffix_store_mb * (1 << 20)) // 4,
@@ -16524,6 +16555,8 @@ def _build_side_slots(a, cfg, w, tok, hooks: dict | None = None) -> None:
         cache.WINDOW_CAP = _par_window_cap      # SRV-309
     if PAR_LAYER_YIELD and turn is not None:
         WINDOW_TURN[0] = True                           # SRV-321, in `_window_layer`
+        if getattr(STATE["engine"], "prefill_site_yield", False):
+            STATE["engine"].fn.prefill_yield = _prefill_site_yield
     print(f"[parallel] {pool.n} slots: slot 0 window {a.max_len:,}, {pool.n - 1} side slot(s) "
           f"window {L:,}; turn quantum {a.turn_quantum_ms:g} ms; joint verify "
           f"{'up to ' + str(max_rows) + ' rows, cut ' + cut if meet else 'off'}; packed draft "

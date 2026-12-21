@@ -2038,6 +2038,20 @@ def test_track_propagates_early_close_even_with_another_reference():
     assert list(inner) == []
 
 
+def test_busy_gc_samples_survivors_without_skipping_collection():
+    import gc
+    from unittest.mock import patch
+    from server import round_runner as rr
+    runner = object.__new__(rr.Runner)
+    with patch.dict(rr.GC_STATS, {}, clear=True), patch.object(gc, "collect") as collect, \
+            patch.object(gc, "get_objects", return_value=[1, 2]) as objects:
+        for i in range(17):
+            runner._gc_collect(full=True, kind="busy")
+        assert collect.call_count == 17 and objects.call_count == 2
+        assert rr.GC_STATS["old_after_full"] == 2
+        assert runner._gc_rounds == 0
+
+
 if __name__ == "__main__":
     passed = 0
     for name, fn in sorted(globals().items()):

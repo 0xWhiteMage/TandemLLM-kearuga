@@ -32,6 +32,7 @@ from tools.k_dsa import (
     dsa_write_k_cache,
     dsa_write_k_cache_multi,
     layernorm_rows,
+    long_key_bucket,
 )
 from tools.k_mxfp4_moe import mxfp4_moe_chunk, mxfp4_moe_rows, sigmoid_bias_topk
 from tools.k_mxfp8_moe import mxfp8_linear
@@ -43,7 +44,7 @@ COUPLED_KP = 64
 #: Coupled parameter vector layout: [tau, top_k, top_p, min_p, on]
 COUPLED_NPAR = 5
 #: DSA k_bucket progression for MTP KV cache (0 = bypass <= topk)
-_K_BUCKETS = (4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576)
+_K_BUCKETS = (4096, 8192, 16384, 32768)
 
 
 def _bucket_of(vis: int, topk: int) -> int:
@@ -52,7 +53,7 @@ def _bucket_of(vis: int, topk: int) -> int:
     for b in _K_BUCKETS:
         if vis <= b:
             return b
-    return ((vis + 65535) // 65536) * 65536
+    return long_key_bucket(vis)
 
 
 def _clamped_relu2(x: torch.Tensor, clamp_scale: float) -> torch.Tensor:

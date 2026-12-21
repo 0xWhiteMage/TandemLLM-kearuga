@@ -119,6 +119,7 @@ from engine.models import REGISTRY  # noqa: E402
 GOLDEN_V2 = ("f84ac234ddf91247d53cc5a8f15d43735a904e1ca3b1de4323c4b1286ccf2c4a",
              "a9ba75a2263ad1707d507e8b5dcaaeb9e99bbdeb3acb63b59902a75bc9410e14")
 # ENG-670 tracks execution.py with each shared runtime. Legacy runtimes keep their pins.
+# The optional prompt scheduling callback changes the shared serving.py source pins.
 GOLDEN_FP4 = {
     # SPD-201 (2026-10-24): the speed setup's knobs default on, so every family's fingerprint moved once;
     # SPD-215: Flash-Next's joint pass row-wise and grouped experts by default (its two adapters again);
@@ -303,7 +304,7 @@ GOLDEN_FP4 = {
     # drop, Inkling 2 tokenizer template/conductor marks, shared graph pools, per-lane row-buffer slab, and packed draft
     # graph stream lease/reset cleanup (no bit change).
     # shared methods/passes/serving + SM121a MXFP8 linear W8A16 helper (0-bit verified: 11/11 P1 equal)
-    "inkling2": "a6b6eb354277d75392fd5a2e0edab7b5e6b6cf9b51adcd6a6756e8ab18bc9728",
+    "inkling2": "2e4d6b4e3fcd0ff826f7312cdc3100b013a5e82b00d3d8c7ad8274699bf323a0",
     # MiniCPM5-MoE (openbmb/MiniCPM5-15B-A2.5B): declarative description over shared ops/passes/serving with
     # gated 32Q/2KV GQA, SM121a FP8 causal 16:1 GQA prefill and progressive split-K decode, fused qkv+gate,
     # zero-SMEM ldg NVFP4 MoE with E=161 decode shared-expert fusion and cached FP8 chunk shared expert,
@@ -314,7 +315,7 @@ GOLDEN_FP4 = {
     # gather-reduce + tile_k=256 prefill FC2, prefix_end fast attention loop, exact FP64-modulo DSpark RoPE fix,
     # double-buffered wave-aligned DSpark split-K, and zero-SMEM fused NVFP4 DSpark linear/SwiGLU projections.
     # shared methods/ops/passes/serving additions (0-bit verified: 11/11 P1 equal)
-    "minicpm5_moe": "0c1fdae9c0669b2fe26fddd867d3405b2823f05162ba0141ea7ee857e4b4f944",
+    "minicpm5_moe": "280807a9edcb38dd7cd99c258163360c0ce32939fd1993016716eee95aed2412",
     # Qwen4-MoE (Qwen/Qwen4-35B-A3B): declarative description over shared ops/passes/serving with 4-stream HC,
     # 30 GDN (SM121a fused conv+L2 + blocked-16x16 bf16x3-state Triton WY prefill) + 10 block-4 QSA sparse
     # full-attention layers (SM121a fused indexer score + 2-pass radix top-512 + adaptive L2-split block-4 Triton FA,
@@ -326,27 +327,27 @@ GOLDEN_FP4 = {
     # shares=(...) added in qwen4_moe/arch.py for loop4hc_qwen4_moe reuse (metadata only, zero arithmetic change).
     # shared methods/ops/passes/serving additions (0-bit verified: 11/11 P1 equal);
     # ENG-685: move Triton hc_mix_up_chunk out of describe.py into kernels.py (zero arithmetic change)
-    "qwen4_moe": "2d1f5528ceb1a8f2ea1205b3d7c6ed4525004ce07f8fcac9a4e9d31164b46b71",
+    "qwen4_moe": "ef8d75616d10d0204ece9e62724d4cc0ca4a9ec7f48896e8256d555f473f3e31",
     # Loop4-HC v3.0/v3.1: Zero-LoRA unquantized Depth-AttnRes recurrent-depth sidecar over frozen Qwen4-35B-A3B-NVFP4
     # (72 virtual layers at T=3 / 56 at T=2: L0..11 Prelude, Tx L12..27 Core with isolated QSA KV & GDN states, L28..39
     # Coda; row-invariant pure-FP32 Triton bridge kernels for M<=32 decode/verify + BF16-TC chunked prefill + CUDAGraph
     # safety; v3.1 optional un-RMS-matched delta & per-token FP32 bailout gate, v3.0 76-tensor sidecar bit-identical).
     # shared methods/ops/passes/serving additions (0-bit verified: 11/11 P1 equal); ENG-685 qwen4_moe kernels move
-    "loop4hc_qwen4_moe": "9ad4af09624d4d8e73a4a0921e7b2aeaeca768086c3a178a5a8ee0ae6652de12",
+    "loop4hc_qwen4_moe": "54fb8a01a81fb029913e10888d2121b2c910f37e274a67380a3002d080a7b93b",
     # HC-Cascade v4.0: 40 physical layers (1.00x KV/GDN) over frozen Qwen4-35B-A3B-NVFP4 with unquantized FP32
     # FourStreamHCRouterRefine (L12..39) + StatelessTwoHopMoECascade (L12..27, orthogonal HC lanes 2,3), dual-plan
     # phase-gated execution, per-row staged phase_mask, native DFlash2 block-8 speculation, row-invariant kernels,
     # capture-unique _MonotonicMultiEntPool slots sized past max_graphs (zero cross-cls pointer aliasing), and
     # standalone QWEN38_HCCASCADE_ADAPTER_PATH detection over unmodified Qwen4-MoE base checkpoints.
     # shared methods/ops/passes/serving additions (0-bit verified: 11/11 P1 equal); ENG-685 qwen4_moe kernels move
-    "hc_cascade_qwen4_moe": "2ffac6a85e72a4ae76af9cc93ed795920600b542af55a988099d2599d58bb821",
+    "hc_cascade_qwen4_moe": "7094f00e8e25a91435b6cf024d6601889056fe3ee0bae5e558245eba3a75e633",
     # PaddleOCR-VL-1.8 (PaddlePaddle/PaddleOCR-VL-1.8): 0.9B VLM declarative description over shared ops/passes/serving
     # (18L ERNIE-4.5-0.3B 16Q/2KV GQA D=128 no QK-norm, dense SwiGLU H=1024/I=3072, 3D contiguous NeoX M-RoPE [16,24,24],
     # 27L SigLIP/NaViT FP32 ViT + mlp_AR 2x2 projector, SM121a BF16 MMA rows + k_rope_prep GQA, JointServing 8 lanes).
     # ENG-671 includes the shared BF16 row implementation in both manifests.
     # shared methods/ops/passes/serving + engine/vision.py Span.offset=0 (0-bit verified: 11/11 P1 equal)
-    "paddleocr_vl": "a85d237aa1fb8d2a8eb38e4a419fa588d8b956a61126cb339481a39103a41310",
-    "lightonocr": "0f60f3c294c72bcd7a3c02ce83a806ef9d1a45895cee08437624665729bf0c7f",
+    "paddleocr_vl": "de925a2c90024412c1292064c447c45e440b16d0115e97343c68422dcceb49fe",
+    "lightonocr": "5c1541a1d8044463bc750c9c013bd0c9b295aad7292b3ca0d1caec63c60a6abd",
     # NemoChonk (mistralai/NemoChonk-Nano-95B-A7B-Preview): declarative description over shared ops/passes/serving
     # with 3-stream ResidualWide, 32 MixGDP (GDP-3 rank-3 Householder, CUDA-graphed indexed commit, hoisted decay/norm)
     # + 8 AttnSparseMQA(IndexDSA) with Ptr8 multi-lane FP8 group-128 KV & fused Triton quant/select, 28 dual-input
@@ -356,7 +357,7 @@ GOLDEN_FP4 = {
     # dense_keyed_draws, 30L Pixtral vision (native interleaved complex 2D RoPE + PatchMerger), and bracket_args tools.
     # SPD-381 / RND-64: NemoChonk opt-in NEMOCHONK_ANCHOR_GRID, NEMOCHONK_OFF_THINK_PAIR, _WINDOW_MIN_CHUNK=193,
     # and template_marks/assistant_end_id side-slot branch affinity
-    "nemochonk": "8cc41a2f8e81d19ab07df2449e1d02b6c150d80e7a64e859feb12b5d47999188",
+    "nemochonk": "04ecbeb61bdd4268bd13d2804e3be7797df1009e390ac182f72e208e31ff4e0f",
     # Muse Glimmer 1.5 (meta-models/Muse-Glimmer-1.5-30B-NVFP4 + BF16 + EXL3-SC mul1): declarative description over
     # shared ops/passes/serving with sandwich-norm MuseResidual (weightless pow embed/qk norms, centered rsqrt 1e-5/1e-8
     # per-layer norms, uncentered pow final norm), 52L 3:1 SWA-2048/Global-NoPE gated GQA (32Q/2KV D=128, qk_scale 3.87),
@@ -393,7 +394,8 @@ MAY_MOVE = {"flint"}
 #: Constraint `ban_in_think` adds engine/grammar.py on purpose (a mask on the sampled token, never a stored row);
 #: `InThinkBan` adds engine/grammar.py on purpose (standalone in-think EOS mask, never a stored row);
 #: SRV-1000 adds engine/grammar.py on purpose (optional tokenizer grammar_byte_pieces/grammar_markers, never a stored row)
-SAME_ROWS_SHA256 = "20bfe48ba4595cfecce02617dc852996a08b186c8a1eb4ba23e77be843bc539b"   # 46 entries
+# SRV-801 admission, prefill scheduling and order-preserving DSA. See manifest.py.
+SAME_ROWS_SHA256 = "9867f14b94ff219ca6ff80d01ce336878404a0970719514e0b7cf9c48156d606"   # 52 entries
 
 
 def _manifest(name: str):

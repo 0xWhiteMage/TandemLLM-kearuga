@@ -676,7 +676,12 @@ class Runner:
             gc.collect(2)
             self._gc_rounds = 0
             _gc_note("full_" + kind, 1e3 * (time.perf_counter() - t0))
-            _gc_old()
+            # get_objects builds another list of every survivor. Sample this
+            # diagnostic sparsely under load and always on the idle path.
+            scans = GC_STATS.get("active_full", 0) + 1
+            GC_STATS["active_full"] = scans
+            if scans == 1 or scans % 16 == 0:
+                _gc_old()
             return
         c0, c1, _ = gc.get_count()
         th0, th1, _ = gc.get_threshold()
@@ -864,7 +869,7 @@ class Runner:
         """SPD-249: the knobs, the GPU waits the hook ran in and the tokens it handed over (`late`: at a
         round's end instead), the gated work's windows, and the collections (`young_busy` / `full_busy` in a GPU wait,
         `*_late` at a round's end, `full_idle` in an idle gap: [count, ms, max ms]; the objects in the old generation
-        after the last full collection, and the most)."""
+        after the last sampled full collection, and the most sampled)."""
         import gc
         from engine.methods import busy as busy_mod
         gs = {k: ([v[0], round(v[1], 1), round(v[2], 2)] if isinstance(v, list) else v) for k, v in GC_STATS.items()}

@@ -22,6 +22,11 @@ try:
 except Exception:  # noqa: BLE001
     HAVE_TRITON = False
 
+def long_key_bucket(rows: int) -> int:
+    """Bound padding to less than 64 Ki keys after 64 Ki, with stable graph shapes."""
+    return ((rows + 65535) // 65536) * 65536
+
+
 FP8_MAX = 448.0
 DEFAULT_AMAX_FLOOR = 1e-10
 
@@ -231,6 +236,17 @@ if HAVE_TRITON:
             tl.store(out_ptr + q_idx * stride_om + offs, val, mask=in_t)
 
     @triton.jit
+    def _dsa_store_rank(score, slot, pos, ranks, ids, mask):
+        # Same signed int64 order as _deterministic_topk_positions, including
+        # negative scores and exact ties. Pack in registers before the first
+        # global write instead of materializing several whole-bucket tensors.
+        bits = score.to(tl.int32, bitcast=True)
+        ordered = tl.where(bits < 0, bits ^ 0x7FFFFFFF, bits).to(tl.int64)
+        rank = (ordered << 32) | (0x7FFFFFFF - pos)
+        tl.store(ranks, rank, mask=mask)
+        tl.store(ids, tl.where(score == -float("inf"), -1, slot).to(tl.int32), mask=mask)
+
+    @triton.jit
     def _dsa_score_rows_tree_kernel(
         q_ptr,          # float8_e4m3fn [M, H, D]
         w_ptr,          # fp32 [M, H]
@@ -238,7 +254,7 @@ if HAVE_TRITON:
         ks_ptr,         # fp32 [CAP]
         ctl_ptr,        # int32 [M, 2]: (vis, Lt)
         anc_ptr,        # int32 [M, A]
-        scores_ptr,     # fp32 [M, K_BUCKET]
+        ranks_ptr,      # int64 [M, K_BUCKET]
         ids_ptr,        # int32 [M, K_BUCKET]
         stride_qm,
         stride_qh,
@@ -280,8 +296,8 @@ if HAVE_TRITON:
 
         if vis <= TOPK:
             score = tl.where(valid, 1.0, -float("inf"))
-            tl.store(scores_ptr + q_idx * stride_sm + offs_k, score, mask=in_b)
-            tl.store(ids_ptr + q_idx * stride_im + offs_k, slot.to(tl.int32), mask=in_b)
+            _dsa_store_rank(score, slot, offs_k, ranks_ptr + q_idx * stride_sm + offs_k,
+                            ids_ptr + q_idx * stride_im + offs_k, in_b)
             return
 
         safe_slot = tl.where(valid, slot, 0)
@@ -301,8 +317,8 @@ if HAVE_TRITON:
             acc += wh * tl.maximum(dot, 0.0)
 
         score = tl.where(valid, acc * ks, -float("inf"))
-        tl.store(scores_ptr + q_idx * stride_sm + offs_k, score, mask=in_b)
-        tl.store(ids_ptr + q_idx * stride_im + offs_k, slot.to(tl.int32), mask=in_b)
+        _dsa_store_rank(score, slot, offs_k, ranks_ptr + q_idx * stride_sm + offs_k,
+                        ids_ptr + q_idx * stride_im + offs_k, in_b)
 
     @triton.jit
     def _layernorm_rows_kernel(
@@ -989,7 +1005,7 @@ def dsa_select_rows(
         assert q_u8 is not None and w_eff is not None, "q_u8 and w_eff required when k_bucket > 0"
         _, H, D = q_u8.shape
         K_B = int(k_bucket)
-        scores = torch.empty((M, K_B), dtype=torch.float32, device=dev)
+        ranks = torch.empty((M, K_B), dtype=torch.int64, device=dev)
         cand_ids = torch.empty((M, K_B), dtype=torch.int32, device=dev)
         BLOCK_K = 64
         q_fp8 = q_u8.view(torch.float8_e4m3fn)
@@ -1001,7 +1017,7 @@ def dsa_select_rows(
             ks_cache,
             ctl_c,
             anc_c,
-            scores,
+            ranks,
             cand_ids,
             q_fp8.stride(0),
             q_fp8.stride(1),
@@ -1009,7 +1025,7 @@ def dsa_select_rows(
             k_fp8.stride(0),
             ctl_c.stride(0),
             anc_c.stride(0),
-            scores.stride(0),
+            ranks.stride(0),
             cand_ids.stride(0),
             K_B,
             TOPK=topk,
@@ -1020,9 +1036,8 @@ def dsa_select_rows(
             num_warps=4,
         )
         k_eff = min(topk, K_B)
-        top_vals, top_pos = _deterministic_topk_positions(scores, k_eff)
-        picked = cand_ids.gather(1, top_pos)
-        out[:, :k_eff] = torch.where(torch.isneginf(top_vals), torch.full_like(picked, -1), picked)
+        _, top_pos = torch.topk(ranks, k_eff, dim=-1, largest=True, sorted=True)
+        out[:, :k_eff] = cand_ids.gather(1, top_pos)
         return out
 
     ctl_cpu = ctl.detach().cpu().tolist()

@@ -194,6 +194,55 @@ def test_nemochonk_template_marks_and_side_home():
     return "NemoChonk template_marks=(3,[],4), assistant_end_id=2, and side-slot branch affinity verified"
 
 
+def test_fixed_mtp_skips_indexes_only_when_every_lane_count_is_covered(monkeypatch):
+    from types import SimpleNamespace as NS
+    from engine.models.nemochonk import describe as D
+    from engine.methods.sequential_mtp import SequentialMTPHead
+
+    monkeypatch.setenv("QSE_WEIGHTS", "test")
+    monkeypatch.setattr(D, "_graphs_enabled", lambda: True)
+    widths = {1: 3, 2: 2, 3: 2}
+    monkeypatch.setattr(D, "_parse_widths", lambda: dict(widths))
+
+    def build(a, ctx, fam):
+        rt = NS(backend=NS(can_capture=True))
+        head = object.__new__(SequentialMTPHead)
+        head.fn, head.depth = rt, 3
+        eng = NS(fn=rt, side_slot=lambda *_: None, heads={})
+        return dict(engine=eng, drafter=NS(head=head, ngram=object()),
+                    serving={"weights_info": {}}, describe="lookup + StairCut")
+
+    monkeypatch.setattr(D.build, "serve", build)
+    a = NS(parallel=3, model="")
+    out = D.serve(a, None)
+    assert out["drafter"].ngram is None and out["drafter"].lookup_disabled
+    assert out["serving"]["weights_info"]["drafters"] == "mtp"
+    del widths[2]
+    assert D.serve(a, None)["drafter"].ngram is not None
+    assert not D._fixed_mtp_only(NS(head=NS(depth=0, fixed_width=lambda _: 2)), 1)
+    assert not D._fixed_mtp_only(None, 8)
+
+
+def test_long_prefix_wait_is_bounded_and_excludes_shared_headers(monkeypatch):
+    from server import app as A
+    monkeypatch.setattr(A, "_peek_rate", lambda: 2000)
+    monkeypatch.setattr(A._S, "is_set", lambda k: False)
+    side = dict(home=2, home_share=106000, conv=6000)
+    A._long_prefix_wait(side)
+    assert side["home_wait_s"] == 25
+    main = dict(slot0_first=True, wait="view", view_common=179082, conv=6274)
+    A._long_prefix_wait(main)
+    assert main["slot0_wait_s"] == 30
+    for why in (dict(home=1, home_share=100000, conv=99000),
+                dict(home=1, home_share=100000), dict(slot0_first=True, wait="spill", conv=1000)):
+        A._long_prefix_wait(why)
+        assert not any(k in why for k in ("home_wait_s", "slot0_wait_s"))
+    monkeypatch.setattr(A._S, "is_set", lambda k: True)
+    explicit = dict(home=2, home_share=120000, conv=1000)
+    A._long_prefix_wait(explicit)
+    assert "home_wait_s" not in explicit
+
+
 if __name__ == "__main__":
     from scriptmode import run
     run(globals())
