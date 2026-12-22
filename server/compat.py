@@ -373,18 +373,23 @@ def structured_pattern(body: dict) -> str | None:
     rf = body.get("response_format")
     kind = rf.get("type") if isinstance(rf, dict) else None
     so = body.get("structured_outputs")
+    # A JSON document with no tools offered carries no whitespace at its edges: the model parks
+    # there otherwise, and the padded value still parses (`grammar.schema_pattern`). With tools
+    # offered the edges stay, because `calls_or_document` needs an open first token to pick its
+    # branch (SRV-619).
+    edges = bool(body.get("tools"))
     if so is not None and kind in ("json_object", "json_schema"):
         raise Refusal("structured_outputs", "one constraint a request: response_format or "
                                             "structured_outputs")
     try:
         if kind == "json_object":
-            pattern = grammar.json_object_regex(3)
+            pattern = grammar.json_object_regex(3, edges=edges)
         elif kind == "json_schema":
             js = rf.get("json_schema")
             schema = js.get("schema") if isinstance(js, dict) else None
             if not isinstance(schema, dict):
                 raise Refusal("response_format", "json_schema needs json_schema.schema")
-            pattern = grammar.WS + grammar.schema_regex(schema) + grammar.WS
+            pattern = grammar.schema_pattern(schema, edges=edges)
         elif so is not None:
             if not isinstance(so, dict) or len(so) != 1:
                 raise Refusal("structured_outputs", 'structured_outputs is one of {"regex": ...}, '
@@ -395,7 +400,7 @@ def structured_pattern(body: dict) -> str | None:
             elif k == "choice" and isinstance(v, list) and v and all(isinstance(x, str) for x in v):
                 pattern = "(?:" + "|".join(grammar.literal(x) for x in v) + ")"
             elif k == "json" and isinstance(v, dict):
-                pattern = grammar.WS + grammar.schema_regex(v) + grammar.WS
+                pattern = grammar.schema_pattern(v, edges=edges)
             else:
                 raise Refusal("structured_outputs", f"structured_outputs.{k} is not supported")
         else:

@@ -1189,6 +1189,42 @@ def test_whitespace_stays_open_only_beside_a_json_document():
             f"the calls' beside a choice or a regex")
 
 
+def test_a_document_served_alone_has_no_whitespace_at_its_edges():
+    # The other half of `test_whitespace_stays_open_only_beside_a_json_document`: with no tools the
+    # document is served alone, and a whitespace allowance at its edge is somewhere the model sits.
+    # NemoChonk wrote its whole `max_tokens` into it, before and inside the answer (`"\n\n\n\r{..."`),
+    # and the padded value still parses, so a client's `json.loads` cannot tell -- only the shape of
+    # the answer shows it. No `WS` at the start state; still the empty object and an indented one in.
+    schema = {"type": "object", "properties": {"name": {"type": "string"}, "age": {"type": "integer"}},
+              "required": ["name", "age"]}
+    js = {"type": "json_schema", "json_schema": {"name": "person", "strict": True, "schema": schema}}
+    vocab = G.Vocab.from_tokenizer(C.Tok(), 97)
+    seen = 0
+    for label, extra, body in (
+            ("json_schema", {"response_format": js}, b'{"name":"Elena","age":3}'),
+            ("json_object", {"response_format": {"type": "json_object"}}, b'{"a":1}'),
+            ("structured_outputs json", {"structured_outputs": {"json": schema}}, b'{"name":"E","age":3}')):
+        a = C.compat.answer_constraint({"messages": [], **extra}, fmt="xml")
+        g = G.Grammar(a.pattern, vocab, a.parts)
+        d = g.dfa
+        assert d.walk(d.start, body) != d.dead, (label, "its own body is accepted")
+        for ws in (b" ", b"\n", b"\n\n\n\r", b" " * 40):
+            assert d.walk(d.start, ws) == d.dead, (label, ws, "no whitespace at the edge")
+            seen += 1
+        # the same document with tools offered keeps the edge open (SRV-619's branch)
+        b = C.compat.answer_constraint(dict({"messages": [], "tools": MARK}, **extra), fmt="xml", wrapper=())
+        gb = G.Grammar(b.pattern, vocab, b.parts)
+        assert gb.dfa.walk(gb.dfa.start, b"\n") != gb.dfa.dead, (label, "open beside the calls")
+    # a value's own body still reads its inner spaces; a wall of them does not
+    a = C.compat.answer_constraint({"messages": [], "response_format": js}, fmt="xml")
+    g = G.Grammar(a.pattern, vocab, a.parts)
+    d = g.dfa
+    assert d.walk(d.start, b'{"name":"New   York","age":3}') != d.dead
+    assert d.walk(d.start, b'{"name":"' + b" " * 400) == d.dead, "a value cannot park in whitespace"
+    return (f"{seen} walks: no whitespace at the edge of a document served alone, still open beside the "
+            f"calls, a value's spaces read and a wall of them refused")
+
+
 def test_the_wrapper_spelled_out_stays_in_the_content():
     # ENG-581's review, a known limit (CHANGELOG): the call wrapper written out byte by byte is in the calls'
     # language, forced (ENG-472, as at 7ebed84e) and beside a document, and both readers leave its bytes in the
