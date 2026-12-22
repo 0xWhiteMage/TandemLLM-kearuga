@@ -361,7 +361,7 @@ def logit_bias(body: dict, vocab: int) -> dict[int, float] | None:
     return out or None
 
 
-def structured_pattern(body: dict) -> str | None:
+def structured_pattern(body: dict, *, edges: bool | None = None) -> str | None:
     """The regex a request constrains its answer to, or None.
 
     `response_format` `json_object` (any object, nested three deep) or `json_schema`; or the
@@ -373,11 +373,11 @@ def structured_pattern(body: dict) -> str | None:
     rf = body.get("response_format")
     kind = rf.get("type") if isinstance(rf, dict) else None
     so = body.get("structured_outputs")
-    # A JSON document with no tools offered carries no whitespace at its edges: the model parks
-    # there otherwise, and the padded value still parses (`grammar.schema_pattern`). With tools
-    # offered the edges stay, because `calls_or_document` needs an open first token to pick its
-    # branch (SRV-619).
-    edges = bool(body.get("tools"))
+    # A JSON document served alone carries no whitespace at its edges: a model can park there
+    # otherwise, and the padded value still parses (`grammar.schema_pattern`). When joined with a
+    # call branch, the edges stay so `calls_or_document` has an open first token (SRV-619).
+    if edges is None:
+        edges = bool(body.get("tools")) and body.get("tool_choice") != "none"
     if so is not None and kind in ("json_object", "json_schema"):
         raise Refusal("structured_outputs", "one constraint a request: response_format or "
                                             "structured_outputs")
@@ -551,7 +551,8 @@ def answer_constraint(body: dict, chat: bool = True, xml_calls: bool | None = No
     from engine import grammar
     from server.api import toolformats
     form = toolformats.resolve(fmt)
-    doc = structured_pattern(body)
+    join_calls = bool(chat and body.get("tools") and body.get("tool_choice") != "none")
+    doc = structured_pattern(body, edges=join_calls)
     forced = tool_constraint(body, form, wrapper=wrapper) if chat else None
     if forced is not None:
         return Answer(forced[0], "tool_choice", forced[1] or None, bool(form.markers),

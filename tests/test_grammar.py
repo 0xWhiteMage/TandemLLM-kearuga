@@ -1207,22 +1207,49 @@ def test_a_document_served_alone_has_no_whitespace_at_its_edges():
         a = C.compat.answer_constraint({"messages": [], **extra}, fmt="xml")
         g = G.Grammar(a.pattern, vocab, a.parts)
         d = g.dfa
-        assert d.walk(d.start, body) != d.dead, (label, "its own body is accepted")
+        assert d.accept[d.walk(d.start, body)], (label, "its own body is accepted")
+        assert d.walk(d.start, body + b" ") == d.dead, (label, "no trailing whitespace")
         for ws in (b" ", b"\n", b"\n\n\n\r", b" " * 40):
             assert d.walk(d.start, ws) == d.dead, (label, ws, "no whitespace at the edge")
             seen += 1
+        # tools with tool_choice="none" or non-chat completions still serve the document alone
+        for mode_label, req, is_chat in (
+                ("tool_choice none", {"messages": [], "tools": MARK, "tool_choice": "none", **extra}, True),
+                ("non-chat", {"prompt": "", "tools": MARK, **extra}, False)):
+            alone = C.compat.answer_constraint(req, chat=is_chat, fmt="xml")
+            ga = G.Grammar(alone.pattern, vocab, alone.parts)
+            assert ga.dfa.walk(ga.dfa.start, b" ") == ga.dfa.dead, (label, mode_label, "no edge ws")
+            assert ga.dfa.accept[ga.dfa.walk(ga.dfa.start, body)], (label, mode_label, "body accepted")
         # the same document with tools offered keeps the edge open (SRV-619's branch)
         b = C.compat.answer_constraint(dict({"messages": [], "tools": MARK}, **extra), fmt="xml", wrapper=())
         gb = G.Grammar(b.pattern, vocab, b.parts)
         assert gb.dfa.walk(gb.dfa.start, b"\n") != gb.dfa.dead, (label, "open beside the calls")
-    # a value's own body still reads its inner spaces; a wall of them does not
+    # a value's own body reads leading, inner, and trailing spaces, rejects raw control bytes (RFC 8259),
+    # and refuses space walls past WS_PAD
     a = C.compat.answer_constraint({"messages": [], "response_format": js}, fmt="xml")
     g = G.Grammar(a.pattern, vocab, a.parts)
     d = g.dfa
-    assert d.walk(d.start, b'{"name":"New   York","age":3}') != d.dead
-    assert d.walk(d.start, b'{"name":"' + b" " * 400) == d.dead, "a value cannot park in whitespace"
+    for good in (
+            b'{"name":"New   York","age":3}',
+            b'{"name":" hello ","age":3}',
+            b'{"name":"    def f():\\n        pass","age":3}',
+            b'{"name":"","age":3}',
+            b'{"name":"   ","age":3}'):
+        assert d.accept[d.walk(d.start, good)], ("valid JSON string accepted", good)
+    for bad in (
+            b'{"name":"hello\nworld","age":3}',
+            b'{"name":"hello\tworld","age":3}',
+            b'{"name":"hello\rworld","age":3}',
+            b'{"name":"' + b" " * (G.WS_PAD + 1) + b'x","age":3}',
+            b'{"name":"x' + b" " * (G.WS_PAD + 1) + b'y","age":3}',
+            b'{"name":"x' + b" " * (G.WS_PAD + 1) + b'","age":3}',
+            b'{"name":"' + b" " * 400):
+        assert d.walk(d.start, bad) == d.dead, ("illegal string refused", bad)
+    # bounded whitespace keeps json_object_regex(3) compact (well under max_states=20000)
+    obj_states = G.compile_regex(G.json_object_regex(3)).states
+    assert obj_states <= 6000, f"json_object_regex(3) bloated to {obj_states} states"
     return (f"{seen} walks: no whitespace at the edge of a document served alone, still open beside the "
-            f"calls, a value's spaces read and a wall of them refused")
+            f"calls, RFC 8259 strings and bounded spaces verified (json_object: {obj_states} states)")
 
 
 def test_the_wrapper_spelled_out_stays_in_the_content():

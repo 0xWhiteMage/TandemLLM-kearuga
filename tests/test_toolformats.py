@@ -132,14 +132,16 @@ FORCED_BODIES = (
     {"tools": TOOLS, "tool_choice": {"type": "function", "function": {"name": "write_file"}}},
     {"tools": TOOLS, "tool_choice": "auto", "response_format": {"type": "json_object"}},
 )
+# Updated for PR #194 + follow-up: bounded JSON WS (`{0,12}`) and bounded-space STRING_CHAR_BOUNDED
+# in `engine/grammar.py` change the document/JSON-parameter regexes of forms that emit JSON.
 FORCED_PIN = {"pythonic": "2ab9f22930de2d8ea1480e14d0c2c69b6227b639ced102615f5b55ad5ffd246d",
-              "argkey": "ec15c9eb244d3c285fa16f20c64f4c979f581ec2a244672b2c3a2bd19a592492",
-              "atem_xml": "cab00c18d8c4fe98b47a3b81204ce1d0c2b0f91025df70dfee3ad1a64fdbd069",
-              "bracket_args": "a3ca39a2f5e5bdc91e437635a3a1ce312b7639e53ec5cd1f1d04e8a18db76b1f",
-              "channel_json": "80417c22aca74f29bc1b267eba0b2702945400b728b14ceee23bd4b0b0ffeb90",
-              "xml_attr": "b2a8cfaacaa2db2ffb05820716478cd136d31d835d7c81f39cc51ecc817fcae8",
-              "xml_exact": "9bf11274823c511c0d3780f53c0ca817c8b4bbae8fb32fa93dc13a0a0b477239",
-              "xml": "52fcdc8c06cf05fde77f36a271af53d8296f6a82499cb7b5de0b4e10069cd8ea"}
+              "argkey": "25b260e4f88a6d05b78c34c4002e12823abc1014138b82245ea23205010235e6",
+              "atem_xml": "6af6138f8623b43ada50717ff94f8af3b2edb0092a909b76084500ee8cecbed0",
+              "bracket_args": "fbce58a1a9a7577b3738a02f7cf090911b6a0e6585e973682acc22d4a851ed47",
+              "channel_json": "f7665f7a6ee643beafa06aefbbcc07143b25ff4788918f478e17a2292b3f2928",
+              "xml_attr": "1d2772f63b28974e55eefa19d102580b081175d147000c3b59050ddef3ca84f8",
+              "xml_exact": "c9d475aebb0b6cbbecb7bb0e34f64b86d07294aa18ee429823807d4e35934894",
+              "xml": "a45791ef2e5cc71e38cc87720bb5227f9966391ec499c5726864158dba8cd85b"}
 VOCAB_PIN = "1abad335ae476cd8e04a1350a38ee01f3f0af384d48ec4856a5bbbe9d46f6429"
 
 

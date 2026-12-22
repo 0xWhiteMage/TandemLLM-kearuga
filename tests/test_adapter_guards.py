@@ -395,7 +395,8 @@ MAY_MOVE = {"flint"}
 #: `InThinkBan` adds engine/grammar.py on purpose (standalone in-think EOS mask, never a stored row);
 #: SRV-1000 adds engine/grammar.py on purpose (optional tokenizer grammar_byte_pieces/grammar_markers, never a stored row)
 # SRV-801 admission, prefill scheduling and order-preserving DSA. See manifest.py.
-SAME_ROWS_SHA256 = "9867f14b94ff219ca6ff80d01ce336878404a0970719514e0b7cf9c48156d606"   # 52 entries
+# PR #194 + follow-up adds engine/grammar.py on purpose (bounded JSON whitespace and edge tightening, never a stored row)
+SAME_ROWS_SHA256 = "6577d36d60f503ba533e0de835ab7f1a7d8874b08d8238ea2c335a7529349238"   # 53 entries
 
 
 def _manifest(name: str):
