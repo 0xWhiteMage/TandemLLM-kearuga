@@ -460,9 +460,22 @@ def product_dfa(a: DFA, b: DFA, max_states: int = 40000) -> tuple[DFA, np.ndarra
 
 # ------------------------------------------------------------------------- JSON schema -> regex
 
-WS = r"[ \t\n\r]*"
+#: A run of whitespace the model may write without the mask having a state to park in. The
+#: unbounded `[ \t\n\r]*` (0.25.0 and main) is an infinite loop at every comma, colon and
+#: brace, and NemoChonk spends its whole `max_tokens` in it: a constrained `json_schema`
+#: request comes back `finish=length` with the JSON buried in `\n` (0/10 at `T=0.8`). Bounded,
+#: the same values are accepted -- indented ones included -- and there is no loop to sit in.
+WS_PAD = 12
+WS = r"[ \t\n\r]{0,%d}" % WS_PAD
 STRING_CHAR = r'(?:[^"\\\x00-\x1f]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})'
-STRING = f'"{STRING_CHAR}*"'
+#: A string body whose whitespace runs cannot chain: the pieces are non-whitespace and only up to
+#: `WS_PAD` whitespace may stand between two of them (or fill a whitespace-only value). The outer
+#: `*` is the trap -- `(piece|ws{0,N})*` chains whitespace again -- so the shape is
+#: `nonws (ws{0,N} nonws)* | ws{0,N}`, with no repetition around the whitespace branch.
+_STRING_NS = r'(?:[^"\\\x00-\x1f \t\n\r]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})'
+_STRING_WSB = r"[ \t\n\r]{0,%d}" % WS_PAD
+STRING_CHAR_BOUNDED = rf"(?:{_STRING_NS}(?:{_STRING_WSB}{_STRING_NS})*|{_STRING_WSB})"
+STRING = f'"{STRING_CHAR_BOUNDED}"'
 INTEGER = r"-?(?:0|[1-9][0-9]*)"
 NUMBER = INTEGER + r"(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"
 _META = re.compile(r"([\\.^$|?*+()\[\]{}])")
@@ -483,9 +496,30 @@ def any_json(depth: int) -> str:
     return f"(?:{scalars}|{_object(inner)}|{arr})"
 
 
-def json_object_regex(depth: int = 3) -> str:
-    """`response_format: json_object`: one JSON object (values nested up to `depth`)."""
-    return WS + _object(any_json(depth - 1)) + WS
+def json_object_regex(depth: int = 3, edges: bool = True) -> str:
+    """`response_format: json_object`: one JSON object (values nested up to `depth`).
+
+    `edges=False` drops the whitespace in front of and behind the object: served alone, a bounded
+    `WS` at the edge is still a place to park (`schema_pattern`)."""
+    body = _object(any_json(depth - 1))
+    return WS + body + WS if edges else body
+
+
+def schema_pattern(schema: dict, edges: bool = True) -> str:
+    """`response_format: json_schema` and `structured_outputs.json`: the schema, its whitespace
+    bounded (`WS`), so no state loop holds on whitespace alone.
+
+    `edges=False` drops the `WS` in front of and behind the object, for a document served alone
+    (no tools offered, `compat.structured_pattern`). A bounded edge is still somewhere to sit:
+    NemoChonk writes its whole answer there (`"\\n\\n\\n\\r{..."`, 24 characters before the brace
+    at `WS_PAD=12`, 8 at `WS_PAD=4`), and the value is valid JSON that every client's
+    `json.loads` accepts, so the padding goes unnoticed -- 0 of 20 answers clean at `T=1.0`,
+    20 of 20 with the edges dropped. The edges stay where the pattern is joined with a call
+    channel (`calls_or_document`): there the open first token is what picks the branch (SRV-619),
+    and a leading whitespace token is the model deciding.
+    """
+    body = schema_regex(schema)
+    return WS + body + WS if edges else body
 
 
 def schema_regex(schema: dict, defs: dict | None = None, depth: int = 0) -> str:
@@ -519,7 +553,10 @@ def schema_regex(schema: dict, defs: dict | None = None, depth: int = 0) -> str:
         if "pattern" in schema:
             return f'"(?:{schema["pattern"]})"'
         lo, hi = schema.get("minLength", 0), schema.get("maxLength")
-        rep = f"{{{lo},{'' if hi is None else hi}}}" if (lo or hi is not None) else "*"
+        if not lo and hi is None:
+            # the whole-string body: whitespace may not chain (see `STRING_CHAR_BOUNDED`)
+            return f'"{STRING_CHAR_BOUNDED}"'
+        rep = f"{{{lo},{'' if hi is None else hi}}}"
         return f'"{STRING_CHAR}{rep}"'
     if t == "integer":
         return INTEGER
