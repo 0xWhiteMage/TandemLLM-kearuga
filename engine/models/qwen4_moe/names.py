@@ -633,6 +633,11 @@ def load(path: str, device: str = "cpu", log=print) -> tuple[Qwen4MoeConfig, Loa
     experts_fmt = (_S.get("QWEN4_EXPERTS_FMT", "auto") or "auto").strip().lower()
     hc_int8 = (_S.get("QWEN4_HC_INT8", "0") or "0").strip() == "1"
 
+    fitq_path = os.path.join(snap, "model.fitq")
+    if os.path.isfile(fitq_path):
+        from engine.models.qwen4_moe.fitq_loader import load_fitq
+        return load_fitq(cfg, snap, device, log=log, t0=t0, experts_fmt=experts_fmt, hc_int8=hc_int8)
+
     ip = os.path.join(snap, "model.safetensors.index.json")
     if not os.path.isfile(ip):
         single = os.path.join(snap, "model.safetensors")
