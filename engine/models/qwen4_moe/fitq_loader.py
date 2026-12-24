@@ -608,6 +608,7 @@ def load_fitq(
     experts: dict[int, object] = {}
     ple_tables: dict[int, object] = {}
     ple_hashes: dict[int, object] = {}
+    trace = os.environ.get("QWEN4_FITQ_TRACE", "0") == "1"
 
     def decode_one(name: str, rec: dict, target_dtype=torch.bfloat16):
         kind = rec["kind"]
@@ -704,6 +705,8 @@ def load_fitq(
                 cfg, W, experts, kinds, f"layers.{li}.", li, cfg.is_full(li),
                 experts_fmt, cuda, hc_int8, keep_fp32,
             )
+            if trace and log:
+                log(f"[fitq] layer {li + 1}/{cfg.num_hidden_layers} decoded in {time.perf_counter() - t0:.1f}s")
             if cuda:
                 torch.cuda.empty_cache()
 
@@ -723,6 +726,8 @@ def load_fitq(
                     stored[key] = decode_exact(pack, rname, "cpu")
             ple_hashes[li] = NGramHash.from_config(cfg, ple_index=cfg.ple_index(li), stored=stored)
             ple_tables[li] = _load_int8row_table(pack, li, dev)
+            if trace and log:
+                log(f"[fitq] PLE table layer {li} loaded in {time.perf_counter() - t0:.1f}s")
     finally:
         pack.close()
 

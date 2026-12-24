@@ -2624,6 +2624,7 @@ MODULES = (
     "engine/models/qwen4_moe/config.py",
     "engine/models/qwen4_moe/describe.py",
     "engine/models/qwen4_moe/dflash2_head.py",
+    "engine/models/qwen4_moe/fitq_loader.py",
     "engine/models/qwen4_moe/kernels.py",
     "engine/models/qwen4_moe/knobs.py",
     "engine/models/qwen4_moe/mtp_head.py",
